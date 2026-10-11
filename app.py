@@ -21,6 +21,10 @@ def get_ui_language():
     language = os.getenv("APP_LANGUAGE", "en").strip().lower().split("-", 1)[0]
     return language if language in ("es", "en") else "en"
 
+def is_read_only_mode():
+    """When enabled, prevent operations that modify photos or settings."""
+    return os.getenv("READ_ONLY_MODE", "false").strip().lower() in ("1", "true", "yes", "on")
+
 
 @app.context_processor
 def inject_ui_language():
@@ -396,6 +400,13 @@ def scan_photos():
         global backup_status
         backup_status = progress.copy()
 
+    if is_read_only_mode():
+        backup_status = {
+            "is_running": False, "step": "Backup omitido: modo solo lectura",
+            "current_file": "", "processed": 0, "total": 0,
+            "copied": 0, "skipped": 0, "errors": 0, "percent": 100
+        }
+
     backup_run_started = datetime.now()
     backup_conn = sqlite3.connect(DB_PATH)
     backup_cursor = backup_conn.cursor()
@@ -405,7 +416,10 @@ def scan_photos():
     backup_conn.close()
 
     try:
-        run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress)
+        if is_read_only_mode():
+            update_backup_progress(backup_status)
+        else:
+            run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress)
     except Exception as e:
         print(f"Error inesperado durante el backup de la ejecución #{scan_id}: {e}")
         backup_status = {
@@ -485,6 +499,7 @@ def api_health():
     except OSError:
         storage = {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0}
     return jsonify({
+        "read_only": is_read_only_mode(),
         "status": "critical" if counts.get("CORRUPT", 0) or counts.get("MISSING", 0) else "healthy",
         "counts": {"ok": counts.get("OK", 0), "corrupt": counts.get("CORRUPT", 0),
                    "missing": counts.get("MISSING", 0), "total": sum(counts.values())},
@@ -539,6 +554,8 @@ def api_duplicates():
 @app.route('/api/photo/restore', methods=['POST'])
 def restore_photo_from_backup():
     """Restaura una fotografía explícitamente y conserva el original en cuarentena."""
+    if is_read_only_mode():
+        return jsonify({"result": "read_only_mode"}), 403
     data = request.get_json(silent=True) or {}
     filepath = data.get("path")
     if not filepath or not is_path_in_media(filepath) or not os.path.isfile(filepath):
@@ -676,6 +693,8 @@ def preview_photo():
 
 @app.route('/api/photo/quarantine', methods=['POST'])
 def move_to_quarantine():
+    if is_read_only_mode():
+        return jsonify({"result": "read_only_mode"}), 403
     data = request.json or {}
     filepath = data.get('path')
     
@@ -722,6 +741,9 @@ def resolve_missing_photo():
     c = conn.cursor()
     c.execute("UPDATE photos SET status = ?, error = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ? AND status = 'MISSING'",
               (new_status, description, filepath))
+    if c.rowcount:
+        c.execute("INSERT INTO file_actions (action, original_path, resulting_path, detail) VALUES (?, ?, ?, ?)",
+                  (action, filepath, None, description))
     changed = c.rowcount
     conn.commit()
     conn.close()
@@ -731,6 +753,8 @@ def resolve_missing_photo():
 
 @app.route('/api/config', methods=['GET', 'POST'])
 def handle_config():
+    if request.method == 'POST' and is_read_only_mode():
+        return jsonify({"result": "read_only_mode", "message": "Configuración deshabilitada en modo de solo lectura"}), 403
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     if request.method == 'POST':
