@@ -3,6 +3,7 @@ import sqlite3
 import shutil
 import tempfile
 import zlib
+from datetime import datetime
 
 def calculate_crc32(filepath, chunk_size=65536):
     """Calcula el CRC32 de un archivo de manera eficiente por bloques."""
@@ -118,6 +119,29 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                     temp_crc = calculate_crc32(temp_path)
                     if not src_crc or not temp_crc or src_crc != temp_crc:
                         raise IOError(f"Falló la verificación CRC32 de la copia: {src_path}")
+
+                    # Retención opcional de versiones anteriores cuando el original
+                    # ha cambiado. Por defecto está desactivada (0 versiones).
+                    try:
+                        keep_versions = max(0, int(os.getenv("BACKUP_KEEP_VERSIONS", "0")))
+                    except ValueError:
+                        keep_versions = 0
+                    if keep_versions and os.path.isfile(dest_path):
+                        versions_dir = os.path.join(dest_dir, ".versions", rel_path + ".versions")
+                        os.makedirs(versions_dir, exist_ok=True)
+                        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+                        shutil.copy2(dest_path, os.path.join(versions_dir, stamp))
+                        versions = sorted(
+                            (os.path.join(versions_dir, name) for name in os.listdir(versions_dir)
+                             if os.path.isfile(os.path.join(versions_dir, name))),
+                            key=os.path.getmtime, reverse=True
+                        )
+                        for old_version in versions[keep_versions:]:
+                            try:
+                                os.remove(old_version)
+                            except OSError as prune_error:
+                                print(f"No se pudo eliminar versión antigua {old_version}: {prune_error}")
+
                     os.replace(temp_path, dest_path)
                     copied_count += 1
                 finally:
