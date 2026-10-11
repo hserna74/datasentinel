@@ -47,6 +47,26 @@
 <body>
     <div class="container">
         <h1>{% if ui_language == 'en' %}Synology Photo Library Checker (Pro){% else %}Verificador de la fototeca Synology (Pro){% endif %}</h1>
+        <div class="card" id="health-card">
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Photo library health{% else %}Salud de la fototeca{% endif %}</h2>
+                    <div id="health-summary">{% if ui_language == 'en' %}Loading library health...{% else %}Cargando estado de la fototeca...{% endif %}</div>
+                    <div id="health-storage" style="font-size:0.9em;color:#666;margin-top:6px;"></div>
+                </div>
+                <button onclick="findDuplicates()">{% if ui_language == 'en' %}Find exact duplicates (CRC32){% else %}Buscar duplicados exactos (CRC32){% endif %}</button>
+            </div>
+            <div id="duplicates-summary" style="margin-top:12px;"></div>
+            <table id="duplicates-table" style="display:none;">
+                <thead><tr>
+                    <th>{% if ui_language == 'en' %}CRC32{% else %}CRC32{% endif %}</th>
+                    <th>{% if ui_language == 'en' %}Size{% else %}Tamaño{% endif %}</th>
+                    <th>{% if ui_language == 'en' %}Matching files{% else %}Archivos coincidentes{% endif %}</th>
+                </tr></thead>
+                <tbody id="duplicates-tbody"></tbody>
+            </table>
+        </div>
+
         
         <!-- BLOQUE 1: ESTADO ACTUAL -->
         <div class="card">
@@ -177,6 +197,8 @@
             deletedConfirmed: 'Deletion confirmed. It will not be reported again.',
             issueIgnored: 'Issue ignored. It will not be reported again.',
             serverCommunicationError: 'Server communication error.', saved: 'Settings saved successfully.', notAvailable: 'N/A',
+            restore: 'Restore from verified backup', restoreConfirm: 'Restore this file from the verified backup? The current file will be preserved in quarantine.', restoreDone: 'File restored successfully. The previous file was moved to quarantine.', restoreError: 'Could not restore from backup',
+            healthHealthy: 'No pending corruption or missing-file incidents', healthCritical: 'There are corruption or missing-file incidents', healthCounts: 'Files: {total} total · {ok} healthy · {corrupt} damaged · {missing} missing', storageFree: 'Free space: {free}', duplicateNone: 'No exact duplicates found.', duplicateGroups: 'Duplicate groups: {groups} · extra copies: {files}', duplicateError: 'Could not search for duplicates.',
             steps: {'En reposo':'Idle','Backup en reposo':'Backup idle','Buscando archivos...':'Finding files...','Verificando imágenes...':'Checking images...','Verificando archivos desaparecidos...':'Checking for missing files...','Análisis interrumpido por el usuario':'Scan cancelled by user','En reposo (Última ejecución finalizada)':'Idle (last run completed)','Backup finalizado':'Backup completed'}
         } : {
             idle: 'En reposo', scanning: 'Escaneando', copyingBackup: 'Copiando archivos al respaldo',
@@ -191,11 +213,88 @@
             ignoreMissing: '¿Quieres dejar de avisar sobre este archivo no encontrado?', resolveError: 'No se pudo actualizar la incidencia',
             deletedConfirmed: 'Borrado confirmado. No se volverá a avisar.', issueIgnored: 'Incidencia ignorada. No se volverá a avisar.',
             serverCommunicationError: 'Error de comunicación con el servidor.', saved: 'Configuración guardada correctamente.', notAvailable: 'N/D',
+            restore: 'Restaurar desde copia verificada', restoreConfirm: '¿Restaurar este archivo desde la copia verificada? El archivo actual se conservará en cuarentena.', restoreDone: 'Archivo restaurado correctamente. El anterior se ha movido a cuarentena.', restoreError: 'No se pudo restaurar desde la copia',
+            healthHealthy: 'No hay incidencias pendientes de corrupción o archivos ausentes', healthCritical: 'Hay incidencias de corrupción o archivos no encontrados', healthCounts: 'Archivos: {total} total · {ok} correctos · {corrupt} dañados · {missing} ausentes', storageFree: 'Espacio libre: {free}', duplicateNone: 'No se encontraron duplicados exactos.', duplicateGroups: 'Grupos duplicados: {groups} · copias adicionales: {files}', duplicateError: 'No se pudieron buscar duplicados.',
             steps: {'En reposo':'En reposo','Backup en reposo':'Copia de seguridad en reposo','Buscando archivos...':'Buscando archivos...','Verificando imágenes...':'Verificando imágenes...','Verificando archivos desaparecidos...':'Verificando archivos no encontrados...','Análisis interrumpido por el usuario':'Análisis cancelado por el usuario','En reposo (Última ejecución finalizada)':'En reposo (última ejecución finalizada)','Backup finalizado':'Copia de seguridad finalizada'}
         };
         function translateStep(step) { if (step && step.startsWith('Error en backup:')) return UI_LANGUAGE === 'en' ? step.replace('Error en backup:', 'Backup error:') : step.replace('Error en backup:', 'Error en la copia de seguridad:'); return T.steps[step] || step; }
 
         let currentSelectedScanId = null;
+
+
+        function formatBytes(value) {
+            if (!value) return '0 B';
+            const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+            let n = value, i = 0;
+            while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+            return `${n.toFixed(i ? 1 : 0)} ${units[i]}`;
+        }
+
+        function loadHealth() {
+            fetch('/api/health')
+                .then(r => r.json())
+                .then(data => {
+                    const c = data.counts || {};
+                    const summary = document.getElementById('health-summary');
+                    summary.textContent = (data.status === 'critical' ? T.healthCritical : T.healthHealthy)
+                        + ' — ' + T.healthCounts.replace('{total}', c.total || 0)
+                            .replace('{ok}', c.ok || 0).replace('{corrupt}', c.corrupt || 0)
+                            .replace('{missing}', c.missing || 0);
+                    summary.style.color = data.status === 'critical' ? '#b71c1c' : '#1b5e20';
+                    document.getElementById('health-storage').textContent =
+                        T.storageFree.replace('{free}', formatBytes((data.storage || {}).free_bytes || 0));
+                })
+                .catch(() => { document.getElementById('health-summary').textContent = T.serverCommunicationError; });
+        }
+
+        function findDuplicates() {
+            const summary = document.getElementById('duplicates-summary');
+            const table = document.getElementById('duplicates-table');
+            const tbody = document.getElementById('duplicates-tbody');
+            summary.textContent = T.processing + '…';
+            tbody.innerHTML = '';
+            fetch('/api/duplicates')
+                .then(r => r.json())
+                .then(data => {
+                    if (data.errors) summary.textContent = T.duplicateError + ' (' + data.errors + ')';
+                    else if (!data.group_count) summary.textContent = T.duplicateNone;
+                    else summary.textContent = T.duplicateGroups.replace('{groups}', data.group_count).replace('{files}', data.duplicate_files);
+                    table.style.display = data.group_count ? 'table' : 'none';
+                    (data.groups || []).forEach(group => {
+                        const tr = document.createElement('tr');
+                        const crc = document.createElement('td'); crc.textContent = group.crc32;
+                        const size = document.createElement('td'); size.textContent = formatBytes(group.size);
+                        const files = document.createElement('td');
+                        files.textContent = group.files.join('\n');
+                        files.style.whiteSpace = 'pre-wrap';
+                        tr.append(crc, size, files); tbody.appendChild(tr);
+                    });
+                })
+                .catch(() => { summary.textContent = T.duplicateError; });
+        }
+
+        function restoreFromBackup(path) {
+            if (!confirm(T.restoreConfirm + '\\n' + path)) return;
+            fetch('/api/photo/restore', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path })
+            })
+            .then(r => r.json().then(data => ({ok: r.ok, data})))
+            .then(({ok, data}) => {
+                if (!ok || data.result !== 'success') {
+                    alert(T.restoreError + ': ' + (data.result || 'error'));
+                    return;
+                }
+                alert(T.restoreDone);
+                loadHealth();
+                if (currentSelectedScanId) {
+                    const selected = document.querySelector('.clickable-row.selected');
+                    if (selected) selectScan(currentSelectedScanId, selected);
+                }
+            })
+            .catch(() => alert(T.serverCommunicationError));
+        }
 
         function updateStatus() {
             fetch('/api/status')
@@ -313,6 +412,12 @@
                                 quarantineBtn.textContent = T.quarantine;
                                 quarantineBtn.addEventListener('click', () => moveToQuarantine(encodeURIComponent(item.filepath)));
                                 actionCell.appendChild(quarantineBtn);
+                                const restoreBtn = document.createElement('button');
+                                restoreBtn.className = 'btn-secondary';
+                                restoreBtn.style.marginLeft = '6px';
+                                restoreBtn.textContent = T.restore;
+                                restoreBtn.addEventListener('click', () => restoreFromBackup(item.filepath));
+                                actionCell.appendChild(restoreBtn);
                             } else if (item.status === 'MISSING') {
                                 const deletedBtn = document.createElement('button');
                                 deletedBtn.textContent = T.confirmDelete;
@@ -421,7 +526,9 @@
         }
 
         setInterval(updateStatus, 2000);
+        setInterval(loadHealth, 30000);
         updateStatus();
+        loadHealth();
         loadConfig();
     </script>
 </body>
