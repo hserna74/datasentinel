@@ -13,7 +13,7 @@ Set `APP_LANGUAGE` to `es` or `en`. If the variable is absent or invalid, the in
 - Optional version retention is configured with `BACKUP_KEEP_VERSIONS` (default `0`, disabled). When enabled, prior destination files are preserved under `.versions/` before being replaced.
 - Exact duplicate detection is on demand and groups files by CRC32 and size; it does not perform perceptual/visual matching.
 - CRC32 is a fast integrity/duplicate signal, not a cryptographic proof against deliberate collisions.
-- The health endpoint is available at `/api/health`; exact duplicate results are available at `/api/duplicates`.
+- The health endpoint is available at `/api/health`; exact duplicate results are available at `/api/duplicates`; backup run history is available at `/api/backups/history?limit=10` (limit 1–100).
 - Restoring a file from backup is an explicit action. The current file is moved into the quarantine folder, the backup is CRC-verified, and the action is recorded in SQLite.
 
 ## Read-only mode
