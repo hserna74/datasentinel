@@ -62,6 +62,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     c.execute("SELECT filepath FROM photos WHERE status = 'OK'")
     healthy_photos = [row[0] for row in c.fetchall()]
     conn.close()
+    manifest_conn = sqlite3.connect(db_path)
 
     media_root = os.path.realpath(media_dir)
     copied_count = 0
@@ -100,8 +101,10 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                 if not src_crc or not dest_crc or src_crc != dest_crc:
                     should_copy = True
 
+            verified_crc = None
             if not should_copy:
                 skipped_count += 1
+                verified_crc = src_crc
             else:
                 report(True, "Copiando y verificando", filename, processed_count,
                        total_count, copied_count, skipped_count, error_count)
@@ -144,6 +147,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
 
                     os.replace(temp_path, dest_path)
                     copied_count += 1
+                    verified_crc = src_crc
                 finally:
                     try:
                         if os.path.exists(temp_path):
@@ -151,6 +155,12 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                     except OSError:
                         pass
 
+            if verified_crc:
+                manifest_conn.execute(
+                    "INSERT OR REPLACE INTO backup_manifest (filepath, backup_path, crc32, size, verified_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                    (src_path, dest_path, verified_crc, os.path.getsize(src_path))
+                )
+                manifest_conn.commit()
         except Exception as e:
             error_count += 1
             print(f"Excepción al respaldar {src_path}: {e}")
@@ -159,6 +169,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
             report(True, "Copiando y verificando", filename, processed_count,
                    total_count, copied_count, skipped_count, error_count)
 
+    manifest_conn.close()
     print(f"Backup finalizado. Copiados (nuevos o modificados): {copied_count}, Omitidos (idénticos): {skipped_count}, Errores: {error_count}")
     report(False, "Backup finalizado", "", processed_count, total_count,
            copied_count, skipped_count, error_count)
