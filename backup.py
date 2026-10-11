@@ -39,6 +39,15 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
         return
 
     dest_dir = get_config_func('backup_destination_dir') or '/media/backup'
+    media_root_check = os.path.realpath(media_dir)
+    destination_real = os.path.realpath(dest_dir)
+    try:
+        if os.path.commonpath([media_root_check, destination_real]) == media_root_check:
+            message = "El destino de backup no puede estar dentro de la fototeca original"
+            report(False, f"Backup omitido: {message}")
+            return
+    except ValueError:
+        pass
     if not os.path.exists(dest_dir):
         message = f"El destino '{dest_dir}' no existe en el contenedor"
         print(f"Backup omitido: {message}.")
