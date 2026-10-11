@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="{{ ui_language }}">
 <head>
     <meta charset="UTF-8">
-    <title>Verificador Integridad de Fotos Synology Pro</title>
+    <title>{% if ui_language == 'en' %}Synology Photo Integrity Checker Pro{% else %}Verificador de integridad de fotos Synology Pro{% endif %}</title>
     <style>
         body { font-family: system-ui, -apple-system, sans-serif; background: #f0f2f5; margin: 0; padding: 20px; color: #1c1e21; }
         .container { max-width: 1200px; margin: 0 auto; }
@@ -46,20 +46,20 @@
 </head>
 <body>
     <div class="container">
-        <h1>Verificador de Fototeca Synology (Pro)</h1>
+        <h1>{% if ui_language == 'en' %}Synology Photo Library Checker (Pro){% else %}Verificador de la fototeca Synology (Pro){% endif %}</h1>
         
         <!-- BLOQUE 1: ESTADO ACTUAL -->
         <div class="card">
             <div class="status-header">
                 <div>
-                    <h2>Estado Actual del Sistema</h2>
-                    <div id="status-text">Cargando estado...</div>
+                    <h2>{% if ui_language == 'en' %}Current system status{% else %}Estado actual del sistema{% endif %}</h2>
+                    <div id="status-text">{% if ui_language == 'en' %}Loading status...{% else %}Cargando estado...{% endif %}</div>
                     <div id="status-file" style="font-size: 0.85em; color: #666; margin-top: 4px;"></div>
                 </div>
                 <div>
-                    <span id="status-badge" class="badge badge-idle">En reposo</span>
-                    <button id="btn-scan" onclick="triggerScan()" style="margin-left: 10px;">Escanear Ahora</button>
-                    <button id="btn-cancel" class="btn-cancel" onclick="cancelScan()">Cancelar Análisis</button>
+                    <span id="status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Idle{% else %}En reposo{% endif %}</span>
+                    <button id="btn-scan" onclick="triggerScan()" style="margin-left: 10px;">{% if ui_language == 'en' %}Scan now{% else %}Escanear ahora{% endif %}</button>
+                    <button id="btn-cancel" class="btn-cancel" onclick="cancelScan()">{% if ui_language == 'en' %}Cancel scan{% else %}Cancelar análisis{% endif %}</button>
                 </div>
             </div>
             <div class="progress-bar-bg">
@@ -69,19 +69,19 @@
 
         <!-- BLOQUE 2: HISTORIAL -->
         <div class="card">
-            <h2>Historial de Ejecuciones</h2>
+            <h2>{% if ui_language == 'en' %}Run history{% else %}Historial de ejecuciones{% endif %}</h2>
             <table>
                 <thead>
                     <tr>
                         <th>ID</th>
-                        <th>Inicio</th>
-                        <th>Fin</th>
-                        <th>Fotos escaneadas</th>
-                        <th>Fotos erróneas</th>
-                        <th>Fotos desaparecidas</th>
-                        <th>Fotos backupeadas</th>
-                        <th>Duración total</th>
-                        <th>Estado</th>
+                        <th>{% if ui_language == 'en' %}Started{% else %}Inicio{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Finished{% else %}Fin{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos scanned{% else %}Fotos examinadas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos with errors{% else %}Fotos con errores{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Missing photos{% else %}Fotos no encontradas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos copied to backup{% else %}Fotos copiadas a la copia de seguridad{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Total duration{% else %}Duración total{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -89,14 +89,14 @@
                     <tr class="clickable-row" onclick="selectScan({{ scan[0] }}, this)">
                         <td>#{{ scan[0] }}</td>
                         <td>{{ scan[1] }}</td>
-                        <td>{{ scan[2] or 'En proceso...' }}</td>
+                        <td>{{ scan[2] or ('In progress...' if ui_language == 'en' else 'En curso...') }}</td>
                         <td>{{ scan[3] }}</td>
                         <td class="{{ 'text-corrupt' if (scan[4] | default(0, true)) > 0 else '' }}">{{ scan[4] | default(0, true) }}</td>
                         <td class="{{ 'text-missing' if (scan[5] | default(0, true)) > 0 else '' }}">{{ scan[5] | default(0, true) }}</td>
                         <td>{{ scan[6] | default(0, true) }}</td>
                         {% set duration = (scan[7] | default(0, true)) | int %}
                         <td>{{ '%02d:%02d:%02d' | format(duration // 3600, (duration % 3600) // 60, duration % 60) }}</td>
-                        <td>{{ scan[8] }}</td>
+                        <td>{% if ui_language == 'en' %}{{ {'EN_PROCESO': 'In progress', 'OK': 'Completed', 'INTERRUMPIDO': 'Interrupted', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% else %}{{ {'EN_PROCESO': 'En curso', 'OK': 'Finalizada', 'INTERRUMPIDO': 'Interrumpida', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% endif %}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -107,20 +107,20 @@
         <div class="card" id="detail-card">
             <div class="detail-header">
                 <div>
-                    <h2 id="detail-title">Detalle de Incidencias</h2>
-                    <p id="detail-subtitle" style="color: #666; margin: 0;">Selecciona una fila del historial para ver las fotos corruptas o desaparecidas.</p>
+                    <h2 id="detail-title">{% if ui_language == 'en' %}Issue details{% else %}Detalle de incidencias{% endif %}</h2>
+                    <p id="detail-subtitle" style="color: #666; margin: 0;">{% if ui_language == 'en' %}Select a history row to view damaged or missing photos.{% else %}Selecciona una fila del historial para ver las fotos dañadas o no encontradas.{% endif %}</p>
                 </div>
-                <button id="btn-export" class="btn-secondary" style="display: none;" onclick="exportCSV()">Descargar CSV</button>
+                <button id="btn-export" class="btn-secondary" style="display: none;" onclick="exportCSV()">{% if ui_language == 'en' %}Download CSV{% else %}Descargar CSV{% endif %}</button>
             </div>
 
             <table id="detail-table" style="display: none;">
                 <thead>
                     <tr>
-                        <th>Previsualización</th>
-                        <th>Ruta del Archivo</th>
-                        <th>Tipo</th>
-                        <th>Detalle del Error</th>
-                        <th>Acciones</th>
+                        <th>{% if ui_language == 'en' %}Preview{% else %}Vista previa{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}File path{% else %}Ruta del archivo{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Type{% else %}Tipo{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Error details{% else %}Detalle del error{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Actions{% else %}Acciones{% endif %}</th>
                     </tr>
                 </thead>
                 <tbody id="detail-tbody">
@@ -130,17 +130,17 @@
 
         <!-- BLOQUE 4: CONFIGURACIÓN Y BACKUPS -->
         <div class="card">
-            <h2>Configuración del Sistema</h2>
+            <h2>{% if ui_language == 'en' %}System settings{% else %}Configuración del sistema{% endif %}</h2>
             <div class="form-group">
-                <label>Intervalo de Escaneo Automático (Horas):</label>
+                <label>{% if ui_language == 'en' %}Automatic scan interval (hours):{% else %}Intervalo de escaneo automático (horas):{% endif %}</label>
                 <input type="number" id="cfg-interval" value="24" min="1">
             </div>
             <div class="form-group">
-                <label>Webhook de Notificación (Discord / Telegram / Generic):</label>
+                <label>{% if ui_language == 'en' %}Notification webhook (Discord / Telegram / generic):{% else %}Webhook de notificación (Discord / Telegram / genérico):{% endif %}</label>
                 <input type="text" id="cfg-webhook" placeholder="https://discord.com/api/webhooks/...">
             </div>
             <div class="form-group">
-                <label>Carpetas Excluidas (separadas por comas):</label>
+                <label>{% if ui_language == 'en' %}Excluded folders (comma-separated):{% else %}Carpetas excluidas (separadas por comas):{% endif %}</label>
                 <input type="text" id="cfg-exclude" value="@eaDir,#recycle,@tmp,_cuarentena">
             </div>
 
@@ -149,15 +149,15 @@
             <!-- Opciones de Backup Integradas -->
             <div class="form-group">
                 <label>
-                    <input type="checkbox" id="cfg-backup-enabled"> Habilitar backup automático al finalizar cada escaneo
+                    <input type="checkbox" id="cfg-backup-enabled"> {% if ui_language == 'en' %}Enable automatic backup after each scan{% else %}Activar la copia de seguridad automática al terminar cada escaneo{% endif %}
                 </label>
             </div>
             <div class="form-group">
-                <label>Ruta de Destino del Backup (Volumen Docker):</label>
+                <label>{% if ui_language == 'en' %}Backup destination path (Docker volume):{% else %}Ruta de destino de la copia de seguridad (volumen Docker):{% endif %}</label>
                 <input type="text" id="cfg-backup-dir" value="/media/backup">
             </div>
 
-            <button onclick="saveConfig()">Guardar Configuración</button>
+            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
         </div>
     </div>
 
