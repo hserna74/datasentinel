@@ -170,7 +170,7 @@
             processing: 'Processing', cancelConfirm: 'Are you sure you want to cancel the current scan?',
             cancelSent: 'Cancellation request sent.', corrupt: 'Damaged', missing: 'Missing',
             preview: 'Preview', quarantine: 'Quarantine', confirmDelete: 'Confirm deletion', ignore: 'Ignore in future',
-            noIssues: 'This run found no damaged or missing files.',
+            noIssues: 'This run found no damaged or missing files.', issueTitle: 'Issue details — run',
             quarantineConfirm: 'Move this file to the quarantine folder?', movedToQuarantine: 'File moved to quarantine successfully.',
             moveError: 'Error moving file', confirmDeleted: 'Do you confirm this file has been deleted and should no longer be listed?',
             ignoreMissing: 'Stop reporting this missing file?', resolveError: 'Could not update the issue',
@@ -185,7 +185,7 @@
             processing: 'Procesando', cancelConfirm: '¿Quieres cancelar el escaneo actual?',
             cancelSent: 'Se ha enviado la solicitud de cancelación.', corrupt: 'Dañada', missing: 'No encontrada',
             preview: 'Vista previa', quarantine: 'Cuarentena', confirmDelete: 'Confirmar borrado', ignore: 'Ignorar en adelante',
-            noIssues: 'Esta ejecución no ha encontrado archivos dañados ni ausentes.',
+            noIssues: 'Esta ejecución no ha encontrado archivos dañados ni ausentes.', issueTitle: 'Detalle de incidencias — ejecución',
             quarantineConfirm: '¿Mover este archivo a la carpeta de cuarentena?', movedToQuarantine: 'El archivo se ha movido a cuarentena correctamente.',
             moveError: 'Error al mover el archivo', confirmDeleted: '¿Confirmas que el archivo se ha borrado y no debe seguir apareciendo?',
             ignoreMissing: '¿Quieres dejar de avisar sobre este archivo no encontrado?', resolveError: 'No se pudo actualizar la incidencia',
@@ -270,7 +270,7 @@
                     const tbody = document.getElementById('detail-tbody');
                     const exportBtn = document.getElementById('btn-export');
 
-                    title.innerText = `Detalle de Incidencias - Ejecución #${scanId}`;
+                    title.innerText = `${T.issueTitle} #${scanId}`;
                     tbody.innerHTML = '';
 
                     if (data.length === 0) {
@@ -358,7 +358,7 @@
         function resolveMissing(path, action) {
             const message = action === 'confirm_deleted'
                 ? `${T.confirmDeleted}\n${path}`
-                : `¿Quieres dejar de avisar sobre este archivo desaparecido?\n${path}`;
+                : `${T.ignoreMissing}\n${path}`;
             if (!confirm(message)) return;
             fetch('/api/photo/missing/resolve', {
                 method: 'POST',
