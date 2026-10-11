@@ -8,8 +8,9 @@ Set `APP_LANGUAGE` to `es` or `en`. If the variable is absent or invalid, the in
 
 ## Integrity and backup behaviour
 
-- Image validation is performed during scans.
+- Image validation is performed during scans. Videos are checked structurally with `ffprobe` (metadata/container validation, not a full frame-by-frame decode).
 - Backups are written to a temporary file in the destination directory, verified with CRC32, then atomically replaced. A failed copy therefore does not overwrite the previous good backup.
+- Optional version retention is configured with `BACKUP_KEEP_VERSIONS` (default `0`, disabled). When enabled, prior destination files are preserved under `.versions/` before being replaced.
 - Exact duplicate detection is on demand and groups files by CRC32 and size; it does not perform perceptual/visual matching.
 - CRC32 is a fast integrity/duplicate signal, not a cryptographic proof against deliberate collisions.
 - The health endpoint is available at `/api/health`; exact duplicate results are available at `/api/duplicates`.
