@@ -187,7 +187,8 @@
             idle: 'Idle', scanning: 'Scanning', copyingBackup: 'Backing up',
             backupPrefix: 'Backup', file: 'File', copied: 'Copied', skipped: 'Skipped', errors: 'Errors',
             backupDone: 'Backup completed', copiedCount: 'copied', skippedCount: 'skipped', errorCount: 'errors',
-            processing: 'Processing', cancelConfirm: 'Are you sure you want to cancel the current scan?',
+            processing: 'Processing', cancelScan: 'Cancel scan', cancelProcess: 'Cancel operation',
+            cancelConfirm: 'Are you sure you want to cancel the current operation?',
             cancelSent: 'Cancellation request sent.', corrupt: 'Damaged', missing: 'Missing',
             preview: 'Preview', quarantine: 'Quarantine', confirmDelete: 'Confirm deletion', ignore: 'Ignore in future',
             noIssues: 'This run found no damaged or missing files.', issueTitle: 'Issue details — run',
@@ -199,12 +200,13 @@
             serverCommunicationError: 'Server communication error.', saved: 'Settings saved successfully.', notAvailable: 'N/A',
             restore: 'Restore from verified backup', restoreConfirm: 'Restore this file from the verified backup? The current file will be preserved in quarantine.', restoreDone: 'File restored successfully. The previous file was moved to quarantine.', restoreError: 'Could not restore from backup',
             healthHealthy: 'No pending corruption or missing-file incidents', healthCritical: 'There are corruption or missing-file incidents', healthCounts: 'Files: {total} total · {ok} healthy · {corrupt} damaged · {missing} missing', storageFree: 'Free space: {free}', lastBackup: 'Last backup: {status} · copied: {copied} · skipped: {skipped} · errors: {errors}', readOnly: 'Read-only mode is enabled', duplicateNone: 'No exact duplicates found.', duplicateGroups: 'Duplicate groups: {groups} · extra copies: {files}', duplicateError: 'Could not search for duplicates.',
-            steps: {'En reposo':'Idle','Backup en reposo':'Backup idle','Buscando archivos...':'Finding files...','Verificando imágenes...':'Checking images...','Verificando archivos desaparecidos...':'Checking for missing files...','Análisis interrumpido por el usuario':'Scan cancelled by user','En reposo (Última ejecución finalizada)':'Idle (last run completed)','Backup finalizado':'Backup completed'}
+            steps: {'En reposo':'Idle','Backup en reposo':'Backup idle','Buscando archivos...':'Finding files...','Verificando imágenes...':'Checking images...','Verificando archivos desaparecidos...':'Checking for missing files...','Análisis interrumpido por el usuario':'Scan cancelled by user','En reposo (Última ejecución finalizada)':'Idle (last run completed)','Backup finalizado':'Backup completed','Backup cancelado por el usuario':'Backup cancelled by user'}
         } : {
             idle: 'En reposo', scanning: 'Escaneando', copyingBackup: 'Copiando archivos al respaldo',
             backupPrefix: 'Copia de seguridad', file: 'Archivo', copied: 'Copiados', skipped: 'Omitidos', errors: 'Errores',
             backupDone: 'Copia de seguridad finalizada', copiedCount: 'copiados', skippedCount: 'omitidos', errorCount: 'errores',
-            processing: 'Procesando', cancelConfirm: '¿Quieres cancelar el escaneo actual?',
+            processing: 'Procesando', cancelScan: 'Cancelar análisis', cancelProcess: 'Cancelar proceso',
+            cancelConfirm: '¿Quieres cancelar el proceso actual?',
             cancelSent: 'Se ha enviado la solicitud de cancelación.', corrupt: 'Dañada', missing: 'No encontrada',
             preview: 'Vista previa', quarantine: 'Cuarentena', confirmDelete: 'Confirmar borrado', ignore: 'Ignorar en adelante',
             noIssues: 'Esta ejecución no ha encontrado archivos dañados ni ausentes.', issueTitle: 'Detalle de incidencias — ejecución',
@@ -215,7 +217,7 @@
             serverCommunicationError: 'Error de comunicación con el servidor.', saved: 'Configuración guardada correctamente.', notAvailable: 'N/D',
             restore: 'Restaurar desde copia verificada', restoreConfirm: '¿Restaurar este archivo desde la copia verificada? El archivo actual se conservará en cuarentena.', restoreDone: 'Archivo restaurado correctamente. El anterior se ha movido a cuarentena.', restoreError: 'No se pudo restaurar desde la copia',
             healthHealthy: 'No hay incidencias pendientes de corrupción o archivos ausentes', healthCritical: 'Hay incidencias de corrupción o archivos no encontrados', healthCounts: 'Archivos: {total} total · {ok} correctos · {corrupt} dañados · {missing} ausentes', storageFree: 'Espacio libre: {free}', lastBackup: 'Última copia: {status} · copiadas: {copied} · omitidas: {skipped} · errores: {errors}', readOnly: 'El modo de solo lectura está activado', duplicateNone: 'No se encontraron duplicados exactos.', duplicateGroups: 'Grupos duplicados: {groups} · copias adicionales: {files}', duplicateError: 'No se pudieron buscar duplicados.',
-            steps: {'En reposo':'En reposo','Backup en reposo':'Copia de seguridad en reposo','Buscando archivos...':'Buscando archivos...','Verificando imágenes...':'Verificando imágenes...','Verificando archivos desaparecidos...':'Verificando archivos no encontrados...','Análisis interrumpido por el usuario':'Análisis cancelado por el usuario','En reposo (Última ejecución finalizada)':'En reposo (última ejecución finalizada)','Backup finalizado':'Copia de seguridad finalizada'}
+            steps: {'En reposo':'En reposo','Backup en reposo':'Copia de seguridad en reposo','Buscando archivos...':'Buscando archivos...','Verificando imágenes...':'Verificando imágenes...','Verificando archivos desaparecidos...':'Verificando archivos no encontrados...','Análisis interrumpido por el usuario':'Análisis cancelado por el usuario','En reposo (Última ejecución finalizada)':'En reposo (última ejecución finalizada)','Backup finalizado':'Copia de seguridad finalizada','Backup cancelado por el usuario':'Copia de seguridad cancelada por el usuario'}
         };
         function translateStep(step) { if (step && step.startsWith('Error en backup:')) return UI_LANGUAGE === 'en' ? step.replace('Error en backup:', 'Backup error:') : step.replace('Error en backup:', 'Error en la copia de seguridad:'); return T.steps[step] || step; }
 
@@ -317,7 +319,8 @@
                     if (data.backup && data.backup.is_running) {
                         const backup = data.backup;
                         btn.disabled = true;
-                        btnCancel.style.display = 'none';
+                        btnCancel.style.display = 'inline-block';
+                        btnCancel.textContent = T.cancelProcess;
                         badge.className = "badge badge-running";
                         badge.innerText = T.copyingBackup;
                         text.innerText = `${T.backupPrefix}: ${translateStep(backup.step)} (${backup.processed} / ${backup.total}) — ${backup.percent}%`;
@@ -326,6 +329,7 @@
                     } else if (data.is_running) {
                         btn.disabled = true;
                         btnCancel.style.display = 'inline-block';
+                        btnCancel.textContent = T.cancelScan;
                         badge.className = "badge badge-running";
                         badge.innerText = T.scanning;
                         text.innerText = `${translateStep(data.step)} (${data.scanned} / ${data.total_estimated})`;
@@ -339,9 +343,10 @@
                         badge.innerText = T.idle;
                         text.innerText = data.backup && data.backup.step === "Backup finalizado"
                             ? `${T.backupDone}: ${data.backup.copied} ${T.copiedCount}, ${data.backup.skipped} ${T.skippedCount}, ${data.backup.errors} ${T.errorCount}`
-                            : data.step;
+                            : data.backup && data.backup.step === "Backup cancelado por el usuario"
+                                ? translateStep(data.backup.step) : data.step;
                         fileText.innerText = "";
-                        fill.style.width = data.backup && data.backup.step === "Backup finalizado"
+                        fill.style.width = data.backup && ['Backup finalizado', 'Backup cancelado por el usuario'].includes(data.backup.step)
                             ? `${data.backup.percent}%` : "0%";
                     }
                 });
