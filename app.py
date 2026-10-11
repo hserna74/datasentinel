@@ -69,7 +69,8 @@ def init_db():
                   mtime REAL, 
                   size INTEGER, 
                   last_scan_id INTEGER,
-                  last_checked TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                  crc32 TEXT)''')
+                  last_checked TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                  crc32 TEXT)''')
     
     # Tabla para el historial de ejecuciones
     c.execute('''CREATE TABLE IF NOT EXISTS scans 
