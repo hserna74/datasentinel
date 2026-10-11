@@ -29,6 +29,9 @@ class BackupIntegrityTests(unittest.TestCase):
             db_path = os.path.join(temp, "photos.db")
             conn = sqlite3.connect(db_path)
             conn.execute("CREATE TABLE photos (filepath TEXT, status TEXT)")
+            conn.execute("""CREATE TABLE backup_manifest (
+                filepath TEXT PRIMARY KEY, backup_path TEXT NOT NULL, crc32 TEXT NOT NULL,
+                size INTEGER NOT NULL, verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
             conn.execute("INSERT INTO photos VALUES (?, 'OK')", (source_path,))
             conn.commit()
             conn.close()
@@ -41,6 +44,11 @@ class BackupIntegrityTests(unittest.TestCase):
             self.assertEqual(calculate_crc32(source_path), calculate_crc32(copied_path))
             self.assertEqual(first_progress[-1]["copied"], 1)
             self.assertEqual(first_progress[-1]["errors"], 0)
+            manifest = sqlite3.connect(db_path).execute(
+                "SELECT backup_path, crc32 FROM backup_manifest WHERE filepath = ?", (source_path,)
+            ).fetchone()
+            self.assertEqual(manifest[0], copied_path)
+            self.assertEqual(manifest[1], calculate_crc32(source_path))
             self.assertFalse(any(name.startswith(".photo-checker-") for name in os.listdir(destination)))
 
             second_progress = []
