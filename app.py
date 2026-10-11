@@ -68,7 +68,17 @@ def init_db():
                   total_scanned INTEGER, 
                   corrupt_count INTEGER, 
                   missing_count INTEGER,
-                  status TEXT)''')
+                  status TEXT,
+                  backup_count INTEGER DEFAULT 0,
+                  duration_seconds REAL DEFAULT 0)''')
+
+    # Compatibilidad con bases de datos creadas en versiones anteriores
+    c.execute("PRAGMA table_info(scans)")
+    scan_columns = {row[1] for row in c.fetchall()}
+    if "backup_count" not in scan_columns:
+        c.execute("ALTER TABLE scans ADD COLUMN backup_count INTEGER DEFAULT 0")
+    if "duration_seconds" not in scan_columns:
+        c.execute("ALTER TABLE scans ADD COLUMN duration_seconds REAL DEFAULT 0")
 
     # Tabla para la configuración global
     c.execute('''CREATE TABLE IF NOT EXISTS config 
@@ -203,7 +213,7 @@ def send_webhook_notification(scan_id, corrupt_count, missing_count):
         print(f"Error enviando notificación por webhook: {e}")
 
 def scan_photos():
-    global current_status
+    global current_status, backup_status
     if current_status["is_running"]:
         return
 
@@ -242,7 +252,7 @@ def scan_photos():
 
     if cancel_scan_flag.is_set():
         end_time = datetime.now()
-        c.execute("UPDATE scans SET end_time = ?, status = 'INTERRUMPIDO' WHERE id = ?", (end_time, scan_id))
+        c.execute("UPDATE scans SET end_time = ?, duration_seconds = ?, status = 'INTERRUMPIDO' WHERE id = ?", (end_time, (end_time - start_time).total_seconds(), scan_id))
         conn.commit()
         conn.close()
         current_status = {
@@ -305,8 +315,8 @@ def scan_photos():
 
     if cancel_scan_flag.is_set():
         c.execute('''UPDATE scans 
-                     SET end_time = ?, total_scanned = ?, corrupt_count = ?, status = 'INTERRUMPIDO' 
-                     WHERE id = ?''', (end_time, scanned_count, corrupt_in_this_scan, scan_id))
+                     SET end_time = ?, total_scanned = ?, corrupt_count = ?, duration_seconds = ?, status = 'INTERRUMPIDO' 
+                     WHERE id = ?''', (end_time, scanned_count, corrupt_in_this_scan, (end_time - start_time).total_seconds(), scan_id))
         conn.commit()
         conn.close()
         current_status = {
@@ -351,7 +361,33 @@ def scan_photos():
         global backup_status
         backup_status = progress.copy()
 
-    run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress)
+    try:
+        run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress)
+    except Exception as e:
+        print(f"Error inesperado durante el backup de la ejecución #{scan_id}: {e}")
+        backup_status = {
+            "is_running": False,
+            "step": f"Error en backup: {e}",
+            "current_file": "",
+            "processed": 0,
+            "total": 0,
+            "copied": 0,
+            "skipped": 0,
+            "errors": 1,
+            "percent": 100
+        }
+    finally:
+        # El tiempo total termina cuando concluye también el backup.
+        end_time = datetime.now()
+        duration_seconds = (end_time - start_time).total_seconds()
+        backup_count = int(backup_status.get("copied", 0) or 0)
+        history_conn = sqlite3.connect(DB_PATH)
+        history_conn.execute(
+            "UPDATE scans SET end_time = ?, backup_count = ?, duration_seconds = ? WHERE id = ?",
+            (end_time, backup_count, duration_seconds, scan_id)
+        )
+        history_conn.commit()
+        history_conn.close()
 
     current_status = {
         "is_running": False,
@@ -540,7 +576,7 @@ def handle_config():
 def index():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT id, start_time, end_time, total_scanned, corrupt_count, missing_count, status FROM scans ORDER BY id DESC")
+    c.execute("SELECT id, start_time, end_time, total_scanned, corrupt_count, missing_count, backup_count, duration_seconds, status FROM scans ORDER BY id DESC")
     scans = c.fetchall()
     conn.close()
     return render_template('index.html', scans=scans)

@@ -76,9 +76,11 @@
                         <th>ID</th>
                         <th>Inicio</th>
                         <th>Fin</th>
-                        <th>Archivos Escaneados</th>
-                        <th>Errores</th>
-                        <th>Desaparecidos</th>
+                        <th>Fotos escaneadas</th>
+                        <th>Fotos erróneas</th>
+                        <th>Fotos desaparecidas</th>
+                        <th>Fotos backupeadas</th>
+                        <th>Duración total</th>
                         <th>Estado</th>
                     </tr>
                 </thead>
@@ -91,7 +93,10 @@
                         <td>{{ scan[3] }}</td>
                         <td class="{{ 'text-corrupt' if (scan[4] | default(0, true)) > 0 else '' }}">{{ scan[4] | default(0, true) }}</td>
                         <td class="{{ 'text-missing' if (scan[5] | default(0, true)) > 0 else '' }}">{{ scan[5] | default(0, true) }}</td>
-                        <td>{{ scan[6] }}</td>
+                        <td>{{ scan[6] | default(0, true) }}</td>
+                        {% set duration = (scan[7] | default(0, true)) | int %}
+                        <td>{{ '%02d:%02d:%02d' | format(duration // 3600, (duration % 3600) // 60, duration % 60) }}</td>
+                        <td>{{ scan[8] }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
