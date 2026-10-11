@@ -170,14 +170,22 @@
                     const fileText = document.getElementById('status-file');
                     const fill = document.getElementById('progress-fill');
 
-                    if (data.is_running) {
+                    if (data.backup && data.backup.is_running) {
+                        const backup = data.backup;
+                        btn.disabled = true;
+                        btnCancel.style.display = 'none';
+                        badge.className = "badge badge-running";
+                        badge.innerText = "Copiando backup";
+                        text.innerText = `Backup: ${backup.step} (${backup.processed} / ${backup.total}) — ${backup.percent}%`;
+                        fileText.innerText = backup.current_file ? `Archivo: ${backup.current_file} | Copiados: ${backup.copied} | Omitidos: ${backup.skipped} | Errores: ${backup.errors}` : '';
+                        fill.style.width = `${backup.percent}%`;
+                    } else if (data.is_running) {
                         btn.disabled = true;
                         btnCancel.style.display = 'inline-block';
                         badge.className = "badge badge-running";
                         badge.innerText = "Escaneando";
                         text.innerText = `${data.step} (${data.scanned} / ${data.total_estimated})`;
                         fileText.innerText = data.current_file ? `Procesando: ${data.current_file}` : '';
-                        
                         let pct = data.total_estimated > 0 ? (data.scanned / data.total_estimated) * 100 : 0;
                         fill.style.width = `${pct}%`;
                     } else {
@@ -185,9 +193,12 @@
                         btnCancel.style.display = 'none';
                         badge.className = "badge badge-idle";
                         badge.innerText = "En reposo";
-                        text.innerText = data.step;
+                        text.innerText = data.backup && data.backup.step === "Backup finalizado"
+                            ? `Backup finalizado: ${data.backup.copied} copiados, ${data.backup.skipped} omitidos, ${data.backup.errors} errores`
+                            : data.step;
                         fileText.innerText = "";
-                        fill.style.width = "0%";
+                        fill.style.width = data.backup && data.backup.step === "Backup finalizado"
+                            ? `${data.backup.percent}%` : "0%";
                     }
                 });
         }
