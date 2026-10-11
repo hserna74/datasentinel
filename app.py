@@ -396,6 +396,14 @@ def scan_photos():
         global backup_status
         backup_status = progress.copy()
 
+    backup_run_started = datetime.now()
+    backup_conn = sqlite3.connect(DB_PATH)
+    backup_cursor = backup_conn.cursor()
+    backup_cursor.execute("INSERT INTO backup_runs (start_time, status) VALUES (?, 'RUNNING')", (backup_run_started,))
+    backup_run_id = backup_cursor.lastrowid
+    backup_conn.commit()
+    backup_conn.close()
+
     try:
         run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress)
     except Exception as e:
@@ -416,10 +424,25 @@ def scan_photos():
         end_time = datetime.now()
         duration_seconds = (end_time - start_time).total_seconds()
         backup_count = int(backup_status.get("copied", 0) or 0)
+        backup_errors = int(backup_status.get("errors", 0) or 0)
+        backup_step = str(backup_status.get("step", ""))
+        if backup_step == "Backup deshabilitado":
+            backup_run_state = "DISABLED"
+        elif backup_step.startswith("Backup omitido"):
+            backup_run_state = "SKIPPED"
+        elif backup_errors:
+            backup_run_state = "ERROR"
+        else:
+            backup_run_state = "COMPLETED"
         history_conn = sqlite3.connect(DB_PATH)
         history_conn.execute(
             "UPDATE scans SET end_time = ?, backup_count = ?, duration_seconds = ? WHERE id = ?",
             (end_time, backup_count, duration_seconds, scan_id)
+        )
+        history_conn.execute(
+            "UPDATE backup_runs SET end_time = ?, status = ?, copied_count = ?, skipped_count = ?, error_count = ?, detail = ? WHERE id = ?",
+            (end_time, backup_run_state, backup_count,
+             int(backup_status.get("skipped", 0) or 0), backup_errors, backup_step, backup_run_id)
         )
         history_conn.commit()
         history_conn.close()
@@ -453,6 +476,8 @@ def api_health():
     counts = dict(c.fetchall())
     c.execute("SELECT start_time, end_time, status, backup_count, duration_seconds FROM scans ORDER BY id DESC LIMIT 1")
     last_scan = c.fetchone()
+    c.execute("SELECT start_time, end_time, status, copied_count, skipped_count, error_count FROM backup_runs ORDER BY id DESC LIMIT 1")
+    last_backup = c.fetchone()
     conn.close()
     try:
         usage = shutil.disk_usage(MEDIA_DIR)
@@ -466,7 +491,11 @@ def api_health():
         "storage": storage,
         "last_scan": {"start_time": last_scan[0], "end_time": last_scan[1],
                       "status": last_scan[2], "backup_count": last_scan[3] or 0,
-                      "duration_seconds": last_scan[4] or 0} if last_scan else None
+                      "duration_seconds": last_scan[4] or 0} if last_scan else None,
+        "last_backup": {"start_time": last_backup[0], "end_time": last_backup[1],
+                        "status": last_backup[2], "copied": last_backup[3] or 0,
+                        "skipped": last_backup[4] or 0, "errors": last_backup[5] or 0}
+                       if last_backup else None
     })
 
 
