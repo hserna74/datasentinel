@@ -235,6 +235,26 @@ def is_image_corrupt(filepath):
     except Exception as e:
         return True, str(e)
 
+def is_video_corrupt(filepath):
+    """Valida estructura y metadatos de vídeo con ffprobe, sin decodificar todos los fotogramas."""
+    try:
+        result = subprocess.run(
+            ['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+             '-of', 'default=noprint_wrappers=1:nokey=1', filepath],
+            capture_output=True, text=True, timeout=120, check=False
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            detail = (result.stderr or "ffprobe no pudo leer la estructura del vídeo").strip()
+            return True, detail
+        return False, None
+    except subprocess.TimeoutExpired:
+        return True, "Tiempo de espera agotado al validar el vídeo con ffprobe"
+    except FileNotFoundError:
+        return True, "ffprobe no está instalado; no se puede validar este vídeo"
+    except Exception as e:
+        return True, f"Error validando vídeo: {str(e)}"
+
+
 def send_webhook_notification(scan_id, corrupt_count, missing_count):
     webhook_url = get_config('webhook_url')
     if not webhook_url:
@@ -276,7 +296,9 @@ def scan_photos():
     }
 
     exclude_list = [f.strip() for f in get_config('exclude_folders').split(',') if f.strip()]
-    valid_extensions = ('.jpg', '.jpeg', '.png', '.webp', '.tiff', '.bmp', '.cr2', '.nef', '.arw', '.dng', '.heic', '.heif')
+    image_extensions = ('.jpg', '.jpeg', '.png', '.webp', '.tiff', '.bmp', '.cr2', '.nef', '.arw', '.dng', '.heic', '.heif')
+    video_extensions = ('.mp4', '.mov', '.mkv', '.avi', '.m4v', '.mts', '.m2ts', '.3gp', '.webm')
+    valid_extensions = image_extensions + video_extensions
     files_to_scan = []
 
     for root, dirs, files in os.walk(MEDIA_DIR):
@@ -336,7 +358,11 @@ def scan_photos():
                 corrupt_in_this_scan += 1
             c.execute("UPDATE photos SET last_scan_id = ? WHERE filepath = ?", (scan_id, full_path))
         else:
-            corrupt, error = is_image_corrupt(full_path)
+            extension = os.path.splitext(full_path)[1].lower()
+            if extension in video_extensions:
+                corrupt, error = is_video_corrupt(full_path)
+            else:
+                corrupt, error = is_image_corrupt(full_path)
             status = "CORRUPT" if corrupt else "OK"
             if corrupt:
                 corrupt_in_this_scan += 1
