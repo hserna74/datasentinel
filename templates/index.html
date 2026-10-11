@@ -79,7 +79,7 @@
                         <th>{% if ui_language == 'en' %}Photos scanned{% else %}Fotos examinadas{% endif %}</th>
                         <th>{% if ui_language == 'en' %}Photos with errors{% else %}Fotos con errores{% endif %}</th>
                         <th>{% if ui_language == 'en' %}Missing photos{% else %}Fotos no encontradas{% endif %}</th>
-                        <th>{% if ui_language == 'en' %}Photos copied to backup{% else %}Fotos copiadas a la copia de seguridad{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos copied to backup{% else %}Fotos copiadas{% endif %}</th>
                         <th>{% if ui_language == 'en' %}Total duration{% else %}Duración total{% endif %}</th>
                         <th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th>
                     </tr>
@@ -96,7 +96,7 @@
                         <td>{{ scan[6] | default(0, true) }}</td>
                         {% set duration = (scan[7] | default(0, true)) | int %}
                         <td>{{ '%02d:%02d:%02d' | format(duration // 3600, (duration % 3600) // 60, duration % 60) }}</td>
-                        <td>{% if ui_language == 'en' %}{{ {'EN_PROCESO': 'In progress', 'OK': 'Completed', 'INTERRUMPIDO': 'Interrupted', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% else %}{{ {'EN_PROCESO': 'En curso', 'OK': 'Finalizada', 'INTERRUMPIDO': 'Interrumpida', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% endif %}</td>
+                        <td>{% if ui_language == 'en' %}{{ {'EN_PROCESO': 'In progress', 'COMPLETADO': 'Completed', 'OK': 'Completed', 'INTERRUMPIDO': 'Interrupted', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% else %}{{ {'EN_PROCESO': 'En curso', 'COMPLETADO': 'Finalizada', 'OK': 'Finalizada', 'INTERRUMPIDO': 'Interrumpida', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% endif %}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -193,7 +193,7 @@
             serverCommunicationError: 'Error de comunicación con el servidor.', saved: 'Configuración guardada correctamente.', notAvailable: 'N/D',
             steps: {'En reposo':'En reposo','Backup en reposo':'Copia de seguridad en reposo','Buscando archivos...':'Buscando archivos...','Verificando imágenes...':'Verificando imágenes...','Verificando archivos desaparecidos...':'Verificando archivos no encontrados...','Análisis interrumpido por el usuario':'Análisis cancelado por el usuario','En reposo (Última ejecución finalizada)':'En reposo (última ejecución finalizada)','Backup finalizado':'Copia de seguridad finalizada'}
         };
-        function translateStep(step) { return T.steps[step] || step; }
+        function translateStep(step) { if (step && step.startsWith('Error en backup:')) return UI_LANGUAGE === 'en' ? step.replace('Error en backup:', 'Backup error:') : step.replace('Error en backup:', 'Error en la copia de seguridad:'); return T.steps[step] || step; }
 
         let currentSelectedScanId = null;
 
