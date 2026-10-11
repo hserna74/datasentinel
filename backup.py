@@ -16,8 +16,8 @@ def calculate_crc32(filepath, chunk_size=65536):
     except Exception:
         return None
 
-def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress_callback=None):
-    """Copia las fotos sanas y notifica el progreso después de procesar cada archivo."""
+def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress_callback=None, cancel_event=None):
+    """Copia fotos sanas, verifica integridad y permite cancelar entre archivos."""
     def report(is_running, step, current_file="", processed=0, total=0,
                copied=0, skipped=0, errors=0):
         status = {
@@ -74,7 +74,11 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     print("Iniciando proceso de copia de seguridad (validación por CRC y existencia)...")
     report(True, "Preparando copia de seguridad", total=total_count)
 
+    cancelled = False
     for src_path in healthy_photos:
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            break
         filename = os.path.basename(src_path)
         if not os.path.isfile(src_path):
             processed_count += 1
@@ -170,8 +174,11 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                    total_count, copied_count, skipped_count, error_count)
 
     manifest_conn.close()
-    print(f"Backup finalizado. Copiados (nuevos o modificados): {copied_count}, Omitidos (idénticos): {skipped_count}, Errores: {error_count}")
-    report(False, "Backup finalizado", "", processed_count, total_count,
+    if cancel_event is not None and cancel_event.is_set():
+        cancelled = True
+    final_step = "Backup cancelado por el usuario" if cancelled else "Backup finalizado"
+    print(f"{final_step}. Copiados (nuevos o modificados): {copied_count}, Omitidos (idénticos): {skipped_count}, Errores: {error_count}")
+    report(False, final_step, "", processed_count, total_count,
            copied_count, skipped_count, error_count)
 
 
