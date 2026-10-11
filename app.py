@@ -409,9 +409,22 @@ def scan_photos():
     db_paths = [r[0] for r in c.fetchall()]
 
     for db_path in db_paths:
+        if cancel_scan_flag.is_set():
+            break
         if db_path not in existing_paths and not os.path.exists(db_path):
             c.execute("UPDATE photos SET status = 'MISSING', error = 'Archivo no encontrado en disco; requiere confirmación manual', last_scan_id = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
                       (scan_id, db_path))
+
+    if cancel_scan_flag.is_set():
+        end_time = datetime.now()
+        c.execute("UPDATE scans SET end_time = ?, total_scanned = ?, duration_seconds = ?, status = 'INTERRUMPIDO' WHERE id = ?",
+                  (end_time, scanned_count, (end_time - start_time).total_seconds(), scan_id))
+        conn.commit()
+        conn.close()
+        current_status = {"is_running": False, "step": "Análisis interrumpido por el usuario",
+                          "current_file": "", "scanned": scanned_count,
+                          "total_estimated": len(files_to_scan), "start_time": None}
+        return
 
     # Cuenta todos los desaparecidos aún pendientes, no solo los nuevos.
     c.execute("SELECT COUNT(*) FROM photos WHERE status = 'MISSING'")
@@ -451,7 +464,7 @@ def scan_photos():
         if is_read_only_mode():
             update_backup_progress(backup_status)
         else:
-            run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress)
+            run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, cancel_scan_flag)
     except Exception as e:
         print(f"Error inesperado durante el backup de la ejecución #{scan_id}: {e}")
         backup_status = {
@@ -472,7 +485,9 @@ def scan_photos():
         backup_count = int(backup_status.get("copied", 0) or 0)
         backup_errors = int(backup_status.get("errors", 0) or 0)
         backup_step = str(backup_status.get("step", ""))
-        if backup_step == "Backup deshabilitado":
+        if backup_step == "Backup cancelado por el usuario":
+            backup_run_state = "CANCELLED"
+        elif backup_step == "Backup deshabilitado":
             backup_run_state = "DISABLED"
         elif backup_step.startswith("Backup omitido"):
             backup_run_state = "SKIPPED"
