@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import shutil
+import tempfile
 import zlib
 
 def calculate_crc32(filepath, chunk_size=65536):
@@ -94,18 +95,28 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
             else:
                 report(True, "Copiando y verificando", filename, processed_count,
                        total_count, copied_count, skipped_count, error_count)
-                shutil.copy2(src_path, dest_path)
 
-                # Validación post-copia mediante CRC
-                dest_crc_after = calculate_crc32(dest_path)
-                if not src_crc:
-                    src_crc = calculate_crc32(src_path)
-
-                if src_crc and dest_crc_after and src_crc == dest_crc_after:
+                # Escribe en un temporal del mismo directorio para que os.replace
+                # sea atómico y una interrupción no destruya la copia anterior.
+                fd, temp_path = tempfile.mkstemp(
+                    prefix=".photo-checker-", suffix=".tmp", dir=dest_folder
+                )
+                os.close(fd)
+                try:
+                    shutil.copy2(src_path, temp_path)
+                    if not src_crc:
+                        src_crc = calculate_crc32(src_path)
+                    temp_crc = calculate_crc32(temp_path)
+                    if not src_crc or not temp_crc or src_crc != temp_crc:
+                        raise IOError(f"Falló la verificación CRC32 de la copia: {src_path}")
+                    os.replace(temp_path, dest_path)
                     copied_count += 1
-                else:
-                    error_count += 1
-                    print(f"Error de integridad en backup para: {src_path}")
+                finally:
+                    try:
+                        if os.path.exists(temp_path):
+                            os.remove(temp_path)
+                    except OSError:
+                        pass
 
         except Exception as e:
             error_count += 1
