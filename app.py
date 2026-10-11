@@ -102,6 +102,12 @@ def init_db():
     if "crc32" not in photo_columns:
         c.execute("ALTER TABLE photos ADD COLUMN crc32 TEXT")
 
+    c.execute('''CREATE TABLE IF NOT EXISTS backup_manifest
+                 (filepath TEXT PRIMARY KEY,
+                  backup_path TEXT NOT NULL,
+                  crc32 TEXT NOT NULL,
+                  size INTEGER NOT NULL,
+                  verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)''')
     c.execute('''CREATE TABLE IF NOT EXISTS backup_runs
                  (id INTEGER PRIMARY KEY AUTOINCREMENT,
                   start_time TIMESTAMP NOT NULL,
@@ -607,9 +613,13 @@ def restore_photo_from_backup():
     if not filepath or not is_path_in_media(filepath) or not os.path.isfile(filepath):
         return jsonify({"result": "invalid_path"}), 400
     backup_root = os.path.realpath(get_config('backup_destination_dir') or '/media/backup')
-    media_root = os.path.realpath(MEDIA_DIR)
-    relative = os.path.relpath(os.path.realpath(filepath), media_root)
-    backup_path = os.path.realpath(os.path.join(backup_root, relative))
+    conn = sqlite3.connect(DB_PATH)
+    manifest = conn.execute("SELECT backup_path, crc32 FROM backup_manifest WHERE filepath = ?", (filepath,)).fetchone()
+    conn.close()
+    if not manifest:
+        return jsonify({"result": "backup_not_verified"}), 409
+    backup_path = os.path.realpath(manifest[0])
+    expected_crc = manifest[1]
     try:
         if os.path.commonpath([backup_root, backup_path]) != backup_root:
             return jsonify({"result": "invalid_backup_path"}), 400
@@ -618,8 +628,8 @@ def restore_photo_from_backup():
     if not os.path.isfile(backup_path):
         return jsonify({"result": "backup_not_found"}), 404
     backup_crc = calculate_crc32(backup_path)
-    if not backup_crc:
-        return jsonify({"result": "backup_unreadable"}), 409
+    if not backup_crc or backup_crc != expected_crc:
+        return jsonify({"result": "backup_integrity_failed"}), 409
 
     import tempfile
     fd, temp_path = tempfile.mkstemp(prefix=".restore-", suffix=".tmp", dir=os.path.dirname(filepath))
@@ -627,7 +637,7 @@ def restore_photo_from_backup():
     quarantine_path = None
     try:
         shutil.copy2(backup_path, temp_path)
-        if calculate_crc32(temp_path) != backup_crc:
+        if calculate_crc32(temp_path) != expected_crc:
             return jsonify({"result": "restore_verification_failed"}), 409
         os.makedirs(QUARANTINE_DIR, exist_ok=True)
         stem, extension = os.path.splitext(os.path.basename(filepath))
