@@ -526,7 +526,7 @@ def api_health():
         storage = {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0}
     return jsonify({
         "read_only": is_read_only_mode(),
-        "status": "critical" if counts.get("CORRUPT", 0) or counts.get("MISSING", 0) else "healthy",
+        "status": "critical" if counts.get("CORRUPT", 0) or counts.get("MISSING", 0) or (last_backup and last_backup[5]) else "healthy",
         "counts": {"ok": counts.get("OK", 0), "corrupt": counts.get("CORRUPT", 0),
                    "missing": counts.get("MISSING", 0), "total": sum(counts.values())},
         "storage": storage,
