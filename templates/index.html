@@ -325,7 +325,7 @@
                                 ignoreBtn.addEventListener('click', () => resolveMissing(item.filepath, 'ignore'));
                                 actionCell.append(deletedBtn, ignoreBtn);
                             } else {
-                                actionCell.textContent = 'N/A';
+                                actionCell.textContent = T.notAvailable;
                             }
 
                             tr.append(previewCell, pathCell, statusCell, errorCell, actionCell);
