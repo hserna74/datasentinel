@@ -15,6 +15,10 @@ Set `APP_LANGUAGE` to `es` or `en`. If the variable is absent or invalid, the in
 - The health endpoint is available at `/api/health`; exact duplicate results are available at `/api/duplicates`.
 - Restoring a file from backup is an explicit action. The current file is moved into the quarantine folder, the backup is CRC-verified, and the action is recorded in SQLite.
 
+## Read-only mode
+
+Set `READ_ONLY_MODE: "true"` in Docker Compose to disable backup writes, quarantine, restoration and configuration changes. Scanning still updates the application database so the health report remains useful. Set it to `false` to enable normal operations.
+
 ## Data persistence
 
 Keep the `./data:/data` volume mounted. Database schema changes are applied additively so existing history is preserved.
