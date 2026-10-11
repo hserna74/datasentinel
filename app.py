@@ -540,6 +540,26 @@ def api_health():
     })
 
 
+@app.route('/api/backups/history')
+def api_backup_history():
+    try:
+        limit = int(request.args.get("limit", "10"))
+    except (TypeError, ValueError):
+        limit = 10
+    limit = min(100, max(1, limit))
+    conn = sqlite3.connect(DB_PATH)
+    rows = conn.execute(
+        "SELECT id, start_time, end_time, status, copied_count, skipped_count, error_count, detail "
+        "FROM backup_runs ORDER BY id DESC LIMIT ?", (limit,)
+    ).fetchall()
+    conn.close()
+    return jsonify([{
+        "id": row[0], "start_time": row[1], "end_time": row[2], "status": row[3],
+        "copied": row[4] or 0, "skipped": row[5] or 0, "errors": row[6] or 0,
+        "detail": row[7] or ""
+    } for row in rows])
+
+
 @app.route('/api/duplicates')
 def api_duplicates():
     """Busca duplicados exactos por CRC32 y tamaño, sin análisis visual."""
