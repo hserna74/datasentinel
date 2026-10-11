@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Verificador de Fotos Synology Pro</title>
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; background: #f0f2f5; margin: 0; padding: 20px; color: #1c1e21; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        h1, h2 { margin-top: 0; color: #2c3e50; }
+        
+        .status-header, .detail-header { display: flex; justify-content: space-between; align-items: center; }
+        .badge { padding: 6px 12px; border-radius: 20px; font-weight: bold; font-size: 0.9em; }
+        .badge-running { background: #e3f2fd; color: #0d47a1; }
+        .badge-idle { background: #e8f5e9; color: #1b5e20; }
+        .progress-bar-bg { background: #eee; height: 10px; border-radius: 5px; overflow: hidden; margin-top: 10px; }
+        .progress-bar-fill { background: #2196f3; height: 100%; width: 0%; transition: width 0.3s; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 12px; border-bottom: 1px solid #e0e0e0; text-align: left; }
+        th { background: #f8f9fa; font-weight: 600; }
+        
+        .clickable-row { cursor: pointer; transition: background 0.15s; }
+        .clickable-row:hover { background: #f5f5f5; }
+        .clickable-row.selected { background: #e3f2fd !important; }
+        
+        .text-corrupt { color: #d32f2f; font-weight: bold; }
+        .text-missing { color: #f57c00; font-weight: bold; }
+        
+        button { background: #1976d2; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+        button:hover { background: #1565c0; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        
+        .btn-secondary { background: #388e3c; }
+        .btn-warning { background: #d32f2f; }
+        .btn-warning:hover { background: #b71c1c; }
+        .btn-cancel { background: #c62828; margin-left: 10px; display: none; }
+        .btn-cancel:hover { background: #b71c1c; }
+        
+        .img-preview { max-width: 120px; max-height: 80px; border-radius: 4px; object-fit: cover; }
+        
+        .form-group { margin-bottom: 12px; }
+        .form-group label { display: block; font-weight: bold; margin-bottom: 4px; }
+        .form-group input { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Verificador de Fototeca Synology (Pro)</h1>
+        
+        <!-- BLOQUE 1: ESTADO ACTUAL -->
+        <div class="card">
+            <div class="status-header">
+                <div>
+                    <h2>Estado Actual del Sistema</h2>
+                    <div id="status-text">Cargando estado...</div>
+                    <div id="status-file" style="font-size: 0.85em; color: #666; margin-top: 4px;"></div>
+                </div>
+                <div>
+                    <span id="status-badge" class="badge badge-idle">En reposo</span>
+                    <button id="btn-scan" onclick="triggerScan()" style="margin-left: 10px;">Escanear Ahora</button>
+                    <button id="btn-cancel" class="btn-cancel" onclick="cancelScan()">Cancelar Análisis</button>
+                </div>
+            </div>
+            <div class="progress-bar-bg">
+                <div id="progress-fill" class="progress-bar-fill"></div>
+            </div>
+        </div>
+
+        <!-- BLOQUE 2: HISTORIAL -->
+        <div class="card">
+            <h2>Historial de Ejecuciones</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Inicio</th>
+                        <th>Fin</th>
+                        <th>Archivos Escaneados</th>
+                        <th>Errores</th>
+                        <th>Desaparecidos</th>
+                        <th>Estado</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for scan in scans %}
+                    <tr class="clickable-row" onclick="selectScan({{ scan[0] }}, this)">
+                        <td>#{{ scan[0] }}</td>
+                        <td>{{ scan[1] }}</td>
+                        <td>{{ scan[2] or 'En proceso...' }}</td>
+                        <td>{{ scan[3] }}</td>
+                        <td class="{{ 'text-corrupt' if (scan[4] | default(0, true)) > 0 else '' }}">{{ scan[4] | default(0, true) }}</td>
+                        <td class="{{ 'text-missing' if (scan[5] | default(0, true)) > 0 else '' }}">{{ scan[5] | default(0, true) }}</td>
+                        <td>{{ scan[6] }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- BLOQUE 3: DETALLE Y ACCIONES DE CUARENTENA -->
+        <div class="card" id="detail-card">
+            <div class="detail-header">
+                <div>
+                    <h2 id="detail-title">Detalle de Incidencias</h2>
+                    <p id="detail-subtitle" style="color: #666; margin: 0;">Selecciona una fila del historial para ver las fotos corruptas o desaparecidas.</p>
+                </div>
+                <button id="btn-export" class="btn-secondary" style="display: none;" onclick="exportCSV()">Descargar CSV</button>
+            </div>
+
+            <table id="detail-table" style="display: none;">
+                <thead>
+                    <tr>
+                        <th>Previsualización</th>
+                        <th>Ruta del Archivo</th>
+                        <th>Tipo</th>
+                        <th>Detalle del Error</th>
+                        <th>Acciones</th>
+                    </tr>
+                </thead>
+                <tbody id="detail-tbody">
+                </tbody>
+            </table>
+        </div>
+
+        <!-- BLOQUE 4: CONFIGURACIÓN Y BACKUPS -->
+        <div class="card">
+            <h2>Configuración del Sistema</h2>
+            <div class="form-group">
+                <label>Intervalo de Escaneo Automático (Horas):</label>
+                <input type="number" id="cfg-interval" value="24" min="1">
+            </div>
+            <div class="form-group">
+                <label>Webhook de Notificación (Discord / Telegram / Generic):</label>
+                <input type="text" id="cfg-webhook" placeholder="https://discord.com/api/webhooks/...">
+            </div>
+            <div class="form-group">
+                <label>Carpetas Excluidas (separadas por comas):</label>
+                <input type="text" id="cfg-exclude" value="@eaDir,#recycle,@tmp,_cuarentena">
+            </div>
+
+            <hr style="margin: 20px 0; border: 0; border-top: 1px solid #eee;">
+
+            <!-- Opciones de Backup Integradas -->
+            <div class="form-group">
+                <label>
+                    <input type="checkbox" id="cfg-backup-enabled"> Habilitar backup automático al finalizar cada escaneo
+                </label>
+            </div>
+            <div class="form-group">
+                <label>Ruta de Destino del Backup (Volumen Docker):</label>
+                <input type="text" id="cfg-backup-dir" value="/media/backup">
+            </div>
+
+            <button onclick="saveConfig()">Guardar Configuración</button>
+        </div>
+    </div>
+
+    <script>
+        let currentSelectedScanId = null;
+
+        function updateStatus() {
+            fetch('/api/status')
+                .then(r => r.json())
+                .then(data => {
+                    const btn = document.getElementById('btn-scan');
+                    const btnCancel = document.getElementById('btn-cancel');
+                    const badge = document.getElementById('status-badge');
+                    const text = document.getElementById('status-text');
+                    const fileText = document.getElementById('status-file');
+                    const fill = document.getElementById('progress-fill');
+
+                    if (data.is_running) {
+                        btn.disabled = true;
+                        btnCancel.style.display = 'inline-block';
+                        badge.className = "badge badge-running";
+                        badge.innerText = "Escaneando";
+                        text.innerText = `${data.step} (${data.scanned} / ${data.total_estimated})`;
+                        fileText.innerText = data.current_file ? `Procesando: ${data.current_file}` : '';
+                        
+                        let pct = data.total_estimated > 0 ? (data.scanned / data.total_estimated) * 100 : 0;
+                        fill.style.width = `${pct}%`;
+                    } else {
+                        btn.disabled = false;
+                        btnCancel.style.display = 'none';
+                        badge.className = "badge badge-idle";
+                        badge.innerText = "En reposo";
+                        text.innerText = data.step;
+                        fileText.innerText = "";
+                        fill.style.width = "0%";
+                    }
+                });
+        }
+
+        function triggerScan() {
+            fetch('/api/scan/start', { method: 'POST' }).then(() => updateStatus());
+        }
+
+        function cancelScan() {
+            if (confirm("¿Estás seguro de que deseas cancelar el análisis actual?")) {
+                fetch('/api/scan/cancel', { method: 'POST' })
+                    .then(r => r.json())
+                    .then(() => {
+                        alert("Señal de cancelación enviada.");
+                        updateStatus();
+                    });
+            }
+        }
+
+        function selectScan(scanId, rowElement) {
+            currentSelectedScanId = scanId;
+            document.querySelectorAll('.clickable-row').forEach(r => r.classList.remove('selected'));
+            rowElement.classList.add('selected');
+
+            fetch(`/api/scans/${scanId}/details`)
+                .then(r => r.json())
+                .then(data => {
+                    const title = document.getElementById('detail-title');
+                    const subtitle = document.getElementById('detail-subtitle');
+                    const table = document.getElementById('detail-table');
+                    const tbody = document.getElementById('detail-tbody');
+                    const exportBtn = document.getElementById('btn-export');
+
+                    title.innerText = `Detalle de Incidencias - Ejecución #${scanId}`;
+                    tbody.innerHTML = '';
+
+                    if (data.length === 0) {
+                        subtitle.innerText = "Esta ejecución no detectó ningún archivo corrupto ni desaparecido.";
+                        subtitle.style.display = "block";
+                        table.style.display = "none";
+                        exportBtn.style.display = "none";
+                    } else {
+                        subtitle.style.display = "none";
+                        table.style.display = "table";
+                        exportBtn.style.display = "inline-block";
+
+                        data.forEach(item => {
+                            const tr = document.createElement('tr');
+                            const statusClass = item.status === 'CORRUPT' ? 'text-corrupt' : 'text-missing';
+                            const statusLabel = item.status === 'CORRUPT' ? 'Corrupto' : 'Desaparecido';
+                            
+                            const previewCell = document.createElement('td');
+                            if (item.status === 'CORRUPT') {
+                                const img = document.createElement('img');
+                                img.src = `/api/photo/preview?path=${encodeURIComponent(item.filepath)}`;
+                                img.className = 'img-preview';
+                                img.alt = 'Vista previa';
+                                previewCell.appendChild(img);
+                            } else {
+                                previewCell.textContent = 'N/A';
+                            }
+
+                            const pathCell = document.createElement('td');
+                            pathCell.textContent = item.filepath || '';
+                            const statusCell = document.createElement('td');
+                            statusCell.className = statusClass;
+                            statusCell.textContent = statusLabel;
+                            const errorCell = document.createElement('td');
+                            errorCell.textContent = item.error || '';
+                            const actionCell = document.createElement('td');
+                            if (item.status === 'CORRUPT') {
+                                const quarantineBtn = document.createElement('button');
+                                quarantineBtn.className = 'btn-warning';
+                                quarantineBtn.textContent = 'Cuarentena';
+                                quarantineBtn.addEventListener('click', () => moveToQuarantine(encodeURIComponent(item.filepath)));
+                                actionCell.appendChild(quarantineBtn);
+                            } else if (item.status === 'MISSING') {
+                                const deletedBtn = document.createElement('button');
+                                deletedBtn.textContent = 'Confirmar borrado';
+                                deletedBtn.className = 'btn-warning';
+                                deletedBtn.addEventListener('click', () => resolveMissing(item.filepath, 'confirm_deleted'));
+                                const ignoreBtn = document.createElement('button');
+                                ignoreBtn.textContent = 'Ignorar en adelante';
+                                ignoreBtn.className = 'btn-secondary';
+                                ignoreBtn.style.marginLeft = '6px';
+                                ignoreBtn.addEventListener('click', () => resolveMissing(item.filepath, 'ignore'));
+                                actionCell.append(deletedBtn, ignoreBtn);
+                            } else {
+                                actionCell.textContent = 'N/A';
+                            }
+
+                            tr.append(previewCell, pathCell, statusCell, errorCell, actionCell);
+                            tbody.appendChild(tr);
+                        });
+                    }
+                });
+        }
+
+        function moveToQuarantine(encodedPath) {
+            const path = decodeURIComponent(encodedPath);
+            if (confirm(`¿Mover el archivo a la carpeta de cuarentena?\n${path}`)) {
+                fetch('/api/photo/quarantine', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path: path })
+                })
+                .then(r => r.json())
+                .then(res => {
+                    if (res.result === 'success') {
+                        alert('Archivo movido con éxito a cuarentena.');
+                        if (currentSelectedScanId) selectScan(currentSelectedScanId, document.querySelector('.clickable-row.selected'));
+                    } else {
+                        alert(`Error moviendo el archivo: ${res.message || res.result}`);
+                    }
+                });
+            }
+        }
+
+        function resolveMissing(path, action) {
+            const message = action === 'confirm_deleted'
+                ? `¿Confirmas que el archivo se ha borrado y no debe seguir apareciendo?\n${path}`
+                : `¿Quieres dejar de avisar sobre este archivo desaparecido?\n${path}`;
+            if (!confirm(message)) return;
+            fetch('/api/photo/missing/resolve', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path, action })
+            })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ok, data}) => {
+                if (!ok || data.result !== 'success') {
+                    alert(`No se pudo actualizar la incidencia: ${data.result || 'error'}`);
+                    return;
+                }
+                alert(action === 'confirm_deleted'
+                    ? 'Borrado confirmado. No se volverá a avisar.'
+                    : 'Incidencia ignorada. No se volverá a avisar.');
+                if (currentSelectedScanId) {
+                    const selected = document.querySelector('.clickable-row.selected');
+                    if (selected) selectScan(currentSelectedScanId, selected);
+                }
+            })
+            .catch(() => alert('Error de comunicación con el servidor.'));
+        }
+
+        function exportCSV() {
+            if (currentSelectedScanId) {
+                window.location.href = `/api/scans/${currentSelectedScanId}/export/csv`;
+            }
+        }
+
+        function loadConfig() {
+            fetch('/api/config')
+                .then(r => r.json())
+                .then(cfg => {
+                    if (cfg.scan_interval_hours) document.getElementById('cfg-interval').value = cfg.scan_interval_hours;
+                    if (cfg.webhook_url) document.getElementById('cfg-webhook').value = cfg.webhook_url;
+                    if (cfg.exclude_folders) document.getElementById('cfg-exclude').value = cfg.exclude_folders;
+                    
+                    // Cargar parámetros de backup
+                    if (cfg.backup_enabled) document.getElementById('cfg-backup-enabled').checked = (cfg.backup_enabled === 'true');
+                    if (cfg.backup_destination_dir) document.getElementById('cfg-backup-dir').value = cfg.backup_destination_dir;
+                });
+        }
+
+        function saveConfig() {
+            const payload = {
+                scan_interval_hours: document.getElementById('cfg-interval').value,
+                webhook_url: document.getElementById('cfg-webhook').value,
+                exclude_folders: document.getElementById('cfg-exclude').value,
+                backup_enabled: document.getElementById('cfg-backup-enabled').checked ? 'true' : 'false',
+                backup_destination_dir: document.getElementById('cfg-backup-dir').value
+            };
+
+            fetch('/api/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            })
+            .then(r => r.json())
+            .then(() => alert('Configuración guardada correctamente.'));
+        }
+
+        setInterval(updateStatus, 2000);
+        updateStatus();
+        loadConfig();
+    </script>
+</body>
+</html>
