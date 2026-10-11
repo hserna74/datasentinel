@@ -11,7 +11,7 @@ from datetime import datetime
 from flask import Flask, render_template, jsonify, Response, send_file, request
 from PIL import Image
 from apscheduler.schedulers.background import BackgroundScheduler
-from backup import run_photo_backup
+from backup import run_photo_backup, calculate_crc32
 
 
 app = Flask(__name__)
@@ -69,7 +69,7 @@ def init_db():
                   mtime REAL, 
                   size INTEGER, 
                   last_scan_id INTEGER,
-                  last_checked TIMESTAMP DEFAULT CURRENT_TIMESTAMP)''')
+                  last_checked TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                  crc32 TEXT)''')
     
     # Tabla para el historial de ejecuciones
     c.execute('''CREATE TABLE IF NOT EXISTS scans 
@@ -90,6 +90,29 @@ def init_db():
         c.execute("ALTER TABLE scans ADD COLUMN backup_count INTEGER DEFAULT 0")
     if "duration_seconds" not in scan_columns:
         c.execute("ALTER TABLE scans ADD COLUMN duration_seconds REAL DEFAULT 0")
+
+    # CRC32 cache compatible con bases de datos existentes.
+    c.execute("PRAGMA table_info(photos)")
+    photo_columns = {row[1] for row in c.fetchall()}
+    if "crc32" not in photo_columns:
+        c.execute("ALTER TABLE photos ADD COLUMN crc32 TEXT")
+
+    c.execute('''CREATE TABLE IF NOT EXISTS backup_runs
+                 (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  start_time TIMESTAMP NOT NULL,
+                  end_time TIMESTAMP,
+                  status TEXT NOT NULL,
+                  copied_count INTEGER DEFAULT 0,
+                  skipped_count INTEGER DEFAULT 0,
+                  error_count INTEGER DEFAULT 0,
+                  detail TEXT)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS file_actions
+                 (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  action TEXT NOT NULL,
+                  original_path TEXT NOT NULL,
+                  resulting_path TEXT,
+                  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                  detail TEXT)''')
 
     # Tabla para la configuración global
     c.execute('''CREATE TABLE IF NOT EXISTS config 
@@ -420,6 +443,133 @@ scheduler.add_job(scan_photos, 'interval', hours=interval, id='photo_scan_job')
 scheduler.start()
 
 # ENDPOINTS API Y FUNCIONALIDADES
+@app.route('/api/health')
+def api_health():
+    """Resumen del estado de la fototeca y del almacenamiento."""
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT status, COUNT(*) FROM photos GROUP BY status")
+    counts = dict(c.fetchall())
+    c.execute("SELECT start_time, end_time, status, backup_count, duration_seconds FROM scans ORDER BY id DESC LIMIT 1")
+    last_scan = c.fetchone()
+    conn.close()
+    try:
+        usage = shutil.disk_usage(MEDIA_DIR)
+        storage = {"total_bytes": usage.total, "used_bytes": usage.used, "free_bytes": usage.free}
+    except OSError:
+        storage = {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0}
+    return jsonify({
+        "status": "critical" if counts.get("CORRUPT", 0) or counts.get("MISSING", 0) else "healthy",
+        "counts": {"ok": counts.get("OK", 0), "corrupt": counts.get("CORRUPT", 0),
+                   "missing": counts.get("MISSING", 0), "total": sum(counts.values())},
+        "storage": storage,
+        "last_scan": {"start_time": last_scan[0], "end_time": last_scan[1],
+                      "status": last_scan[2], "backup_count": last_scan[3] or 0,
+                      "duration_seconds": last_scan[4] or 0} if last_scan else None
+    })
+
+
+@app.route('/api/duplicates')
+def api_duplicates():
+    """Busca duplicados exactos por CRC32 y tamaño, sin análisis visual."""
+    conn = sqlite3.connect(DB_PATH)
+    rows = conn.execute("SELECT filepath, mtime, size, crc32 FROM photos WHERE status = 'OK' ORDER BY filepath").fetchall()
+    conn.close()
+    grouped, errors = {}, 0
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        for filepath, saved_mtime, saved_size, cached_crc in rows:
+            if not is_path_in_media(filepath) or not os.path.isfile(filepath):
+                continue
+            try:
+                stat = os.stat(filepath)
+                if stat.st_mtime != saved_mtime or stat.st_size != saved_size:
+                    continue
+                crc = cached_crc or calculate_crc32(filepath)
+                if not crc:
+                    errors += 1
+                    continue
+                if not cached_crc:
+                    conn.execute("UPDATE photos SET crc32 = ? WHERE filepath = ? AND mtime = ? AND size = ?",
+                                 (crc, filepath, saved_mtime, saved_size))
+                grouped.setdefault((crc, saved_size), []).append(filepath)
+            except OSError:
+                errors += 1
+        conn.commit()
+    finally:
+        conn.close()
+    groups = [{"crc32": crc, "size": size, "count": len(paths), "files": paths}
+              for (crc, size), paths in grouped.items() if len(paths) > 1]
+    groups.sort(key=lambda item: (-item["count"], -item["size"]))
+    return jsonify({"groups": groups, "group_count": len(groups),
+                    "duplicate_files": sum(g["count"] - 1 for g in groups),
+                    "errors": errors, "method": "CRC32+size"})
+
+
+@app.route('/api/photo/restore', methods=['POST'])
+def restore_photo_from_backup():
+    """Restaura una fotografía explícitamente y conserva el original en cuarentena."""
+    data = request.get_json(silent=True) or {}
+    filepath = data.get("path")
+    if not filepath or not is_path_in_media(filepath) or not os.path.isfile(filepath):
+        return jsonify({"result": "invalid_path"}), 400
+    backup_root = os.path.realpath(get_config('backup_destination_dir') or '/media/backup')
+    media_root = os.path.realpath(MEDIA_DIR)
+    relative = os.path.relpath(os.path.realpath(filepath), media_root)
+    backup_path = os.path.realpath(os.path.join(backup_root, relative))
+    try:
+        if os.path.commonpath([backup_root, backup_path]) != backup_root:
+            return jsonify({"result": "invalid_backup_path"}), 400
+    except ValueError:
+        return jsonify({"result": "invalid_backup_path"}), 400
+    if not os.path.isfile(backup_path):
+        return jsonify({"result": "backup_not_found"}), 404
+    backup_crc = calculate_crc32(backup_path)
+    if not backup_crc:
+        return jsonify({"result": "backup_unreadable"}), 409
+
+    import tempfile
+    fd, temp_path = tempfile.mkstemp(prefix=".restore-", suffix=".tmp", dir=os.path.dirname(filepath))
+    os.close(fd)
+    quarantine_path = None
+    try:
+        shutil.copy2(backup_path, temp_path)
+        if calculate_crc32(temp_path) != backup_crc:
+            return jsonify({"result": "restore_verification_failed"}), 409
+        os.makedirs(QUARANTINE_DIR, exist_ok=True)
+        stem, extension = os.path.splitext(os.path.basename(filepath))
+        quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore{extension}")
+        suffix = 1
+        while os.path.exists(quarantine_path):
+            quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore-{suffix}{extension}")
+            suffix += 1
+        shutil.move(filepath, quarantine_path)
+        try:
+            os.replace(temp_path, filepath)
+        except Exception:
+            if not os.path.exists(filepath) and os.path.exists(quarantine_path):
+                shutil.move(quarantine_path, filepath)
+            raise
+        conn = sqlite3.connect(DB_PATH)
+        stat = os.stat(filepath)
+        conn.execute("UPDATE photos SET status = 'OK', error = 'Restaurado desde backup verificado', mtime = ?, size = ?, crc32 = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
+                     (stat.st_mtime, stat.st_size, backup_crc, filepath))
+        conn.execute("INSERT INTO file_actions (action, original_path, resulting_path, detail) VALUES (?, ?, ?, ?)",
+                     ("restore", filepath, quarantine_path, f"Restaurado desde {backup_path}; CRC32={backup_crc}"))
+        conn.commit()
+        conn.close()
+        return jsonify({"result": "success", "quarantined_original": quarantine_path, "crc32": backup_crc})
+    except Exception as e:
+        app.logger.exception("Error restaurando %s desde backup", filepath)
+        return jsonify({"result": "restore_error", "message": str(e)}), 500
+    finally:
+        try:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+        except OSError:
+            pass
+
+
 @app.route('/api/status')
 def api_status():
     status = current_status.copy()
@@ -516,6 +666,8 @@ def move_to_quarantine():
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
         c.execute("UPDATE photos SET status = 'QUARANTINED', filepath = ? WHERE filepath = ?", (dest_path, filepath))
+        c.execute("INSERT INTO file_actions (action, original_path, resulting_path, detail) VALUES (?, ?, ?, ?)",
+                  ("quarantine", filepath, dest_path, "Movimiento manual desde la interfaz"))
         conn.commit()
         conn.close()
         return jsonify({"result": "success", "new_path": dest_path})
