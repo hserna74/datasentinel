@@ -6,6 +6,7 @@ services:
     container_name: photo_checker
     environment:
       APP_LANGUAGE: es  # es = español, en = inglés
+      READ_ONLY_MODE: "false"  # true = deshabilita escrituras sobre fotos y configuración
     pull_policy: always               # Forzar comprobación/descarga de la última imagen en Docker Hub
     ports:
       - "8085:5000"
