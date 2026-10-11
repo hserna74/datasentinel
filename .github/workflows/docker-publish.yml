@@ -35,5 +35,4 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: |
-            hserna74/synology-photo-checker:latest
             hserna74/synology-photo-checker:3.${{ github.run_number }}
