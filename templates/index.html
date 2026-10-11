@@ -162,6 +162,39 @@
     </div>
 
     <script>
+        const UI_LANGUAGE = {{ ui_language|tojson }};
+        const T = UI_LANGUAGE === 'en' ? {
+            idle: 'Idle', scanning: 'Scanning', copyingBackup: 'Backing up',
+            backupPrefix: 'Backup', file: 'File', copied: 'Copied', skipped: 'Skipped', errors: 'Errors',
+            backupDone: 'Backup completed', copiedCount: 'copied', skippedCount: 'skipped', errorCount: 'errors',
+            processing: 'Processing', cancelConfirm: 'Are you sure you want to cancel the current scan?',
+            cancelSent: 'Cancellation request sent.', corrupt: 'Damaged', missing: 'Missing',
+            preview: 'Preview', quarantine: 'Quarantine', confirmDelete: 'Confirm deletion', ignore: 'Ignore in future',
+            noIssues: 'This run found no damaged or missing files.',
+            quarantineConfirm: 'Move this file to the quarantine folder?', movedToQuarantine: 'File moved to quarantine successfully.',
+            moveError: 'Error moving file', confirmDeleted: 'Do you confirm this file has been deleted and should no longer be listed?',
+            ignoreMissing: 'Stop reporting this missing file?', resolveError: 'Could not update the issue',
+            deletedConfirmed: 'Deletion confirmed. It will not be reported again.',
+            issueIgnored: 'Issue ignored. It will not be reported again.',
+            serverCommunicationError: 'Server communication error.', saved: 'Settings saved successfully.', notAvailable: 'N/A',
+            steps: {'En reposo':'Idle','Backup en reposo':'Backup idle','Buscando archivos...':'Finding files...','Verificando imágenes...':'Checking images...','Verificando archivos desaparecidos...':'Checking for missing files...','Análisis interrumpido por el usuario':'Scan cancelled by user','En reposo (Última ejecución finalizada)':'Idle (last run completed)','Backup finalizado':'Backup completed'}
+        } : {
+            idle: 'En reposo', scanning: 'Escaneando', copyingBackup: 'Copiando archivos al respaldo',
+            backupPrefix: 'Copia de seguridad', file: 'Archivo', copied: 'Copiados', skipped: 'Omitidos', errors: 'Errores',
+            backupDone: 'Copia de seguridad finalizada', copiedCount: 'copiados', skippedCount: 'omitidos', errorCount: 'errores',
+            processing: 'Procesando', cancelConfirm: '¿Quieres cancelar el escaneo actual?',
+            cancelSent: 'Se ha enviado la solicitud de cancelación.', corrupt: 'Dañada', missing: 'No encontrada',
+            preview: 'Vista previa', quarantine: 'Cuarentena', confirmDelete: 'Confirmar borrado', ignore: 'Ignorar en adelante',
+            noIssues: 'Esta ejecución no ha encontrado archivos dañados ni ausentes.',
+            quarantineConfirm: '¿Mover este archivo a la carpeta de cuarentena?', movedToQuarantine: 'El archivo se ha movido a cuarentena correctamente.',
+            moveError: 'Error al mover el archivo', confirmDeleted: '¿Confirmas que el archivo se ha borrado y no debe seguir apareciendo?',
+            ignoreMissing: '¿Quieres dejar de avisar sobre este archivo no encontrado?', resolveError: 'No se pudo actualizar la incidencia',
+            deletedConfirmed: 'Borrado confirmado. No se volverá a avisar.', issueIgnored: 'Incidencia ignorada. No se volverá a avisar.',
+            serverCommunicationError: 'Error de comunicación con el servidor.', saved: 'Configuración guardada correctamente.', notAvailable: 'N/D',
+            steps: {'En reposo':'En reposo','Backup en reposo':'Copia de seguridad en reposo','Buscando archivos...':'Buscando archivos...','Verificando imágenes...':'Verificando imágenes...','Verificando archivos desaparecidos...':'Verificando archivos no encontrados...','Análisis interrumpido por el usuario':'Análisis cancelado por el usuario','En reposo (Última ejecución finalizada)':'En reposo (última ejecución finalizada)','Backup finalizado':'Copia de seguridad finalizada'}
+        };
+        function translateStep(step) { return T.steps[step] || step; }
+
         let currentSelectedScanId = null;
 
         function updateStatus() {
@@ -180,26 +213,26 @@
                         btn.disabled = true;
                         btnCancel.style.display = 'none';
                         badge.className = "badge badge-running";
-                        badge.innerText = "Copiando backup";
-                        text.innerText = `Backup: ${backup.step} (${backup.processed} / ${backup.total}) — ${backup.percent}%`;
-                        fileText.innerText = backup.current_file ? `Archivo: ${backup.current_file} | Copiados: ${backup.copied} | Omitidos: ${backup.skipped} | Errores: ${backup.errors}` : '';
+                        badge.innerText = T.copyingBackup;
+                        text.innerText = `${T.backupPrefix}: ${translateStep(backup.step)} (${backup.processed} / ${backup.total}) — ${backup.percent}%`;
+                        fileText.innerText = backup.current_file ? `${T.file}: ${backup.current_file} | ${T.copied}: ${backup.copied} | ${T.skipped}: ${backup.skipped} | ${T.errors}: ${backup.errors}` : '';
                         fill.style.width = `${backup.percent}%`;
                     } else if (data.is_running) {
                         btn.disabled = true;
                         btnCancel.style.display = 'inline-block';
                         badge.className = "badge badge-running";
-                        badge.innerText = "Escaneando";
-                        text.innerText = `${data.step} (${data.scanned} / ${data.total_estimated})`;
-                        fileText.innerText = data.current_file ? `Procesando: ${data.current_file}` : '';
+                        badge.innerText = T.scanning;
+                        text.innerText = `${translateStep(data.step)} (${data.scanned} / ${data.total_estimated})`;
+                        fileText.innerText = data.current_file ? `${T.processing}: ${data.current_file}` : '';
                         let pct = data.total_estimated > 0 ? (data.scanned / data.total_estimated) * 100 : 0;
                         fill.style.width = `${pct}%`;
                     } else {
                         btn.disabled = false;
                         btnCancel.style.display = 'none';
                         badge.className = "badge badge-idle";
-                        badge.innerText = "En reposo";
+                        badge.innerText = T.idle;
                         text.innerText = data.backup && data.backup.step === "Backup finalizado"
-                            ? `Backup finalizado: ${data.backup.copied} copiados, ${data.backup.skipped} omitidos, ${data.backup.errors} errores`
+                            ? `${T.backupDone}: ${data.backup.copied} ${T.copiedCount}, ${data.backup.skipped} ${T.skippedCount}, ${data.backup.errors} ${T.errorCount}`
                             : data.step;
                         fileText.innerText = "";
                         fill.style.width = data.backup && data.backup.step === "Backup finalizado"
@@ -213,11 +246,11 @@
         }
 
         function cancelScan() {
-            if (confirm("¿Estás seguro de que deseas cancelar el análisis actual?")) {
+            if (confirm(T.cancelConfirm)) {
                 fetch('/api/scan/cancel', { method: 'POST' })
                     .then(r => r.json())
                     .then(() => {
-                        alert("Señal de cancelación enviada.");
+                        alert(T.cancelSent);
                         updateStatus();
                     });
             }
@@ -241,7 +274,7 @@
                     tbody.innerHTML = '';
 
                     if (data.length === 0) {
-                        subtitle.innerText = "Esta ejecución no detectó ningún archivo corrupto ni desaparecido.";
+                        subtitle.innerText = T.noIssues;
                         subtitle.style.display = "block";
                         table.style.display = "none";
                         exportBtn.style.display = "none";
@@ -253,17 +286,17 @@
                         data.forEach(item => {
                             const tr = document.createElement('tr');
                             const statusClass = item.status === 'CORRUPT' ? 'text-corrupt' : 'text-missing';
-                            const statusLabel = item.status === 'CORRUPT' ? 'Corrupto' : 'Desaparecido';
+                            const statusLabel = item.status === 'CORRUPT' ? T.corrupt : T.missing;
                             
                             const previewCell = document.createElement('td');
                             if (item.status === 'CORRUPT') {
                                 const img = document.createElement('img');
                                 img.src = `/api/photo/preview?path=${encodeURIComponent(item.filepath)}`;
                                 img.className = 'img-preview';
-                                img.alt = 'Vista previa';
+                                img.alt = T.preview;
                                 previewCell.appendChild(img);
                             } else {
-                                previewCell.textContent = 'N/A';
+                                previewCell.textContent = T.notAvailable;
                             }
 
                             const pathCell = document.createElement('td');
@@ -277,16 +310,16 @@
                             if (item.status === 'CORRUPT') {
                                 const quarantineBtn = document.createElement('button');
                                 quarantineBtn.className = 'btn-warning';
-                                quarantineBtn.textContent = 'Cuarentena';
+                                quarantineBtn.textContent = T.quarantine;
                                 quarantineBtn.addEventListener('click', () => moveToQuarantine(encodeURIComponent(item.filepath)));
                                 actionCell.appendChild(quarantineBtn);
                             } else if (item.status === 'MISSING') {
                                 const deletedBtn = document.createElement('button');
-                                deletedBtn.textContent = 'Confirmar borrado';
+                                deletedBtn.textContent = T.confirmDelete;
                                 deletedBtn.className = 'btn-warning';
                                 deletedBtn.addEventListener('click', () => resolveMissing(item.filepath, 'confirm_deleted'));
                                 const ignoreBtn = document.createElement('button');
-                                ignoreBtn.textContent = 'Ignorar en adelante';
+                                ignoreBtn.textContent = T.ignore;
                                 ignoreBtn.className = 'btn-secondary';
                                 ignoreBtn.style.marginLeft = '6px';
                                 ignoreBtn.addEventListener('click', () => resolveMissing(item.filepath, 'ignore'));
@@ -304,7 +337,7 @@
 
         function moveToQuarantine(encodedPath) {
             const path = decodeURIComponent(encodedPath);
-            if (confirm(`¿Mover el archivo a la carpeta de cuarentena?\n${path}`)) {
+            if (confirm(`${T.quarantineConfirm}\n${path}`)) {
                 fetch('/api/photo/quarantine', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -313,10 +346,10 @@
                 .then(r => r.json())
                 .then(res => {
                     if (res.result === 'success') {
-                        alert('Archivo movido con éxito a cuarentena.');
+                        alert(T.movedToQuarantine);
                         if (currentSelectedScanId) selectScan(currentSelectedScanId, document.querySelector('.clickable-row.selected'));
                     } else {
-                        alert(`Error moviendo el archivo: ${res.message || res.result}`);
+                        alert(`${T.moveError}: ${res.message || res.result}`);
                     }
                 });
             }
@@ -324,7 +357,7 @@
 
         function resolveMissing(path, action) {
             const message = action === 'confirm_deleted'
-                ? `¿Confirmas que el archivo se ha borrado y no debe seguir apareciendo?\n${path}`
+                ? `${T.confirmDeleted}\n${path}`
                 : `¿Quieres dejar de avisar sobre este archivo desaparecido?\n${path}`;
             if (!confirm(message)) return;
             fetch('/api/photo/missing/resolve', {
@@ -335,18 +368,18 @@
             .then(r => r.json().then(data => ({ ok: r.ok, data })))
             .then(({ok, data}) => {
                 if (!ok || data.result !== 'success') {
-                    alert(`No se pudo actualizar la incidencia: ${data.result || 'error'}`);
+                    alert(`${T.resolveError}: ${data.result || 'error'}`);
                     return;
                 }
                 alert(action === 'confirm_deleted'
-                    ? 'Borrado confirmado. No se volverá a avisar.'
-                    : 'Incidencia ignorada. No se volverá a avisar.');
+                    ? T.deletedConfirmed
+                    : T.issueIgnored);
                 if (currentSelectedScanId) {
                     const selected = document.querySelector('.clickable-row.selected');
                     if (selected) selectScan(currentSelectedScanId, selected);
                 }
             })
-            .catch(() => alert('Error de comunicación con el servidor.'));
+           .catch(() => alert(T.serverCommunicationError));
         }
 
         function exportCSV() {
@@ -384,7 +417,7 @@
                 body: JSON.stringify(payload)
             })
             .then(r => r.json())
-            .then(() => alert('Configuración guardada correctamente.'));
+           .then(() => alert(T.saved));
         }
 
         setInterval(updateStatus, 2000);
