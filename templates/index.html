@@ -198,7 +198,7 @@
             issueIgnored: 'Issue ignored. It will not be reported again.',
             serverCommunicationError: 'Server communication error.', saved: 'Settings saved successfully.', notAvailable: 'N/A',
             restore: 'Restore from verified backup', restoreConfirm: 'Restore this file from the verified backup? The current file will be preserved in quarantine.', restoreDone: 'File restored successfully. The previous file was moved to quarantine.', restoreError: 'Could not restore from backup',
-            healthHealthy: 'No pending corruption or missing-file incidents', healthCritical: 'There are corruption or missing-file incidents', healthCounts: 'Files: {total} total · {ok} healthy · {corrupt} damaged · {missing} missing', storageFree: 'Free space: {free}', duplicateNone: 'No exact duplicates found.', duplicateGroups: 'Duplicate groups: {groups} · extra copies: {files}', duplicateError: 'Could not search for duplicates.',
+            healthHealthy: 'No pending corruption or missing-file incidents', healthCritical: 'There are corruption or missing-file incidents', healthCounts: 'Files: {total} total · {ok} healthy · {corrupt} damaged · {missing} missing', storageFree: 'Free space: {free}', lastBackup: 'Last backup: {status} · copied: {copied} · skipped: {skipped} · errors: {errors}', readOnly: 'Read-only mode is enabled', duplicateNone: 'No exact duplicates found.', duplicateGroups: 'Duplicate groups: {groups} · extra copies: {files}', duplicateError: 'Could not search for duplicates.',
             steps: {'En reposo':'Idle','Backup en reposo':'Backup idle','Buscando archivos...':'Finding files...','Verificando imágenes...':'Checking images...','Verificando archivos desaparecidos...':'Checking for missing files...','Análisis interrumpido por el usuario':'Scan cancelled by user','En reposo (Última ejecución finalizada)':'Idle (last run completed)','Backup finalizado':'Backup completed'}
         } : {
             idle: 'En reposo', scanning: 'Escaneando', copyingBackup: 'Copiando archivos al respaldo',
@@ -214,7 +214,7 @@
             deletedConfirmed: 'Borrado confirmado. No se volverá a avisar.', issueIgnored: 'Incidencia ignorada. No se volverá a avisar.',
             serverCommunicationError: 'Error de comunicación con el servidor.', saved: 'Configuración guardada correctamente.', notAvailable: 'N/D',
             restore: 'Restaurar desde copia verificada', restoreConfirm: '¿Restaurar este archivo desde la copia verificada? El archivo actual se conservará en cuarentena.', restoreDone: 'Archivo restaurado correctamente. El anterior se ha movido a cuarentena.', restoreError: 'No se pudo restaurar desde la copia',
-            healthHealthy: 'No hay incidencias pendientes de corrupción o archivos ausentes', healthCritical: 'Hay incidencias de corrupción o archivos no encontrados', healthCounts: 'Archivos: {total} total · {ok} correctos · {corrupt} dañados · {missing} ausentes', storageFree: 'Espacio libre: {free}', duplicateNone: 'No se encontraron duplicados exactos.', duplicateGroups: 'Grupos duplicados: {groups} · copias adicionales: {files}', duplicateError: 'No se pudieron buscar duplicados.',
+            healthHealthy: 'No hay incidencias pendientes de corrupción o archivos ausentes', healthCritical: 'Hay incidencias de corrupción o archivos no encontrados', healthCounts: 'Archivos: {total} total · {ok} correctos · {corrupt} dañados · {missing} ausentes', storageFree: 'Espacio libre: {free}', lastBackup: 'Última copia: {status} · copiadas: {copied} · omitidas: {skipped} · errores: {errors}', readOnly: 'El modo de solo lectura está activado', duplicateNone: 'No se encontraron duplicados exactos.', duplicateGroups: 'Grupos duplicados: {groups} · copias adicionales: {files}', duplicateError: 'No se pudieron buscar duplicados.',
             steps: {'En reposo':'En reposo','Backup en reposo':'Copia de seguridad en reposo','Buscando archivos...':'Buscando archivos...','Verificando imágenes...':'Verificando imágenes...','Verificando archivos desaparecidos...':'Verificando archivos no encontrados...','Análisis interrumpido por el usuario':'Análisis cancelado por el usuario','En reposo (Última ejecución finalizada)':'En reposo (última ejecución finalizada)','Backup finalizado':'Copia de seguridad finalizada'}
         };
         function translateStep(step) { if (step && step.startsWith('Error en backup:')) return UI_LANGUAGE === 'en' ? step.replace('Error en backup:', 'Backup error:') : step.replace('Error en backup:', 'Error en la copia de seguridad:'); return T.steps[step] || step; }
@@ -241,8 +241,15 @@
                             .replace('{ok}', c.ok || 0).replace('{corrupt}', c.corrupt || 0)
                             .replace('{missing}', c.missing || 0);
                     summary.style.color = data.status === 'critical' ? '#b71c1c' : '#1b5e20';
-                    document.getElementById('health-storage').textContent =
-                        T.storageFree.replace('{free}', formatBytes((data.storage || {}).free_bytes || 0));
+                    let storageText = T.storageFree.replace('{free}', formatBytes((data.storage || {}).free_bytes || 0));
+                    if (data.last_backup) {
+                        const backup = data.last_backup;
+                        storageText += ' · ' + T.lastBackup.replace('{status}', backup.status)
+                            .replace('{copied}', backup.copied).replace('{skipped}', backup.skipped)
+                            .replace('{errors}', backup.errors);
+                    }
+                    if (data.read_only) storageText += ' · ' + T.readOnly;
+                    document.getElementById('health-storage').textContent = storageText;
                 })
                 .catch(() => { document.getElementById('health-summary').textContent = T.serverCommunicationError; });
         }
