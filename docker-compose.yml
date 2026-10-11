@@ -4,6 +4,8 @@ services:
   photo-checker:
     image: hserna74/synology-photo-checker:latest
     container_name: photo_checker
+    environment:
+      APP_LANGUAGE: es  # es = español, en = inglés
     pull_policy: always               # Forzar comprobación/descarga de la última imagen en Docker Hub
     ports:
       - "8085:5000"

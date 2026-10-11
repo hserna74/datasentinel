@@ -15,6 +15,17 @@ from backup import run_photo_backup
 
 
 app = Flask(__name__)
+
+def get_ui_language():
+    """Return the UI language configured through APP_LANGUAGE (es or en)."""
+    language = os.getenv("APP_LANGUAGE", "en").strip().lower().split("-", 1)[0]
+    return language if language in ("es", "en") else "en"
+
+
+@app.context_processor
+def inject_ui_language():
+    return {"ui_language": get_ui_language()}
+
 MEDIA_DIR = "/media/photos"
 DB_PATH = "/data/photo_checker.db"
 QUARANTINE_DIR = "/media/photos/_cuarentena"
