@@ -213,7 +213,7 @@ def send_webhook_notification(scan_id, corrupt_count, missing_count):
         print(f"Error enviando notificación por webhook: {e}")
 
 def scan_photos():
-    global current_status
+    global current_status, backup_status
     if current_status["is_running"]:
         return
 
