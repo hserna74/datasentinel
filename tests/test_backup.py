@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
 import zlib
 
@@ -56,6 +57,31 @@ class BackupIntegrityTests(unittest.TestCase):
             self.assertEqual(second_progress[-1]["copied"], 0)
             self.assertEqual(second_progress[-1]["skipped"], 1)
             self.assertEqual(second_progress[-1]["errors"], 0)
+
+    def test_backup_can_be_cancelled_before_processing_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            media = os.path.join(temp, "photos")
+            destination = os.path.join(temp, "backup")
+            os.makedirs(media)
+            os.makedirs(destination)
+            source_path = os.path.join(media, "photo.bin")
+            with open(source_path, "wb") as handle:
+                handle.write(b"photo contents")
+            db_path = os.path.join(temp, "photos.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute("CREATE TABLE photos (filepath TEXT, status TEXT)")
+            conn.execute("CREATE TABLE backup_manifest (filepath TEXT PRIMARY KEY, backup_path TEXT NOT NULL, crc32 TEXT NOT NULL, size INTEGER NOT NULL, verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+            conn.execute("INSERT INTO photos VALUES (?, 'OK')", (source_path,))
+            conn.commit()
+            conn.close()
+            cancel = threading.Event()
+            cancel.set()
+            progress = []
+            config = {"backup_enabled": "true", "backup_destination_dir": destination}
+            run_photo_backup(db_path, media, config.get, lambda: None, progress.append, cancel)
+            self.assertEqual(progress[-1]["step"], "Backup cancelado por el usuario")
+            self.assertFalse(progress[-1]["is_running"])
+            self.assertFalse(os.path.exists(os.path.join(destination, "photo.bin")))
 
     def test_disabled_backup_reports_disabled(self):
         with tempfile.TemporaryDirectory() as temp:
