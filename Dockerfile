@@ -1,0 +1,28 @@
+FROM python:3.11-alpine
+
+WORKDIR /app
+
+# Forzar la actualización completa de paquetes del sistema operativo base
+RUN apk update && apk upgrade --no-cache && \
+    apk add --no-cache \
+    libheif-dev \
+    libraw-dev \
+    libexif-dev \
+    exiftool \
+    gcc \
+    musl-dev
+
+COPY requirements.txt .
+
+# Forzar la actualización absoluta de pip, herramientas y todas las dependencias a su última versión
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
+    pip install --no-cache-dir --upgrade --upgrade-strategy eager -r requirements.txt
+
+COPY app.py .
+COPY backup.py .
+COPY templates/ ./templates/
+
+
+EXPOSE 5000
+
+CMD ["python", "app.py"]

@@ -1,0 +1,13 @@
+version: '3.8'
+
+services:
+  photo-checker:
+    image: hserna74/synology-photo-checker:latest
+    container_name: photo_checker
+    pull_policy: always               # Forzar comprobación/descarga de la última imagen en Docker Hub
+    ports:
+      - "8085:5000"
+    volumes:
+      - /volume1/photo:/media/photos  # Sin :ro para permitir la función de Mover a Cuarentena
+      - ./data:/data
+    restart: unless-stopped
