@@ -29,6 +29,19 @@ current_status = {
     "start_time": None
 }
 
+# Estado independiente para mostrar el progreso de la copia de seguridad
+backup_status = {
+    "is_running": False,
+    "step": "Backup en reposo",
+    "current_file": "",
+    "processed": 0,
+    "total": 0,
+    "copied": 0,
+    "skipped": 0,
+    "errors": 0,
+    "percent": 0
+}
+
 # Bandera de control para la cancelación del análisis
 cancel_scan_flag = threading.Event()
 
@@ -334,7 +347,11 @@ def scan_photos():
         send_webhook_notification(scan_id, corrupt_in_this_scan, missing_count)
 
     # ---> LLAMADA AL MÓDULO EXTERNO DE BACKUP <---
-    run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db)
+    def update_backup_progress(progress):
+        global backup_status
+        backup_status = progress.copy()
+
+    run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress)
 
     current_status = {
         "is_running": False,
@@ -358,7 +375,9 @@ scheduler.start()
 # ENDPOINTS API Y FUNCIONALIDADES
 @app.route('/api/status')
 def api_status():
-    return jsonify(current_status)
+    status = current_status.copy()
+    status["backup"] = backup_status.copy()
+    return jsonify(status)
 
 @app.route('/api/scan/start', methods=['POST'])
 def api_start_scan():
