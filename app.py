@@ -624,6 +624,48 @@ def delete_duplicate_candidates():
                     "deleted": deleted, "failures": failures})
 
 
+def get_verified_backup(filepath):
+    """Devuelve (backup_path, crc32, None) solo si la copia existe y pasa todas las validaciones."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        manifest = conn.execute(
+            "SELECT backup_path, crc32, size FROM backup_manifest WHERE filepath = ?",
+            (filepath,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if not manifest:
+        return None, None, "backup_not_verified"
+
+    backup_root = os.path.realpath(get_config('backup_destination_dir') or '/media/backup')
+    backup_path = os.path.realpath(manifest[0])
+    expected_crc, expected_size = manifest[1], manifest[2]
+    try:
+        if os.path.commonpath([backup_root, backup_path]) != backup_root:
+            return None, None, "invalid_backup_path"
+    except ValueError:
+        return None, None, "invalid_backup_path"
+
+    if not os.path.isfile(backup_path):
+        return None, None, "backup_not_found"
+    try:
+        if os.path.getsize(backup_path) != expected_size:
+            return None, None, "backup_integrity_failed"
+        backup_crc = calculate_crc32(backup_path)
+        if not backup_crc or backup_crc != expected_crc:
+            return None, None, "backup_integrity_failed"
+
+        extension = os.path.splitext(filepath)[1].lower()
+        video_extensions = ('.mp4', '.mov', '.mkv', '.avi', '.m4v', '.mts', '.m2ts', '.3gp', '.webm')
+        corrupt, _ = (is_video_corrupt(backup_path) if extension in video_extensions
+                      else is_image_corrupt(backup_path))
+        if corrupt:
+            return None, None, "backup_format_invalid"
+    except OSError:
+        return None, None, "backup_not_found"
+    return backup_path, backup_crc, None
+
+
 @app.route('/api/photo/restore', methods=['POST'])
 def restore_photo_from_backup():
     """Restaura una fotografía explícitamente y conserva el original en cuarentena."""
@@ -631,26 +673,23 @@ def restore_photo_from_backup():
         return jsonify({"result": "read_only_mode"}), 403
     data = request.get_json(silent=True) or {}
     filepath = data.get("path")
-    if not filepath or not is_path_in_media(filepath) or not os.path.isfile(filepath):
+    if not filepath or not is_path_in_media(filepath):
         return jsonify({"result": "invalid_path"}), 400
-    backup_root = os.path.realpath(get_config('backup_destination_dir') or '/media/backup')
+
     conn = sqlite3.connect(DB_PATH)
-    manifest = conn.execute("SELECT backup_path, crc32 FROM backup_manifest WHERE filepath = ?", (filepath,)).fetchone()
+    photo = conn.execute("SELECT status FROM photos WHERE filepath = ?", (filepath,)).fetchone()
     conn.close()
-    if not manifest:
-        return jsonify({"result": "backup_not_verified"}), 409
-    backup_path = os.path.realpath(manifest[0])
-    expected_crc = manifest[1]
-    try:
-        if os.path.commonpath([backup_root, backup_path]) != backup_root:
-            return jsonify({"result": "invalid_backup_path"}), 400
-    except ValueError:
-        return jsonify({"result": "invalid_backup_path"}), 400
-    if not os.path.isfile(backup_path):
-        return jsonify({"result": "backup_not_found"}), 404
-    backup_crc = calculate_crc32(backup_path)
-    if not backup_crc or backup_crc != expected_crc:
-        return jsonify({"result": "backup_integrity_failed"}), 409
+    if not photo or photo[0] not in ("CORRUPT", "MISSING"):
+        return jsonify({"result": "invalid_photo_status"}), 409
+    if photo[0] == "CORRUPT" and not os.path.isfile(filepath):
+        return jsonify({"result": "invalid_path"}), 400
+    if photo[0] == "MISSING" and os.path.exists(filepath):
+        return jsonify({"result": "photo_no_longer_missing"}), 409
+
+    backup_path, backup_crc, verification_error = get_verified_backup(filepath)
+    if verification_error:
+        return jsonify({"result": verification_error}), 409
+    expected_crc = backup_crc
 
     import tempfile
     fd, temp_path = tempfile.mkstemp(prefix=".restore-", suffix=".tmp", dir=os.path.dirname(filepath))
@@ -660,18 +699,19 @@ def restore_photo_from_backup():
         shutil.copy2(backup_path, temp_path)
         if calculate_crc32(temp_path) != expected_crc:
             return jsonify({"result": "restore_verification_failed"}), 409
-        os.makedirs(QUARANTINE_DIR, exist_ok=True)
-        stem, extension = os.path.splitext(os.path.basename(filepath))
-        quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore{extension}")
-        suffix = 1
-        while os.path.exists(quarantine_path):
-            quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore-{suffix}{extension}")
-            suffix += 1
-        shutil.move(filepath, quarantine_path)
+        if os.path.isfile(filepath):
+            os.makedirs(QUARANTINE_DIR, exist_ok=True)
+            stem, extension = os.path.splitext(os.path.basename(filepath))
+            quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore{extension}")
+            suffix = 1
+            while os.path.exists(quarantine_path):
+                quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore-{suffix}{extension}")
+                suffix += 1
+            shutil.move(filepath, quarantine_path)
         try:
             os.replace(temp_path, filepath)
         except Exception:
-            if not os.path.exists(filepath) and os.path.exists(quarantine_path):
+            if quarantine_path and not os.path.exists(filepath) and os.path.exists(quarantine_path):
                 shutil.move(quarantine_path, filepath)
             raise
         conn = sqlite3.connect(DB_PATH)
@@ -734,7 +774,16 @@ def api_scan_details(scan_id):
         rows = c.fetchall()
     conn.close()
 
-    details = [{"filepath": r[0], "status": r[1], "error": r[2]} for r in rows]
+    details = []
+    for filepath, status, error in rows:
+        backup_path, backup_crc, verification_error = get_verified_backup(filepath)
+        details.append({
+            "filepath": filepath,
+            "status": status,
+            "error": error,
+            "restore_available": verification_error is None,
+            "restore_unavailable_reason": verification_error
+        })
     return jsonify(details)
 
 @app.route('/api/scans/<int:scan_id>/export/csv')
