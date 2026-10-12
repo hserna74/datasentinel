@@ -181,6 +181,15 @@
         .stats-empty { color:var(--muted); padding:18px 0; font-size:.9rem; }
         .stats-table-wrap { overflow-x:auto; }
         .stats-table-wrap table { margin-top:0; }
+        @media (max-width: 900px) {
+            .stats-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .stats-columns { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 560px) {
+            .stats-kpis { grid-template-columns: 1fr; }
+            .stats-kpi { padding: 15px; }
+            .stats-bar-row { grid-template-columns: 76px minmax(0, 1fr) 42px; gap: 7px; }
+        }
         #stats-message { color:var(--muted); font-size:.9rem; margin-bottom:12px; }
         @media (max-width: 1050px) {
             .app-shell { grid-template-columns: 210px minmax(0, 1fr); gap: 18px; }
