@@ -27,3 +27,12 @@ Keep the `./data:/data` volume mounted. Database schema changes are applied addi
 ## Tests
 
 Run `python -m unittest discover -s tests -v`.
+
+## License and permitted use
+
+Synology Photo Checker is available free of charge for **non-commercial use only**, under the custom license in [`LICENSE`](LICENSE).
+
+You may use, modify, and share the project for non-commercial purposes under that license. **Commercial use requires prior written permission** from the copyright holder. This includes selling or commercially redistributing the software, incorporating it into a paid product, or offering it as part of a paid hosting or managed service. Uses by or on behalf of a business may also require permission; consult the license for the definition and examples.
+
+Third-party dependencies remain subject to their own licenses. The non-commercial restriction in this project's license does not override those terms.
+
