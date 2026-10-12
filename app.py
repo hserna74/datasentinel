@@ -699,18 +699,19 @@ def restore_photo_from_backup():
         shutil.copy2(backup_path, temp_path)
         if calculate_crc32(temp_path) != expected_crc:
             return jsonify({"result": "restore_verification_failed"}), 409
-        os.makedirs(QUARANTINE_DIR, exist_ok=True)
-        stem, extension = os.path.splitext(os.path.basename(filepath))
-        quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore{extension}")
-        suffix = 1
-        while os.path.exists(quarantine_path):
-            quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore-{suffix}{extension}")
-            suffix += 1
-        shutil.move(filepath, quarantine_path)
+        if os.path.isfile(filepath):
+            os.makedirs(QUARANTINE_DIR, exist_ok=True)
+            stem, extension = os.path.splitext(os.path.basename(filepath))
+            quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore{extension}")
+            suffix = 1
+            while os.path.exists(quarantine_path):
+                quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore-{suffix}{extension}")
+                suffix += 1
+            shutil.move(filepath, quarantine_path)
         try:
             os.replace(temp_path, filepath)
         except Exception:
-            if not os.path.exists(filepath) and os.path.exists(quarantine_path):
+            if quarantine_path and not os.path.exists(filepath) and os.path.exists(quarantine_path):
                 shutil.move(quarantine_path, filepath)
             raise
         conn = sqlite3.connect(DB_PATH)
