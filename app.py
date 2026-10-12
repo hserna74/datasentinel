@@ -113,6 +113,17 @@ def init_db():
                   skipped_count INTEGER DEFAULT 0,
                   error_count INTEGER DEFAULT 0,
                   detail TEXT)''')
+
+    # Historial permanente de incidencias por ejecución.
+    # No depende del estado actual de cada foto en la tabla photos.
+    c.execute('''CREATE TABLE IF NOT EXISTS scan_issues
+                 (scan_id INTEGER NOT NULL,
+                  filepath TEXT NOT NULL,
+                  status TEXT NOT NULL,
+                  error TEXT,
+                  last_checked TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                  PRIMARY KEY (scan_id, filepath))''')
+
     c.execute('''CREATE TABLE IF NOT EXISTS file_actions
                  (id INTEGER PRIMARY KEY AUTOINCREMENT,
                   action TEXT NOT NULL,
@@ -296,6 +307,16 @@ def scan_photos():
         if db_path not in existing_paths and not os.path.exists(db_path):
             c.execute("UPDATE photos SET status = 'MISSING', error = 'Archivo no encontrado en disco; requiere confirmación manual', last_scan_id = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
                       (scan_id, db_path))
+
+    # Snapshot de incidencias de esta ejecución antes de que otros análisis
+    # puedan cambiar el estado o last_scan_id de las fotos.
+    c.execute("""
+        INSERT OR REPLACE INTO scan_issues
+            (scan_id, filepath, status, error, last_checked)
+        SELECT ?, filepath, status, error, CURRENT_TIMESTAMP
+        FROM photos
+        WHERE last_scan_id = ? AND status IN ('CORRUPT', 'MISSING')
+    """, (scan_id, scan_id))
 
     if cancel_scan_flag.is_set():
         end_time = datetime.now()
@@ -614,10 +635,22 @@ def api_cancel_scan():
 def api_scan_details(scan_id):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT filepath, status, error FROM photos WHERE last_scan_id = ? AND status IN ('CORRUPT', 'MISSING')", (scan_id,))
+    c.execute(
+        "SELECT filepath, status, error FROM scan_issues WHERE scan_id = ? ORDER BY status, filepath",
+        (scan_id,)
+    )
     rows = c.fetchall()
+
+    # Compatibilidad con ejecuciones antiguas anteriores a scan_issues.
+    if not rows:
+        c.execute(
+            "SELECT filepath, status, error FROM photos "
+            "WHERE last_scan_id = ? AND status IN ('CORRUPT', 'MISSING')",
+            (scan_id,)
+        )
+        rows = c.fetchall()
     conn.close()
-    
+
     details = [{"filepath": r[0], "status": r[1], "error": r[2]} for r in rows]
     return jsonify(details)
 
@@ -625,8 +658,21 @@ def api_scan_details(scan_id):
 def export_scan_csv(scan_id):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT filepath, status, error, last_checked FROM photos WHERE last_scan_id = ? AND status IN ('CORRUPT', 'MISSING')", (scan_id,))
+    c.execute(
+        "SELECT filepath, status, error, last_checked FROM scan_issues "
+        "WHERE scan_id = ? ORDER BY status, filepath",
+        (scan_id,)
+    )
     rows = c.fetchall()
+
+    # Compatibilidad con ejecuciones antiguas anteriores a scan_issues.
+    if not rows:
+        c.execute(
+            "SELECT filepath, status, error, last_checked FROM photos "
+            "WHERE last_scan_id = ? AND status IN ('CORRUPT', 'MISSING')",
+            (scan_id,)
+        )
+        rows = c.fetchall()
     conn.close()
 
     output = io.StringIO()
