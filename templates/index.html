@@ -232,23 +232,19 @@
             <div class="status-header">
                 <div>
                     <h2>{% if ui_language == 'en' %}Exact duplicate files{% else %}Archivos duplicados exactos{% endif %}</h2>
-                    <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Compare files by CRC32 and size to find exact matches.{% else %}Compara los archivos por CRC32 y tamaño para encontrar coincidencias exactas.{% endif %}</p>
+                    <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Preview exact matches, review proposed deletions and keep at least one copy per group.{% else %}Previsualiza coincidencias exactas, revisa los borrados propuestos y conserva al menos una copia por grupo.{% endif %}</p>
                 </div>
                 <button onclick="findDuplicates()">{% if ui_language == 'en' %}Find duplicates{% else %}Buscar duplicados{% endif %}</button>
             </div>
             <div id="duplicates-summary" style="margin-top:12px;"></div>
-            <table id="duplicates-table" style="display:none;">
-                <thead><tr>
-                    <th>CRC32</th>
-                    <th>{% if ui_language == 'en' %}Size{% else %}Tamaño{% endif %}</th>
-                    <th>{% if ui_language == 'en' %}Matching files{% else %}Archivos coincidentes{% endif %}</th>
-                </tr></thead>
-                <tbody id="duplicates-tbody"></tbody>
-            </table>
+            <div id="duplicates-actions" style="display:none;gap:10px;flex-wrap:wrap;margin:14px 0;">
+                <button id="duplicates-export" class="btn-secondary" onclick="window.location.href='/api/duplicates/export.csv'">{% if ui_language == 'en' %}Export candidates CSV{% else %}Exportar candidatas CSV{% endif %}</button>
+                <button id="duplicates-delete" class="btn-warning" onclick="deleteSelectedDuplicates()">{% if ui_language == 'en' %}Delete selected files{% else %}Borrar archivos seleccionados{% endif %}</button>
+            </div>
+            <div id="duplicates-results"></div>
         </div>
 
-        
-        <!-- BLOQUE 1: ESTADO ACTUAL -->
+                <!-- BLOQUE 1: ESTADO ACTUAL -->
         <div class="card view-card" data-view="integrity">
             <div class="status-header">
                 <div>
@@ -495,30 +491,121 @@
                 .catch(() => { document.getElementById('health-summary').textContent = T.serverCommunicationError; });
         }
 
+        let duplicateReadOnly = true;
+
         function findDuplicates() {
             const summary = document.getElementById('duplicates-summary');
-            const table = document.getElementById('duplicates-table');
-            const tbody = document.getElementById('duplicates-tbody');
+            const results = document.getElementById('duplicates-results');
+            const actions = document.getElementById('duplicates-actions');
             summary.textContent = T.processing + '…';
-            tbody.innerHTML = '';
+            results.innerHTML = '';
+            actions.style.display = 'none';
             fetch('/api/duplicates')
-                .then(r => r.json())
+                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
                 .then(data => {
-                    if (data.errors) summary.textContent = T.duplicateError + ' (' + data.errors + ')';
-                    else if (!data.group_count) summary.textContent = T.duplicateNone;
-                    else summary.textContent = T.duplicateGroups.replace('{groups}', data.group_count).replace('{files}', data.duplicate_files);
-                    table.style.display = data.group_count ? 'table' : 'none';
-                    (data.groups || []).forEach(group => {
-                        const tr = document.createElement('tr');
-                        const crc = document.createElement('td'); crc.textContent = group.crc32;
-                        const size = document.createElement('td'); size.textContent = formatBytes(group.size);
-                        const files = document.createElement('td');
-                        files.textContent = group.files.join('\n');
-                        files.style.whiteSpace = 'pre-wrap';
-                        tr.append(crc, size, files); tbody.appendChild(tr);
+                    duplicateReadOnly = !!data.read_only;
+                    if (!data.group_count) {
+                        summary.textContent = T.duplicateNone;
+                        return;
+                    }
+                    summary.textContent = T.duplicateGroups.replace('{groups}', data.group_count).replace('{files}', data.duplicate_files)
+                        + (duplicateReadOnly
+                            ? (UI_LANGUAGE === 'en' ? ' — read-only: proposed candidates only; no files will be deleted.' : ' — modo lectura: solo candidatas propuestas; no se borrará ningún archivo.')
+                            : (UI_LANGUAGE === 'en' ? ' — select which copies to delete; one copy per group must remain.' : ' — selecciona qué copias borrar; debe quedar una por grupo.'));
+                    actions.style.display = 'flex';
+                    document.getElementById('duplicates-export').style.display = duplicateReadOnly ? 'inline-block' : 'none';
+                    document.getElementById('duplicates-delete').style.display = duplicateReadOnly ? 'none' : 'inline-block';
+                    (data.groups || []).forEach((group, groupIndex) => {
+                        const card = document.createElement('section');
+                        card.style.cssText = 'border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0;background:var(--surface-soft)';
+                        const heading = document.createElement('h3');
+                        heading.textContent = (UI_LANGUAGE === 'en' ? 'Duplicate group ' : 'Grupo de duplicados ') + (groupIndex + 1)
+                            + ' · ' + formatBytes(group.size) + ' · CRC32 ' + group.crc32;
+                        card.appendChild(heading);
+                        const grid = document.createElement('div');
+                        grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px';
+                        group.files.forEach(filepath => {
+                            const isCandidate = group.candidates.includes(filepath);
+                            const item = document.createElement('label');
+                            item.style.cssText = 'display:block;min-width:0;background:white;border:1px solid var(--line);border-radius:10px;padding:10px;overflow-wrap:anywhere';
+                            const ext = filepath.split('.').pop().toLowerCase();
+                            const media = document.createElement(['mp4','mov','mkv','avi','m4v','mts','m2ts','3gp','webm'].includes(ext) ? 'video' : 'img');
+                            media.src = '/api/photo/preview?path=' + encodeURIComponent(filepath);
+                            media.style.cssText = 'width:100%;height:150px;object-fit:contain;background:#edf0f5;border-radius:6px;margin-bottom:8px';
+                            if (media.tagName === 'VIDEO') { media.controls = true; media.preload = 'metadata'; }
+                            else { media.alt = UI_LANGUAGE === 'en' ? 'Duplicate preview' : 'Vista previa del duplicado'; }
+                            item.appendChild(media);
+                            const proposed = document.createElement('div');
+                            proposed.style.cssText = 'font-size:.8rem;font-weight:700;margin:4px 0 8px;color:' + (isCandidate ? 'var(--bad)' : 'var(--good)');
+                            proposed.textContent = isCandidate
+                                ? (UI_LANGUAGE === 'en' ? 'Proposed deletion' : 'Candidata a borrar')
+                                : (UI_LANGUAGE === 'en' ? 'Keep this copy' : 'Conservar esta copia');
+                            item.appendChild(proposed);
+                            if (!duplicateReadOnly) {
+                                const checkLabel = document.createElement('span');
+                                const checkbox = document.createElement('input');
+                                checkbox.type = 'checkbox';
+                                checkbox.className = 'duplicate-delete-checkbox';
+                                checkbox.value = filepath;
+                                checkbox.checked = isCandidate;
+                                checkLabel.appendChild(checkbox);
+                                checkLabel.append(' ' + (UI_LANGUAGE === 'en' ? 'Select for deletion' : 'Seleccionar para borrar'));
+                                item.appendChild(checkLabel);
+                            } else {
+                                const note = document.createElement('div');
+                                note.style.fontSize = '.82rem';
+                                note.textContent = isCandidate
+                                    ? (UI_LANGUAGE === 'en' ? 'Candidate only; delete manually after review.' : 'Solo propuesta; bórrala manualmente tras revisarla.')
+                                    : (UI_LANGUAGE === 'en' ? 'Suggested copy to keep.' : 'Copia propuesta para conservar.');
+                                item.appendChild(note);
+                            }
+                            const path = document.createElement('div');
+                            path.style.cssText = 'font-size:.78rem;color:var(--muted);margin-top:8px;overflow-wrap:anywhere';
+                            path.textContent = filepath;
+                            item.appendChild(path);
+                            grid.appendChild(item);
+                        });
+                        card.appendChild(grid);
+                        results.appendChild(card);
                     });
                 })
                 .catch(() => { summary.textContent = T.duplicateError; });
+        }
+
+        function deleteSelectedDuplicates() {
+            const selected = Array.from(document.querySelectorAll('.duplicate-delete-checkbox:checked')).map(el => el.value);
+            if (!selected.length) {
+                alert(UI_LANGUAGE === 'en' ? 'Select at least one file to delete.' : 'Selecciona al menos un archivo para borrar.');
+                return;
+            }
+            const promptText = (UI_LANGUAGE === 'en'
+                ? 'Permanently delete ' + selected.length + ' selected file(s)? This cannot be undone. At least one copy per duplicate group must remain.'
+                : '¿Borrar definitivamente ' + selected.length + ' archivo(s) seleccionado(s)? Esta acción no se puede deshacer. Debe quedar al menos una copia por grupo.')
+                + '\\n\\n' + selected.join('\\n');
+            if (!confirm(promptText)) return;
+            fetch('/api/duplicates/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paths: selected, confirmed: true })
+            })
+            .then(r => r.json().then(data => ({ok: r.ok, data})))
+            .then(({ok, data}) => {
+                if (!ok || !['success', 'partial'].includes(data.result)) {
+                    const messages = {
+                        must_keep_one_per_group: UI_LANGUAGE === 'en' ? 'You must keep at least one copy in every group.' : 'Debes conservar al menos una copia de cada grupo.',
+                        read_only_mode: UI_LANGUAGE === 'en' ? 'Deletion is disabled in read-only mode.' : 'El borrado está deshabilitado en modo lectura.',
+                        not_a_current_duplicate: UI_LANGUAGE === 'en' ? 'The duplicate list changed. Search again before deleting.' : 'La lista de duplicados ha cambiado. Vuelve a buscar antes de borrar.'
+                    };
+                    alert(messages[data.result] || ((UI_LANGUAGE === 'en' ? 'Deletion failed: ' : 'Error al borrar: ') + (data.result || 'error')));
+                    return;
+                }
+                let message = (UI_LANGUAGE === 'en' ? 'Deleted: ' : 'Borrados: ') + (data.deleted || []).length;
+                if ((data.failures || []).length) message += '\\n' + (UI_LANGUAGE === 'en' ? 'Failures: ' : 'Fallos: ') + data.failures.map(x => x.path + ' (' + x.reason + ')').join('\\n');
+                alert(message);
+                findDuplicates();
+                loadHealth();
+            })
+            .catch(() => alert(T.serverCommunicationError));
         }
 
         function restoreFromBackup(path) {
