@@ -364,9 +364,6 @@ def scan_photos():
     backup_conn.close()
 
     try:
-        if is_read_only_mode():
-            update_backup_progress(backup_status)
-        else:
             run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, cancel_scan_flag)
     except Exception as e:
         logger.exception("Unexpected backup error for scan #%s", scan_id)
