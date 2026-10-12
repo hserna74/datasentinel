@@ -297,8 +297,7 @@ def scan_photos():
     files_to_scan = []
 
     for root, dirs, files in os.walk(MEDIA_DIR):
-        if cancel_scan_flag.is_set():
-            break
+        if cancel_scan_flag.is_set():            break
         # Filtrar carpetas excluidas
         dirs[:] = [d for d in dirs if d not in exclude_list and not any(ex in os.path.join(root, d) for ex in exclude_list)]
         
@@ -597,8 +596,7 @@ def api_duplicates():
                     conn.execute("UPDATE photos SET crc32 = ? WHERE filepath = ? AND mtime = ? AND size = ?",
                                  (crc, filepath, saved_mtime, saved_size))
                 grouped.setdefault((crc, saved_size), []).append(filepath)
-            except OSError:
-                errors += 1
+            except OSError:                errors += 1
         conn.commit()
     finally:
         conn.close()
@@ -790,3 +788,75 @@ def move_to_quarantine():
 def resolve_missing_photo():
     """Cierra manualmente una incidencia de archivo desaparecido."""
     data = request.get_json(silent=True) or {}
+    filepath = data.get('path')
+    action = data.get('action')
+    if not filepath or not is_path_in_media(filepath):
+        return jsonify({"result": "invalid_path"}), 400
+    if action not in ('confirm_deleted', 'ignore'):
+        return jsonify({"result": "invalid_action"}), 400
+
+    new_status = 'MISSING_DELETED' if action == 'confirm_deleted' else 'MISSING_IGNORED'
+    description = ('Borrado confirmado manualmente' if action == 'confirm_deleted'
+                   else 'Excluido manualmente de futuras alertas')
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("UPDATE photos SET status = ?, error = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ? AND status = 'MISSING'",
+              (new_status, description, filepath))
+    changed = c.rowcount
+    if changed:
+        c.execute("INSERT INTO file_actions (action, original_path, resulting_path, detail) VALUES (?, ?, ?, ?)",
+                  (action, filepath, None, description))
+    conn.commit()
+    conn.close()
+    if not changed:
+        return jsonify({"result": "not_pending"}), 404
+    return jsonify({"result": "success", "status": new_status})
+
+
+@app.route('/api/config', methods=['GET', 'POST'])
+def handle_config():
+    if request.method == 'POST' and is_read_only_mode():
+        return jsonify({"result": "read_only_mode", "message": "Configuración deshabilitada en modo de solo lectura"}), 403
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    if request.method == 'POST':
+        data = request.json or {}
+        try:
+            new_hours = int(data.get('scan_interval_hours', get_config('scan_interval_hours') or 24))
+            if not 1 <= new_hours <= 8760:
+                raise ValueError("El intervalo debe estar entre 1 y 8760 horas")
+        except (TypeError, ValueError):
+            conn.close()
+            return jsonify({"result": "error", "message": "El intervalo debe ser un número entre 1 y 8760 horas"}), 400
+
+        data['scan_interval_hours'] = new_hours
+        for key in ['scan_interval_hours', 'webhook_url', 'exclude_folders', 'backup_enabled', 'backup_destination_dir']:
+            if key in data:
+                c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, str(data[key])))
+        conn.commit()
+        try:
+            scheduler.reschedule_job('photo_scan_job', trigger='interval', hours=new_hours)
+        except Exception as e:
+            conn.close()
+            return jsonify({"result": "error", "message": f"No se pudo actualizar la programación: {e}"}), 500
+        conn.close()
+        return jsonify({"result": "saved"})
+    else:
+        c.execute("SELECT key, value FROM config")
+        cfg = dict(c.fetchall())
+        conn.close()
+        return jsonify(cfg)
+
+
+@app.route('/')
+def index():
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT id, start_time, end_time, total_scanned, corrupt_count, missing_count, backup_count, duration_seconds, status FROM scans ORDER BY id DESC")
+    scans = c.fetchall()
+    conn.close()
+    return render_template('index.html', scans=scans)
+
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5000)
