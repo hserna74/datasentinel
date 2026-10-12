@@ -347,13 +347,16 @@ def scan_photos():
 
         c.execute("SELECT mtime, size, status FROM photos WHERE filepath = ?", (full_path,))
         row = c.fetchone()
+        extension = os.path.splitext(full_path)[1].lower()
+        # Reintenta HEIC/HEIF previamente marcados como corruptos: al actualizar
+        # el decodificador, el archivo puede ser válido aunque mtime y tamaño no cambien.
+        retry_heif = extension in ('.heic', '.heif') and row and row[2] == 'CORRUPT'
         
-        if row and row[0] == current_mtime and row[1] == current_size and row[2] != 'MISSING':
+        if row and row[0] == current_mtime and row[1] == current_size and row[2] != 'MISSING' and not retry_heif:
             if row[2] == 'CORRUPT':
                 corrupt_in_this_scan += 1
             c.execute("UPDATE photos SET last_scan_id = ? WHERE filepath = ?", (scan_id, full_path))
         else:
-            extension = os.path.splitext(full_path)[1].lower()
             if extension in video_extensions:
                 corrupt, error = is_video_corrupt(full_path)
             else:
