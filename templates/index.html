@@ -583,6 +583,7 @@
                 : '¿Borrar definitivamente ' + selected.length + ' archivo(s) seleccionado(s)? Esta acción no se puede deshacer. Debe quedar al menos una copia por grupo.')
                 + '\\n\\n' + selected.join('\\n');
                 + '\n\n' + selected.join('\n');
+                + '\n\n' + selected.join('\n');
             if (!confirm(promptText)) return;
             fetch('/api/duplicates/delete', {
                 method: 'POST',
