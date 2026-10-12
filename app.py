@@ -177,8 +177,7 @@ def is_image_corrupt(filepath):
             meaningful_errors = []
             meaningful_warnings = []
 
-            for line in lines:
-                stripped = line.strip()
+            for line in lines:                stripped = line.strip()
                 if not stripped:
                     continue
                 lower = stripped.lower()
@@ -215,21 +214,10 @@ def is_image_corrupt(filepath):
         except Exception as e:
             return True, f"Error validando RAW: {str(e)}"
 
-    # HEIC/HEIF: primero Pillow; si no dispone de códec compatible, intenta pyheif.
+    # HEIC/HEIF: usar pillow-heif, que registra su decodificador en Pillow.
     elif ext in ('.heic', '.heif'):
-        try:
-            with Image.open(filepath) as img:
-                img.verify()
-            with Image.open(filepath) as img:
-                img.load()
-            return False, None
-        except Exception as pillow_error:
-            try:
-                import pyheif
-                pyheif.read(filepath)
-                return False, None
-            except Exception as heif_error:
-                return True, f"Error procesando HEIC/HEIF (Pillow: {pillow_error}; pyheif: {heif_error})"
+        from heif_support import is_heif_corrupt
+        return is_heif_corrupt(filepath)
 
     # JPEG, PNG, WEBP, TIFF y BMP.
     try:
@@ -357,8 +345,7 @@ def scan_photos():
             continue
 
         c.execute("SELECT mtime, size, status FROM photos WHERE filepath = ?", (full_path,))
-        row = c.fetchone()
-        
+        row = c.fetchone()        
         if row and row[0] == current_mtime and row[1] == current_size and row[2] != 'MISSING':
             if row[2] == 'CORRUPT':
                 corrupt_in_this_scan += 1
@@ -537,8 +524,7 @@ def api_health():
     counts = dict(c.fetchall())
     c.execute("SELECT start_time, end_time, status, backup_count, duration_seconds FROM scans ORDER BY id DESC LIMIT 1")
     last_scan = c.fetchone()
-    c.execute("SELECT start_time, end_time, status, copied_count, skipped_count, error_count FROM backup_runs ORDER BY id DESC LIMIT 1")
-    last_backup = c.fetchone()
+    c.execute("SELECT start_time, end_time, status, copied_count, skipped_count, error_count FROM backup_runs ORDER BY id DESC LIMIT 1")    last_backup = c.fetchone()
     conn.close()
     try:
         usage = shutil.disk_usage(MEDIA_DIR)
@@ -798,76 +784,3 @@ def move_to_quarantine():
 def resolve_missing_photo():
     """Cierra manualmente una incidencia de archivo desaparecido."""
     data = request.get_json(silent=True) or {}
-    filepath = data.get('path')
-    action = data.get('action')
-    if not filepath or not is_path_in_media(filepath):
-        return jsonify({"result": "invalid_path"}), 400
-    if action not in ('confirm_deleted', 'ignore'):
-        return jsonify({"result": "invalid_action"}), 400
-
-    new_status = 'MISSING_DELETED' if action == 'confirm_deleted' else 'MISSING_IGNORED'
-    description = ('Borrado confirmado manualmente' if action == 'confirm_deleted'
-                   else 'Excluido manualmente de futuras alertas')
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute("UPDATE photos SET status = ?, error = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ? AND status = 'MISSING'",
-              (new_status, description, filepath))
-    if c.rowcount:
-        c.execute("INSERT INTO file_actions (action, original_path, resulting_path, detail) VALUES (?, ?, ?, ?)",
-                  (action, filepath, None, description))
-    changed = c.rowcount
-    conn.commit()
-    conn.close()
-    if not changed:
-        return jsonify({"result": "not_pending"}), 404
-    return jsonify({"result": "success", "status": new_status})
-
-@app.route('/api/config', methods=['GET', 'POST'])
-def handle_config():
-    if request.method == 'POST' and is_read_only_mode():
-        return jsonify({"result": "read_only_mode", "message": "Configuración deshabilitada en modo de solo lectura"}), 403
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    if request.method == 'POST':
-        data = request.json or {}
-        try:
-            new_hours = int(data.get('scan_interval_hours', get_config('scan_interval_hours') or 24))
-            if not 1 <= new_hours <= 8760:
-                raise ValueError("El intervalo debe estar entre 1 y 8760 horas")
-        except (TypeError, ValueError):
-            conn.close()
-            return jsonify({"result": "error", "message": "El intervalo debe ser un número entre 1 y 8760 horas"}), 400
-
-        data['scan_interval_hours'] = new_hours
-        
-        # ---> AQUÍ ES DONDE DEBES AÑADIR/ACTUALIZAR LAS CLAVES DE CONFIGURACIÓN DEL BACKUP <---
-        for key in ['scan_interval_hours', 'webhook_url', 'exclude_folders', 'backup_enabled', 'backup_destination_dir']:
-            if key in data:
-                c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, str(data[key])))
-        conn.commit()
-        
-        try:
-            scheduler.reschedule_job('photo_scan_job', trigger='interval', hours=new_hours)
-        except Exception as e:
-            conn.close()
-            return jsonify({"result": "error", "message": f"No se pudo actualizar la programación: {e}"}), 500
-
-        conn.close()
-        return jsonify({"result": "saved"})
-    else:
-        c.execute("SELECT key, value FROM config")
-        cfg = dict(c.fetchall())
-        conn.close()
-        return jsonify(cfg)
-
-@app.route('/')
-def index():
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute("SELECT id, start_time, end_time, total_scanned, corrupt_count, missing_count, backup_count, duration_seconds, status FROM scans ORDER BY id DESC")
-    scans = c.fetchall()
-    conn.close()
-    return render_template('index.html', scans=scans)
-
-if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000)
