@@ -311,7 +311,7 @@ def scan_photos():
     conn.close() # Cierre limpio y único de la conexión de base de datos
 
     if corrupt_in_this_scan > 0 or missing_count > 0:
-        send_webhook_notification(scan_id, corrupt_in_this_scan, missing_count)
+        send_webhook_notification(scan_id, corrupt_in_this_scan, missing_count, get_config)
 
     # ---> LLAMADA AL MÓDULO EXTERNO DE BACKUP <---
     def update_backup_progress(progress):
