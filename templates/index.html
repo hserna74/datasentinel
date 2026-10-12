@@ -517,7 +517,6 @@
                         ['corrupt', UI_LANGUAGE === 'en' ? 'Damaged' : 'Corruptas', 'corrupt'],
                         ['missing', UI_LANGUAGE === 'en' ? 'Missing' : 'Faltantes', 'missing']
                     ];
-                    const maxValue = Math.max(1, ...rows.flatMap(row => barMetrics.map(metric => Number(row[metric[0]] || 0))));
                     daily.innerHTML = '';
                     if (!rows.length) {
                         daily.innerHTML = '<div class="stats-empty">' + (UI_LANGUAGE === 'en' ? 'No scan history for this period yet.' : 'Todavía no hay historial de escaneos en este periodo.') + '</div>';
@@ -532,7 +531,8 @@
                                 const name = document.createElement('span'); name.className = 'stats-bar-label'; name.textContent = label;
                                 const track = document.createElement('div'); track.className = 'stats-bar-track';
                                 const fill = document.createElement('div'); fill.className = 'stats-bar-fill ' + cls;
-                                fill.style.width = Math.min(100, (Number(row[key] || 0) / maxValue) * 100) + '%';
+                                const seriesMax = Math.max(1, ...rows.map(item => Number(item[key] || 0)));
+                                fill.style.width = Math.min(100, (Number(row[key] || 0) / seriesMax) * 100) + '%';
                                 track.appendChild(fill);
                                 const val = document.createElement('strong'); val.className = 'stats-bar-value'; val.textContent = Number(row[key] || 0).toLocaleString();
                                 line.append(name, track, val); daily.appendChild(line);
