@@ -27,3 +27,26 @@ Keep the `./data:/data` volume mounted. Database schema changes are applied addi
 ## Tests
 
 Run `python -m unittest discover -s tests -v`.
+
+
+## Registro de actividad y notificaciones por correo
+
+La aplicación mantiene un registro rotativo en /data/logs/photo_checker.log (hasta cuatro archivos de aproximadamente 1 MB cada uno). Puede consultarse desde la sección Registro de actividad del panel web. La API /api/logs limita la respuesta a 500 líneas como máximo.
+
+El correo está desactivado por defecto. Para habilitarlo, configura estas variables en docker-compose.yml y recrea el contenedor:
+
+| Variable | Descripción |
+|---|---|
+| EMAIL_NOTIFICATIONS | true para activar los correos; por defecto false. |
+| EMAIL_ONLY_ON_ISSUES | true (por defecto) envía solo si hay archivos corruptos/desaparecidos o errores de backup. Usa false para recibir todos los resúmenes. |
+| SMTP_HOST | Servidor SMTP, por ejemplo smtp.gmail.com. |
+| SMTP_PORT | Puerto SMTP: normalmente 587 con STARTTLS o 465 con SSL implícito. |
+| SMTP_USE_TLS | Usa STARTTLS en puertos distintos de 465; por defecto true. |
+| SMTP_USERNAME | Usuario SMTP, normalmente la dirección de correo completa. |
+| SMTP_PASSWORD | Contraseña SMTP o contraseña de aplicación. No se muestra en los logs. |
+| SMTP_FROM | Remitente; si se deja vacío se usa SMTP_USERNAME. |
+| SMTP_TO | Destinatarios separados por comas. |
+
+Ejemplo para Gmail: SMTP_HOST=smtp.gmail.com, puerto 587, STARTTLS activado y una contraseña de aplicación (no la contraseña habitual de la cuenta). Si el envío falla, el error queda registrado y no interrumpe el análisis ni la copia de seguridad.
+
+Los logs pueden incluir nombres y rutas de archivos para facilitar el diagnóstico. Expón la interfaz web solo a usuarios de confianza.
