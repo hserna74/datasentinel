@@ -171,7 +171,7 @@ def scan_photos():
         logger.warning("Scan request ignored because a scan is already running")
         return
 
-    logger.info("Photo scan started")
+    logger.info("Iniciando análisis de la fototeca y comprobación de integridad.")
 
     init_db()
     cancel_scan_flag.clear()
@@ -223,6 +223,7 @@ def scan_photos():
         return
 
     current_status["total_estimated"] = len(files_to_scan)
+    logger.info("Archivos encontrados para comprobar: %s.", len(files_to_scan))
     current_status["step"] = "Verificando imágenes..."
 
     scanned_count = 0
@@ -265,12 +266,15 @@ def scan_photos():
             status = "CORRUPT" if corrupt else "OK"
             if corrupt:
                 corrupt_in_this_scan += 1
+                logger.warning("Archivo dañado o no válido: %s — %s", full_path, error or "fallo de validación")
             
             c.execute('''INSERT OR REPLACE INTO photos 
                          (filepath, status, error, mtime, size, last_scan_id, last_checked) 
                          VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)''',
                       (full_path, status, error or "OK", current_mtime, current_size, scan_id))
         
+        if scanned_count % 100 == 0 or scanned_count == len(files_to_scan):
+            logger.info("Progreso de comprobación: %s/%s archivos (%.1f%%).", scanned_count, len(files_to_scan), scanned_count * 100 / len(files_to_scan) if files_to_scan else 100)
         if scanned_count % 10 == 0:
             conn.commit()
         time.sleep(0.002)
@@ -333,6 +337,8 @@ def scan_photos():
     c.execute("SELECT COUNT(*) FROM photos WHERE status = 'MISSING'")
     missing_count = c.fetchone()[0]
 
+    logger.info("Comprobación de integridad finalizada: revisados=%s, dañados=%s, ausentes=%s.", scanned_count, corrupt_in_this_scan, missing_count)
+
     # Actualizar estado finalizado del escaneo
     c.execute('''UPDATE scans 
                  SET end_time = ?, total_scanned = ?, corrupt_count = ?, missing_count = ?, status = 'COMPLETADO' 
@@ -346,7 +352,23 @@ def scan_photos():
     # ---> LLAMADA AL MÓDULO EXTERNO DE BACKUP <---
     def update_backup_progress(progress):
         global backup_status
+        previous = backup_status.copy()
         backup_status = progress.copy()
+        processed = int(progress.get("processed", 0) or 0)
+        total = int(progress.get("total", 0) or 0)
+        if progress.get("is_running") and processed and (processed % 100 == 0 or processed == total):
+            logger.info("Progreso de copia de seguridad: %s/%s archivos (%.1f%%).", processed, total, progress.get("percent", 0))
+        if progress.get("errors", 0) > previous.get("errors", 0):
+            logger.warning("Se ha producido un error al copiar: %s", progress.get("current_file") or progress.get("step"))
+        if progress.get("step") != previous.get("step"):
+            if progress.get("step") == "Preparando copia de seguridad":
+                logger.info("Iniciando copia de seguridad de las fotos. Total: %s.", total)
+            elif progress.get("step") == "Backup finalizado":
+                logger.info("Copia de seguridad finalizada: copiadas=%s, idénticas=%s, errores=%s.", progress.get("copied", 0), progress.get("skipped", 0), progress.get("errors", 0))
+            elif progress.get("step") == "Backup cancelado por el usuario":
+                logger.warning("Copia de seguridad cancelada por el usuario.")
+            elif progress.get("step", "").startswith("Backup omitido"):
+                logger.warning("%s", progress.get("step"))
 
     if is_read_only_mode():
         backup_status = {
