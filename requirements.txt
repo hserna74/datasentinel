@@ -1,6 +1,6 @@
 flask
 pillow
-pyheif
+pillow-heif
 apscheduler
 requests
 aiohttp
