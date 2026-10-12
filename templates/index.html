@@ -750,13 +750,16 @@
                                 quarantineBtn.textContent = T.quarantine;
                                 quarantineBtn.addEventListener('click', () => moveToQuarantine(encodeURIComponent(item.filepath)));
                                 actionCell.appendChild(quarantineBtn);
+                            }
+                            if (['CORRUPT', 'MISSING'].includes(item.status) && item.restore_available === true) {
                                 const restoreBtn = document.createElement('button');
                                 restoreBtn.className = 'btn-secondary';
                                 restoreBtn.style.marginLeft = '6px';
                                 restoreBtn.textContent = T.restore;
                                 restoreBtn.addEventListener('click', () => restoreFromBackup(item.filepath));
                                 actionCell.appendChild(restoreBtn);
-                            } else if (item.status === 'MISSING') {
+                            }
+                            if (item.status === 'MISSING') {
                                 const deletedBtn = document.createElement('button');
                                 deletedBtn.textContent = T.confirmDelete;
                                 deletedBtn.className = 'btn-warning';
