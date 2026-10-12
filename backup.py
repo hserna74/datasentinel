@@ -1,7 +1,9 @@
 import os
 import sqlite3
 import shutil
+import tempfile
 import zlib
+from datetime import datetime
 
 def calculate_crc32(filepath, chunk_size=65536):
     """Calcula el CRC32 de un archivo de manera eficiente por bloques."""
@@ -14,8 +16,8 @@ def calculate_crc32(filepath, chunk_size=65536):
     except Exception:
         return None
 
-def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress_callback=None):
-    """Copia las fotos sanas y notifica el progreso después de procesar cada archivo."""
+def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress_callback=None, cancel_event=None):
+    """Copia fotos sanas, verifica integridad y permite cancelar entre archivos."""
     def report(is_running, step, current_file="", processed=0, total=0,
                copied=0, skipped=0, errors=0):
         status = {
@@ -38,6 +40,15 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
         return
 
     dest_dir = get_config_func('backup_destination_dir') or '/media/backup'
+    media_root_check = os.path.realpath(media_dir)
+    destination_real = os.path.realpath(dest_dir)
+    try:
+        if os.path.commonpath([media_root_check, destination_real]) == media_root_check:
+            message = "El destino de backup no puede estar dentro de la fototeca original"
+            report(False, f"Backup omitido: {message}")
+            return
+    except ValueError:
+        pass
     if not os.path.exists(dest_dir):
         message = f"El destino '{dest_dir}' no existe en el contenedor"
         print(f"Backup omitido: {message}.")
@@ -51,6 +62,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     c.execute("SELECT filepath FROM photos WHERE status = 'OK'")
     healthy_photos = [row[0] for row in c.fetchall()]
     conn.close()
+    manifest_conn = sqlite3.connect(db_path)
 
     media_root = os.path.realpath(media_dir)
     copied_count = 0
@@ -62,7 +74,11 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     print("Iniciando proceso de copia de seguridad (validación por CRC y existencia)...")
     report(True, "Preparando copia de seguridad", total=total_count)
 
+    cancelled = False
     for src_path in healthy_photos:
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            break
         filename = os.path.basename(src_path)
         if not os.path.isfile(src_path):
             processed_count += 1
@@ -89,24 +105,66 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                 if not src_crc or not dest_crc or src_crc != dest_crc:
                     should_copy = True
 
+            verified_crc = None
             if not should_copy:
                 skipped_count += 1
+                verified_crc = src_crc
             else:
                 report(True, "Copiando y verificando", filename, processed_count,
                        total_count, copied_count, skipped_count, error_count)
-                shutil.copy2(src_path, dest_path)
 
-                # Validación post-copia mediante CRC
-                dest_crc_after = calculate_crc32(dest_path)
-                if not src_crc:
-                    src_crc = calculate_crc32(src_path)
+                # Escribe en un temporal del mismo directorio para que os.replace
+                # sea atómico y una interrupción no destruya la copia anterior.
+                fd, temp_path = tempfile.mkstemp(
+                    prefix=".photo-checker-", suffix=".tmp", dir=dest_folder
+                )
+                os.close(fd)
+                try:
+                    shutil.copy2(src_path, temp_path)
+                    if not src_crc:
+                        src_crc = calculate_crc32(src_path)
+                    temp_crc = calculate_crc32(temp_path)
+                    if not src_crc or not temp_crc or src_crc != temp_crc:
+                        raise IOError(f"Falló la verificación CRC32 de la copia: {src_path}")
 
-                if src_crc and dest_crc_after and src_crc == dest_crc_after:
+                    # Retención opcional de versiones anteriores cuando el original
+                    # ha cambiado. Por defecto está desactivada (0 versiones).
+                    try:
+                        keep_versions = max(0, int(os.getenv("BACKUP_KEEP_VERSIONS", "0")))
+                    except ValueError:
+                        keep_versions = 0
+                    if keep_versions and os.path.isfile(dest_path):
+                        versions_dir = os.path.join(dest_dir, ".versions", rel_path + ".versions")
+                        os.makedirs(versions_dir, exist_ok=True)
+                        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+                        shutil.copy2(dest_path, os.path.join(versions_dir, stamp))
+                        versions = sorted(
+                            (os.path.join(versions_dir, name) for name in os.listdir(versions_dir)
+                             if os.path.isfile(os.path.join(versions_dir, name))),
+                            key=os.path.getmtime, reverse=True
+                        )
+                        for old_version in versions[keep_versions:]:
+                            try:
+                                os.remove(old_version)
+                            except OSError as prune_error:
+                                print(f"No se pudo eliminar versión antigua {old_version}: {prune_error}")
+
+                    os.replace(temp_path, dest_path)
                     copied_count += 1
-                else:
-                    error_count += 1
-                    print(f"Error de integridad en backup para: {src_path}")
+                    verified_crc = src_crc
+                finally:
+                    try:
+                        if os.path.exists(temp_path):
+                            os.remove(temp_path)
+                    except OSError:
+                        pass
 
+            if verified_crc:
+                manifest_conn.execute(
+                    "INSERT OR REPLACE INTO backup_manifest (filepath, backup_path, crc32, size, verified_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                    (src_path, dest_path, verified_crc, os.path.getsize(src_path))
+                )
+                manifest_conn.commit()
         except Exception as e:
             error_count += 1
             print(f"Excepción al respaldar {src_path}: {e}")
@@ -115,8 +173,12 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
             report(True, "Copiando y verificando", filename, processed_count,
                    total_count, copied_count, skipped_count, error_count)
 
-    print(f"Backup finalizado. Copiados (nuevos o modificados): {copied_count}, Omitidos (idénticos): {skipped_count}, Errores: {error_count}")
-    report(False, "Backup finalizado", "", processed_count, total_count,
+    manifest_conn.close()
+    if cancel_event is not None and cancel_event.is_set():
+        cancelled = True
+    final_step = "Backup cancelado por el usuario" if cancelled else "Backup finalizado"
+    print(f"{final_step}. Copiados (nuevos o modificados): {copied_count}, Omitidos (idénticos): {skipped_count}, Errores: {error_count}")
+    report(False, final_step, "", processed_count, total_count,
            copied_count, skipped_count, error_count)
 
 

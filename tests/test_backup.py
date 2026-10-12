@@ -1,0 +1,97 @@
+import os
+import sqlite3
+import tempfile
+import threading
+import unittest
+import zlib
+
+from backup import calculate_crc32, run_photo_backup
+
+
+class BackupIntegrityTests(unittest.TestCase):
+    def test_crc32_matches_standard_library(self):
+        with tempfile.NamedTemporaryFile() as source:
+            payload = (b"synology-photo-checker-" * 12000) + b"end"
+            source.write(payload)
+            source.flush()
+            expected = "%08X" % (zlib.crc32(payload) & 0xFFFFFFFF)
+            self.assertEqual(calculate_crc32(source.name), expected)
+
+    def test_backup_copies_then_skips_identical_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            media = os.path.join(temp, "photos")
+            destination = os.path.join(temp, "backup")
+            os.makedirs(media)
+            os.makedirs(destination)
+            source_path = os.path.join(media, "photo.bin")
+            with open(source_path, "wb") as handle:
+                handle.write(b"photo contents" * 4096)
+
+            db_path = os.path.join(temp, "photos.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute("CREATE TABLE photos (filepath TEXT, status TEXT)")
+            conn.execute("""CREATE TABLE backup_manifest (
+                filepath TEXT PRIMARY KEY, backup_path TEXT NOT NULL, crc32 TEXT NOT NULL,
+                size INTEGER NOT NULL, verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+            conn.execute("INSERT INTO photos VALUES (?, 'OK')", (source_path,))
+            conn.commit()
+            conn.close()
+
+            config = {"backup_enabled": "true", "backup_destination_dir": destination}
+            first_progress = []
+            run_photo_backup(db_path, media, config.get, lambda: None, first_progress.append)
+            copied_path = os.path.join(destination, "photo.bin")
+            self.assertTrue(os.path.isfile(copied_path))
+            self.assertEqual(calculate_crc32(source_path), calculate_crc32(copied_path))
+            self.assertEqual(first_progress[-1]["copied"], 1)
+            self.assertEqual(first_progress[-1]["errors"], 0)
+            manifest = sqlite3.connect(db_path).execute(
+                "SELECT backup_path, crc32 FROM backup_manifest WHERE filepath = ?", (source_path,)
+            ).fetchone()
+            self.assertEqual(manifest[0], copied_path)
+            self.assertEqual(manifest[1], calculate_crc32(source_path))
+            self.assertFalse(any(name.startswith(".photo-checker-") for name in os.listdir(destination)))
+
+            second_progress = []
+            run_photo_backup(db_path, media, config.get, lambda: None, second_progress.append)
+            self.assertEqual(second_progress[-1]["copied"], 0)
+            self.assertEqual(second_progress[-1]["skipped"], 1)
+            self.assertEqual(second_progress[-1]["errors"], 0)
+
+    def test_backup_can_be_cancelled_before_processing_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            media = os.path.join(temp, "photos")
+            destination = os.path.join(temp, "backup")
+            os.makedirs(media)
+            os.makedirs(destination)
+            source_path = os.path.join(media, "photo.bin")
+            with open(source_path, "wb") as handle:
+                handle.write(b"photo contents")
+            db_path = os.path.join(temp, "photos.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute("CREATE TABLE photos (filepath TEXT, status TEXT)")
+            conn.execute("CREATE TABLE backup_manifest (filepath TEXT PRIMARY KEY, backup_path TEXT NOT NULL, crc32 TEXT NOT NULL, size INTEGER NOT NULL, verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+            conn.execute("INSERT INTO photos VALUES (?, 'OK')", (source_path,))
+            conn.commit()
+            conn.close()
+            cancel = threading.Event()
+            cancel.set()
+            progress = []
+            config = {"backup_enabled": "true", "backup_destination_dir": destination}
+            run_photo_backup(db_path, media, config.get, lambda: None, progress.append, cancel)
+            self.assertEqual(progress[-1]["step"], "Backup cancelado por el usuario")
+            self.assertFalse(progress[-1]["is_running"])
+            self.assertFalse(os.path.exists(os.path.join(destination, "photo.bin")))
+
+    def test_disabled_backup_reports_disabled(self):
+        with tempfile.TemporaryDirectory() as temp:
+            progress = []
+            run_photo_backup(os.path.join(temp, "missing.db"), temp,
+                             lambda key: "false" if key == "backup_enabled" else "",
+                             lambda: None, progress.append)
+            self.assertEqual(progress[-1]["step"], "Backup deshabilitado")
+            self.assertFalse(progress[-1]["is_running"])
+
+
+if __name__ == "__main__":
+    unittest.main()
