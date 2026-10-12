@@ -177,7 +177,8 @@ def is_image_corrupt(filepath):
             meaningful_errors = []
             meaningful_warnings = []
 
-            for line in lines:                stripped = line.strip()
+            for line in lines:
+                stripped = line.strip()
                 if not stripped:
                     continue
                 lower = stripped.lower()
@@ -345,7 +346,8 @@ def scan_photos():
             continue
 
         c.execute("SELECT mtime, size, status FROM photos WHERE filepath = ?", (full_path,))
-        row = c.fetchone()        
+        row = c.fetchone()
+        
         if row and row[0] == current_mtime and row[1] == current_size and row[2] != 'MISSING':
             if row[2] == 'CORRUPT':
                 corrupt_in_this_scan += 1
@@ -524,7 +526,8 @@ def api_health():
     counts = dict(c.fetchall())
     c.execute("SELECT start_time, end_time, status, backup_count, duration_seconds FROM scans ORDER BY id DESC LIMIT 1")
     last_scan = c.fetchone()
-    c.execute("SELECT start_time, end_time, status, copied_count, skipped_count, error_count FROM backup_runs ORDER BY id DESC LIMIT 1")    last_backup = c.fetchone()
+    c.execute("SELECT start_time, end_time, status, copied_count, skipped_count, error_count FROM backup_runs ORDER BY id DESC LIMIT 1")
+    last_backup = c.fetchone()
     conn.close()
     try:
         usage = shutil.disk_usage(MEDIA_DIR)
