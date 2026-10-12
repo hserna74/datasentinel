@@ -58,6 +58,7 @@ def send_email_notification(subject, body, has_issues=False):
                 server.send_message(message)
         logger.info("SMTP notification sent to %d recipient(s)", len(recipients))
         return True
-    except Exception:
-        logger.exception("SMTP notification failed; scan and backup processing will continue")
+    except Exception as exc:
+        # Log only the exception class, never SMTP payloads or credential values.
+        logger.error("SMTP notification failed (%s); scan and backup processing will continue", type(exc).__name__)
         return False
