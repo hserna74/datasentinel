@@ -21,6 +21,9 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
 
 COPY app.py .
 COPY backup.py .
+COPY settings.py .
+COPY photo_validation.py .
+COPY notifications.py .
 COPY heif_support.py .
 COPY templates/ ./templates/
 
