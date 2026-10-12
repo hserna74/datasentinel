@@ -348,12 +348,18 @@ def scan_photos():
         global backup_status
         backup_status = progress.copy()
 
-    if is_read_only_mode():
-        backup_status = {
-            "is_running": False, "step": "Backup omitido: modo solo lectura",
-            "current_file": "", "processed": 0, "total": 0,
-            "copied": 0, "skipped": 0, "errors": 0, "percent": 100
-        }
+    # El modo de solo lectura limita las modificaciones manuales desde la interfaz,
+    # pero no debe impedir una copia de seguridad configurada explícitamente.
+    backup_status = {
+        "is_running": False, "step": "Preparando copia de seguridad",
+        "current_file": "", "processed": 0, "total": 0,
+        "copied": 0, "skipped": 0, "errors": 0, "percent": 0
+    }
+    logger.info(
+        "Iniciando backup tras el análisis #%s (solo_lectura=%s, backup_enabled=%s, destino=%s)",
+        scan_id, is_read_only_mode(), get_config("backup_enabled"),
+        get_config("backup_destination_dir") or "/media/backup"
+    )
 
     backup_run_started = datetime.now()
     backup_conn = sqlite3.connect(DB_PATH)
