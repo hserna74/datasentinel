@@ -24,6 +24,8 @@ COPY backup.py .
 COPY settings.py .
 COPY photo_validation.py .
 COPY notifications.py .
+COPY logging_setup.py .
+COPY email_notifications.py .
 COPY heif_support.py .
 COPY templates/ ./templates/
 
