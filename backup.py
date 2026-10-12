@@ -3,7 +3,10 @@ import sqlite3
 import shutil
 import tempfile
 import zlib
+import logging
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 def calculate_crc32(filepath, chunk_size=65536):
     """Calcula el CRC32 de un archivo de manera eficiente por bloques."""
@@ -36,6 +39,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
 
     enabled = get_config_func('backup_enabled')
     if enabled != 'true':
+        logger.warning("Backup no iniciado: backup_enabled=%r (se requiere 'true')", enabled)
         report(False, "Backup deshabilitado")
         return
 
@@ -51,7 +55,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
         pass
     if not os.path.exists(dest_dir):
         message = f"El destino '{dest_dir}' no existe en el contenedor"
-        print(f"Backup omitido: {message}.")
+        logger.error("Backup omitido: %s", message)
         report(False, f"Backup omitido: {message}")
         return
 
@@ -59,9 +63,10 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     conn = sqlite3.connect(db_path)
     c = conn.cursor()
     # Seleccionar únicamente archivos marcados estrictamente como 'OK' tras la comprobación
-    c.execute("SELECT filepath FROM photos WHERE status = 'OK'")
+    c.execute("SELECT filepath FROM photos WHERE status = 'OK' ORDER BY filepath")
     healthy_photos = [row[0] for row in c.fetchall()]
     conn.close()
+    logger.info("Backup: %s archivos con estado OK encontrados en la base de datos", len(healthy_photos))
     manifest_conn = sqlite3.connect(db_path)
 
     media_root = os.path.realpath(media_dir)
@@ -71,7 +76,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     processed_count = 0
     total_count = len(healthy_photos)
 
-    print("Iniciando proceso de copia de seguridad (validación por CRC y existencia)...")
+    logger.info("Iniciando copia de seguridad: %s archivos candidatos", total_count)
     report(True, "Preparando copia de seguridad", total=total_count)
 
     cancelled = False
@@ -147,7 +152,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                             try:
                                 os.remove(old_version)
                             except OSError as prune_error:
-                                print(f"No se pudo eliminar versión antigua {old_version}: {prune_error}")
+                                logger.warning("No se pudo eliminar versión antigua %s: %s", old_version, prune_error)
 
                     os.replace(temp_path, dest_path)
                     copied_count += 1
@@ -167,7 +172,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                 manifest_conn.commit()
         except Exception as e:
             error_count += 1
-            print(f"Excepción al respaldar {src_path}: {e}")
+            logger.exception("Error al respaldar %s", src_path)
         finally:
             processed_count += 1
             report(True, "Copiando y verificando", filename, processed_count,
@@ -177,7 +182,8 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     if cancel_event is not None and cancel_event.is_set():
         cancelled = True
     final_step = "Backup cancelado por el usuario" if cancelled else "Backup finalizado"
-    print(f"{final_step}. Copiados (nuevos o modificados): {copied_count}, Omitidos (idénticos): {skipped_count}, Errores: {error_count}")
+    logger.info("%s. Copiados: %s, omitidos por ser idénticos: %s, errores: %s",
+                final_step, copied_count, skipped_count, error_count)
     report(False, final_step, "", processed_count, total_count,
            copied_count, skipped_count, error_count)
 
