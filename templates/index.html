@@ -299,7 +299,6 @@
 
             <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
         </div>
-    </div>
 
         <div class="card" id="logs-card">
             <div class="status-header">
@@ -322,6 +321,7 @@
             </div>
             <pre id="log-output" aria-live="polite">{% if ui_language == 'en' %}Loading logs…{% else %}Cargando registros…{% endif %}</pre>
         </div>
+    </div>
 
     <script>
         const UI_LANGUAGE = {{ ui_language|tojson }};
