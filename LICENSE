@@ -1,0 +1,54 @@
+Synology Photo Checker — Custom Non-Commercial License
+
+Copyright (c) 2026 hserna74
+
+This license applies to Synology Photo Checker and its associated project files, except where a file or third-party component states that a different license applies.
+
+1. Permission
+
+Permission is granted, free of charge, to any person obtaining a copy of this software and its associated documentation (the "Software") to use, copy, modify, and share the Software, including modified versions, solely for non-commercial purposes, subject to the conditions of this license.
+
+2. Non-commercial restriction
+
+You may not use, reproduce, modify, distribute, make available, or create a service based on the Software for a Commercial Purpose without prior written permission from the copyright holder.
+
+"Commercial Purpose" means a purpose intended primarily for commercial advantage or monetary compensation. Examples include, without limitation:
+- selling, renting, leasing, or sublicensing the Software or a derivative work;
+- charging for access to, support for, hosting of, or services based on the Software;
+- incorporating the Software or a derivative work into a product or service offered for payment;
+- offering the Software as part of a paid managed service, subscription, or commercial hosting service;
+- using the Software to provide paid services to third parties.
+
+A use by or on behalf of a business or other commercial organization may be a Commercial Purpose even if no separate fee is charged for the Software itself. If you are unsure whether a proposed use is non-commercial, obtain written permission before proceeding.
+
+3. Sharing and attribution
+
+You may redistribute the Software and modified versions free of charge for non-commercial purposes, provided that you:
+- include this license with every copy or distribution;
+- retain existing copyright, attribution, and license notices; and
+- clearly identify any changes you made.
+
+You may not impose additional restrictions that prevent recipients from exercising the permissions granted by this license for non-commercial purposes.
+
+4. Commercial permission
+
+Commercial use is not granted by this license. The copyright holder may grant separate written permission or a separate commercial license on terms agreed with the requesting party.
+
+5. Rights not granted
+
+No trademark rights or rights to use the project name, logos, or branding are granted by this license, except as necessary to accurately identify the origin of an unmodified copy.
+
+6. Third-party components
+
+This license does not replace or override licenses applying to third-party software, libraries, assets, or other components included with or used by the project. Those components remain subject to their own license terms.
+
+7. Disclaimer of warranty and liability
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE COPYRIGHT HOLDER SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+8. Termination
+
+If you fail to comply with this license, the permissions granted to you terminate automatically, subject to applicable law. You must stop the use that violates this license unless and until you obtain permission from the copyright holder.
+
+For permissions or commercial licensing inquiries, contact the project maintainer through:
+https://github.com/hserna74/synology-photo-checker
