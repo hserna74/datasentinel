@@ -72,7 +72,21 @@
             margin: 0; padding: 30px 24px 48px; color: var(--ink); line-height: 1.5;
             -webkit-font-smoothing: antialiased;
         }
-        .container { max-width: 1440px; margin: 0 auto; }
+        .container { max-width: 1600px; margin: 0 auto; }
+        .app-shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: 28px; align-items: start; }
+        .sidebar { position: sticky; top: 24px; padding: 20px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); min-height: calc(100vh - 48px); }
+        .sidebar-brand { padding: 4px 10px 22px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+        .sidebar-brand strong { display: block; font-size: 1rem; letter-spacing: -.02em; }
+        .sidebar-brand span { display: block; color: var(--muted); font-size: .78rem; margin-top: 4px; }
+        .sidebar-label { padding: 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; font-size: .68rem; font-weight: 800; margin: 16px 0 8px; }
+        .sidebar-nav { display: grid; gap: 6px; }
+        .nav-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 11px; border: 1px solid transparent; background: transparent; color: #52617a; box-shadow: none; text-align: left; font-weight: 650; border-radius: 11px; }
+        .nav-item:hover { background: var(--surface-soft); color: var(--ink); border-color: transparent; box-shadow: none; transform: none; }
+        .nav-item[aria-current="page"] { color: var(--brand-dark); background: var(--brand-soft); border-color: #dce5ff; box-shadow: none; }
+        .nav-icon { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 9px; background: #fff; border: 1px solid var(--line); font-size: 1rem; }
+        .main-content { min-width: 0; }
+        .view-card[hidden] { display: none !important; }
+        .page-intro { margin: -12px 0 22px; color: var(--muted); font-size: .94rem; }
         .container > h1 {
             font-size: clamp(1.65rem, 2.6vw, 2.25rem); letter-spacing: -.045em; line-height: 1.2;
             font-weight: 760; color: var(--ink); margin: 0 0 26px; padding: 4px 0 4px 17px;
@@ -140,6 +154,19 @@
         #detail-subtitle { color: var(--muted) !important; }
         #duplicates-summary { color: var(--muted); }
         #detail-table, #duplicates-table { overflow: hidden; }
+        @media (max-width: 1050px) {
+            .app-shell { grid-template-columns: 210px minmax(0, 1fr); gap: 18px; }
+            .sidebar { padding: 16px 10px; }
+        }
+        @media (max-width: 760px) {
+            .app-shell { grid-template-columns: 1fr; gap: 14px; }
+            .sidebar { position: static; min-height: 0; padding: 12px; }
+            .sidebar-brand { padding: 2px 6px 12px; margin-bottom: 10px; }
+            .sidebar-label { margin: 10px 6px 6px; }
+            .sidebar-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+            .nav-item { flex-direction: column; justify-content: center; gap: 5px; padding: 9px 5px; text-align: center; font-size: .78rem; }
+            .nav-icon { width: 28px; height: 28px; flex-basis: 28px; }
+        }
         @media (max-width: 900px) {
             body { padding: 22px 16px 36px; }
             .status-header, .detail-header { align-items: flex-start; flex-direction: column; }
@@ -166,20 +193,50 @@
 </head>
 <body>
     <div class="container">
+        <div class="app-shell">
+            <aside class="sidebar" aria-label="{% if ui_language == 'en' %}Main navigation{% else %}Navegación principal{% endif %}">
+                <div class="sidebar-brand">
+                    <strong>Synology Photo Checker</strong>
+                    <span>{% if ui_language == 'en' %}Photo library tools{% else %}Herramientas de fototeca{% endif %}</span>
+                </div>
+                <div class="sidebar-label">{% if ui_language == 'en' %}Workspace{% else %}Espacio de trabajo{% endif %}</div>
+                <nav class="sidebar-nav">
+                    <button type="button" class="nav-item" data-section="integrity" aria-current="page" onclick="showSection('integrity', this)">
+                        <span class="nav-icon" aria-hidden="true">✓</span><span>{% if ui_language == 'en' %}Integrity check{% else %}Comprobar integridad{% endif %}</span>
+                    </button>
+                    <button type="button" class="nav-item" data-section="duplicates" onclick="showSection('duplicates', this)">
+                        <span class="nav-icon" aria-hidden="true">⧉</span><span>{% if ui_language == 'en' %}Duplicate check{% else %}Comprobar duplicados{% endif %}</span>
+                    </button>
+                    <button type="button" class="nav-item" data-section="settings" onclick="showSection('settings', this)">
+                        <span class="nav-icon" aria-hidden="true">⚙</span><span>{% if ui_language == 'en' %}Settings{% else %}Configuración{% endif %}</span>
+                    </button>
+                </nav>
+            </aside>
+            <main class="main-content">
         <h1>{% if ui_language == 'en' %}Synology Photo Library Checker (Pro){% else %}Verificador de la fototeca Synology (Pro){% endif %}</h1>
-        <div class="card" id="health-card">
+        <p class="page-intro">{% if ui_language == 'en' %}Monitor library integrity, find exact duplicates and manage your settings.{% else %}Comprueba la integridad de la fototeca, encuentra duplicados exactos y gestiona la configuración.{% endif %}</p>
+        <div class="card view-card" data-view="integrity" id="health-card">
             <div class="status-header">
                 <div>
                     <h2>{% if ui_language == 'en' %}Photo library health{% else %}Salud de la fototeca{% endif %}</h2>
                     <div id="health-summary">{% if ui_language == 'en' %}Loading library health...{% else %}Cargando estado de la fototeca...{% endif %}</div>
                     <div id="health-storage" style="font-size:0.9em;color:#666;margin-top:6px;"></div>
                 </div>
-                <button onclick="findDuplicates()">{% if ui_language == 'en' %}Find exact duplicates (CRC32){% else %}Buscar duplicados exactos (CRC32){% endif %}</button>
+            </div>
+        </div>
+
+        <div class="card view-card" data-view="duplicates" id="duplicates-card">
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Exact duplicate files{% else %}Archivos duplicados exactos{% endif %}</h2>
+                    <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Compare files by CRC32 and size to find exact matches.{% else %}Compara los archivos por CRC32 y tamaño para encontrar coincidencias exactas.{% endif %}</p>
+                </div>
+                <button onclick="findDuplicates()">{% if ui_language == 'en' %}Find duplicates{% else %}Buscar duplicados{% endif %}</button>
             </div>
             <div id="duplicates-summary" style="margin-top:12px;"></div>
             <table id="duplicates-table" style="display:none;">
                 <thead><tr>
-                    <th>{% if ui_language == 'en' %}CRC32{% else %}CRC32{% endif %}</th>
+                    <th>CRC32</th>
                     <th>{% if ui_language == 'en' %}Size{% else %}Tamaño{% endif %}</th>
                     <th>{% if ui_language == 'en' %}Matching files{% else %}Archivos coincidentes{% endif %}</th>
                 </tr></thead>
@@ -189,7 +246,7 @@
 
         
         <!-- BLOQUE 1: ESTADO ACTUAL -->
-        <div class="card">
+        <div class="card view-card" data-view="integrity">
             <div class="status-header">
                 <div>
                     <h2>{% if ui_language == 'en' %}Current system status{% else %}Estado actual del sistema{% endif %}</h2>
@@ -208,7 +265,7 @@
         </div>
 
         <!-- BLOQUE 2: HISTORIAL -->
-        <div class="card">
+        <div class="card view-card" data-view="integrity">
             <h2>{% if ui_language == 'en' %}Run history{% else %}Historial de ejecuciones{% endif %}</h2>
             <table>
                 <thead>
@@ -244,7 +301,7 @@
         </div>
 
         <!-- BLOQUE 3: DETALLE Y ACCIONES DE CUARENTENA -->
-        <div class="card" id="detail-card">
+        <div class="card view-card" data-view="integrity" id="detail-card">
             <div class="detail-header">
                 <div>
                     <h2 id="detail-title">{% if ui_language == 'en' %}Issue details{% else %}Detalle de incidencias{% endif %}</h2>
@@ -269,7 +326,7 @@
         </div>
 
         <!-- BLOQUE 4: CONFIGURACIÓN Y BACKUPS -->
-        <div class="card">
+        <div class="card view-card" data-view="settings">
             <h2>{% if ui_language == 'en' %}System settings{% else %}Configuración del sistema{% endif %}</h2>
             <div class="form-group">
                 <label>{% if ui_language == 'en' %}Automatic scan interval (hours):{% else %}Intervalo de escaneo automático (horas):{% endif %}</label>
@@ -300,7 +357,7 @@
             <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
         </div>
 
-        <div class="card" id="logs-card">
+        <div class="card view-card" data-view="integrity" id="logs-card">
             <div class="status-header">
                 <div>
                     <h2>{% if ui_language == 'en' %}Application logs{% else %}Registro de actividad{% endif %}</h2>
@@ -321,9 +378,24 @@
             </div>
             <pre id="log-output" aria-live="polite">{% if ui_language == 'en' %}Loading logs…{% else %}Cargando registros…{% endif %}</pre>
         </div>
+            </main>
+        </div>
     </div>
 
     <script>
+        function showSection(section, button) {
+            document.querySelectorAll('[data-view]').forEach(function (panel) {
+                panel.hidden = panel.dataset.view !== section;
+            });
+            document.querySelectorAll('.nav-item[data-section]').forEach(function (item) {
+                if (item.dataset.section === section) {
+                    item.setAttribute('aria-current', 'page');
+                } else {
+                    item.removeAttribute('aria-current');
+                }
+            });
+        }
+
         const UI_LANGUAGE = {{ ui_language|tojson }};
         const T = UI_LANGUAGE === 'en' ? {
             idle: 'Idle', scanning: 'Scanning', copyingBackup: 'Backing up',
