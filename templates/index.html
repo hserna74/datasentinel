@@ -268,23 +268,8 @@
             </div>
         </div>
 
-        <div class="card view-card" data-view="duplicates" id="duplicates-card" hidden>
-            <div class="status-header">
-                <div>
-                    <h2>{% if ui_language == 'en' %}Exact duplicate files{% else %}Archivos duplicados exactos{% endif %}</h2>
-                    <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Preview exact matches, review proposed deletions and keep at least one copy per group.{% else %}Previsualiza coincidencias exactas, revisa los borrados propuestos y conserva al menos una copia por grupo.{% endif %}</p>
-                </div>
-                <button onclick="findDuplicates()">{% if ui_language == 'en' %}Find duplicates{% else %}Buscar duplicados{% endif %}</button>
-            </div>
-            <div id="duplicates-summary" style="margin-top:12px;"></div>
-            <div id="duplicates-actions" style="display:none;gap:10px;flex-wrap:wrap;margin:14px 0;">
-                <button id="duplicates-export" class="btn-secondary" onclick="window.location.href='/api/duplicates/export.csv'">{% if ui_language == 'en' %}Export candidates CSV{% else %}Exportar candidatas CSV{% endif %}</button>
-                <button id="duplicates-delete" class="btn-warning" onclick="deleteSelectedDuplicates()">{% if ui_language == 'en' %}Delete selected files{% else %}Borrar archivos seleccionados{% endif %}</button>
-            </div>
-            <div id="duplicates-results"></div>
-        </div>
-
-                <!-- BLOQUE 1: ESTADO ACTUAL -->
+        {% include 'modules/duplicates.html' %}
+<!-- BLOQUE 1: ESTADO ACTUAL -->
         <div class="card view-card" data-view="integrity">
             <div class="status-header">
                 <div>
@@ -364,102 +349,10 @@
             </table>
         </div>
 
-        <div class="card view-card" data-view="statistics" id="statistics-card" hidden>
-            <div class="status-header">
-                <div>
-                    <h2>{% if ui_language == 'en' %}Photo library statistics{% else %}Estadísticas de la fototeca{% endif %}</h2>
-                    <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Historical scan, backup and integrity metrics. Issue totals reflect records saved for each scan.{% else %}Métricas históricas de escaneos, copias e integridad. Las incidencias se calculan a partir del registro de cada ejecución.{% endif %}</p>
-                </div>
-            </div>
-            <div class="stats-toolbar" style="margin-top:18px;">
-                <div>
-                    <label for="stats-period">{% if ui_language == 'en' %}Period{% else %}Periodo{% endif %}
-                        <select id="stats-period" onchange="loadStatistics()">
-                            <option value="7">{% if ui_language == 'en' %}Last 7 days{% else %}Últimos 7 días{% endif %}</option>
-                            <option value="30" selected>{% if ui_language == 'en' %}Last 30 days{% else %}Últimos 30 días{% endif %}</option>
-                            <option value="90">{% if ui_language == 'en' %}Last 90 days{% else %}Últimos 90 días{% endif %}</option>
-                            <option value="365">{% if ui_language == 'en' %}Last 365 days{% else %}Últimos 365 días{% endif %}</option>
-                            <option value="0">{% if ui_language == 'en' %}All history{% else %}Todo el histórico{% endif %}</option>
-                        </select>
-                    </label>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button type="button" class="btn-secondary" onclick="exportStatistics()">{% if ui_language == 'en' %}Export CSV{% else %}Exportar CSV{% endif %}</button>
-                    <button type="button" onclick="loadStatistics()">{% if ui_language == 'en' %}Refresh{% else %}Actualizar{% endif %}</button>
-                </div>
-            </div>
-            <div id="stats-message" aria-live="polite">{% if ui_language == 'en' %}Loading statistics…{% else %}Cargando estadísticas…{% endif %}</div>
-            <div id="stats-kpis" class="stats-kpis"></div>
-            <div class="stats-columns">
-                <section class="stats-panel">
-                    <h3>{% if ui_language == 'en' %}Daily activity{% else %}Actividad diaria{% endif %}</h3>
-                    <div id="stats-daily" class="stats-bars"></div>
-                </section>
-                <section class="stats-panel">
-                    <h3>{% if ui_language == 'en' %}Current library health{% else %}Estado actual de la fototeca{% endif %}</h3>
-                    <div id="stats-library" class="stats-library-list"></div>
-                </section>
-            </div>
-            <section class="stats-panel">
-                <h3>{% if ui_language == 'en' %}Daily detail{% else %}Detalle diario{% endif %}</h3>
-                <div id="stats-daily-table" class="stats-table-wrap"></div>
-            </section>
-        </div>
-
-        <!-- BLOQUE 4: CONFIGURACIÓN Y BACKUPS -->
-        <div class="card view-card" data-view="settings" hidden>
-            <h2>{% if ui_language == 'en' %}System settings{% else %}Configuración del sistema{% endif %}</h2>
-            <div class="form-group">
-                <label>{% if ui_language == 'en' %}Automatic scan interval (hours):{% else %}Intervalo de escaneo automático (horas):{% endif %}</label>
-                <input type="number" id="cfg-interval" value="24" min="1">
-            </div>
-            <div class="form-group">
-                <label>{% if ui_language == 'en' %}Notification webhook (Discord / Telegram / generic):{% else %}Webhook de notificación (Discord / Telegram / genérico):{% endif %}</label>
-                <input type="text" id="cfg-webhook" placeholder="https://discord.com/api/webhooks/...">
-            </div>
-            <div class="form-group">
-                <label>{% if ui_language == 'en' %}Excluded folders (comma-separated):{% else %}Carpetas excluidas (separadas por comas):{% endif %}</label>
-                <input type="text" id="cfg-exclude" value="@eaDir,#recycle,@tmp,_cuarentena">
-            </div>
-
-            <hr style="margin: 20px 0; border: 0; border-top: 1px solid #eee;">
-
-            <!-- Opciones de Backup Integradas -->
-            <div class="form-group">
-                <label>
-                    <input type="checkbox" id="cfg-backup-enabled"> {% if ui_language == 'en' %}Enable automatic backup after each scan{% else %}Activar la copia de seguridad automática al terminar cada escaneo{% endif %}
-                </label>
-            </div>
-            <div class="form-group">
-                <label>{% if ui_language == 'en' %}Backup destination path (Docker volume):{% else %}Ruta de destino de la copia de seguridad (volumen Docker):{% endif %}</label>
-                <input type="text" id="cfg-backup-dir" value="/media/backup">
-            </div>
-
-            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
-        </div>
-
-        <div class="card view-card" data-view="logs" id="logs-card" hidden>
-            <div class="status-header">
-                <div>
-                    <h2>{% if ui_language == 'en' %}Application logs{% else %}Registro de actividad{% endif %}</h2>
-                    <p style="color:var(--muted);margin-top:4px;">{% if ui_language == 'en' %}Recent application events and errors{% else %}Eventos recientes y errores de la aplicación{% endif %}</p>
-                </div>
-                <button type="button" onclick="loadLogs()">{% if ui_language == 'en' %}Refresh logs{% else %}Actualizar registros{% endif %}</button>
-            </div>
-            <div class="log-controls">
-                <label for="logs-level">{% if ui_language == 'en' %}Level{% else %}Nivel{% endif %}</label>
-                <select id="logs-level" onchange="loadLogs()">
-                    <option value="ALL">{% if ui_language == 'en' %}All levels{% else %}Todos los niveles{% endif %}</option>
-                    <option value="INFO">INFO</option>
-                    <option value="WARNING">WARNING</option>
-                    <option value="ERROR">ERROR</option>
-                    <option value="CRITICAL">CRITICAL</option>
-                </select>
-                <span id="logs-count" style="color:var(--muted);font-size:.9em;"></span>
-            </div>
-            <pre id="log-output" aria-live="polite">{% if ui_language == 'en' %}Loading logs…{% else %}Cargando registros…{% endif %}</pre>
-        </div>
-            </main>
+        {% include 'modules/statistics.html' %}
+{% include 'modules/configuration.html' %}
+{% include 'modules/event_viewer.html' %}
+</main>
         </div>
     </div>
 
