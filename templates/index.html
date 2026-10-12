@@ -581,8 +581,6 @@
             const promptText = (UI_LANGUAGE === 'en'
                 ? 'Permanently delete ' + selected.length + ' selected file(s)? This cannot be undone. At least one copy per duplicate group must remain.'
                 : '¿Borrar definitivamente ' + selected.length + ' archivo(s) seleccionado(s)? Esta acción no se puede deshacer. Debe quedar al menos una copia por grupo.')
-                + '\\n\\n' + selected.join('\\n');
-                + '\n\n' + selected.join('\n');
                 + '\n\n' + selected.join('\n');
             if (!confirm(promptText)) return;
             fetch('/api/duplicates/delete', {
