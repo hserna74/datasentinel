@@ -528,13 +528,18 @@ def api_statistics():
         library = {row["status"]: row["amount"] for row in library_rows}
 
         scan_summary = conn.execute(
-            "SELECT COUNT(*) AS runs, COALESCE(SUM(s.total_scanned), 0) AS scanned, "
+            "SELECT COUNT(s.id) AS runs, COALESCE(SUM(s.total_scanned), 0) AS scanned, "
             "COALESCE(SUM(s.backup_count), 0) AS copied, "
-            "COALESCE(SUM(s.corrupt_count), 0) AS corrupt, "
-            "COALESCE(SUM(s.missing_count), 0) AS missing, "
+            "COALESCE(SUM(COALESCE(i.corrupt_count, s.corrupt_count, 0)), 0) AS corrupt, "
+            "COALESCE(SUM(COALESCE(i.missing_count, s.missing_count, 0)), 0) AS missing, "
             "COALESCE(SUM(s.duration_seconds), 0) AS duration, "
             "SUM(CASE WHEN s.status = 'COMPLETADO' THEN 1 ELSE 0 END) AS completed "
-            "FROM scans s" + where,
+            "FROM scans s LEFT JOIN ("
+            "SELECT scan_id, "
+            "SUM(CASE WHEN status = 'CORRUPT' THEN 1 ELSE 0 END) AS corrupt_count, "
+            "SUM(CASE WHEN status = 'MISSING' THEN 1 ELSE 0 END) AS missing_count "
+            "FROM scan_issues GROUP BY scan_id"
+            ") i ON i.scan_id = s.id" + where,
             params
         ).fetchone()
 
