@@ -94,6 +94,8 @@
         .badge-idle { background: var(--good-soft); color: var(--good); }
         .progress-bar-bg { background: #e9eef7; height: 9px; border-radius: 999px; overflow: hidden; margin-top: 22px; }
         .progress-bar-fill { background: linear-gradient(90deg, #4169e1, #6e8df0); height: 100%; width: 0%; border-radius: inherit; transition: width .35s ease; }
+        #log-output { max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #111827; color: #e5e7eb; border-radius: 10px; padding: 14px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+        .log-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
         table { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 14px; font-size: .9rem; }
         th, td { padding: 13px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
         th { background: var(--surface-soft); color: #58677f; font-size: .75rem; text-transform: uppercase; letter-spacing: .055em; font-weight: 750; white-space: nowrap; }
@@ -299,6 +301,28 @@
         </div>
     </div>
 
+        <div class="card" id="logs-card">
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Application logs{% else %}Registro de actividad{% endif %}</h2>
+                    <p style="color:var(--muted);margin-top:4px;">{% if ui_language == 'en' %}Recent application events and errors{% else %}Eventos recientes y errores de la aplicación{% endif %}</p>
+                </div>
+                <button type="button" onclick="loadLogs()">{% if ui_language == 'en' %}Refresh logs{% else %}Actualizar registros{% endif %}</button>
+            </div>
+            <div class="log-controls">
+                <label for="logs-level">{% if ui_language == 'en' %}Level{% else %}Nivel{% endif %}</label>
+                <select id="logs-level" onchange="loadLogs()">
+                    <option value="ALL">{% if ui_language == 'en' %}All levels{% else %}Todos los niveles{% endif %}</option>
+                    <option value="INFO">INFO</option>
+                    <option value="WARNING">WARNING</option>
+                    <option value="ERROR">ERROR</option>
+                    <option value="CRITICAL">CRITICAL</option>
+                </select>
+                <span id="logs-count" style="color:var(--muted);font-size:.9em;"></span>
+            </div>
+            <pre id="log-output" aria-live="polite">{% if ui_language == 'en' %}Loading logs…{% else %}Cargando registros…{% endif %}</pre>
+        </div>
+
     <script>
         const UI_LANGUAGE = {{ ui_language|tojson }};
         const T = UI_LANGUAGE === 'en' ? {
@@ -348,6 +372,28 @@
             let n = value, i = 0;
             while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
             return `${n.toFixed(i ? 1 : 0)} ${units[i]}`;
+        }
+
+        function loadLogs() {
+            const output = document.getElementById('log-output');
+            const count = document.getElementById('logs-count');
+            const level = document.getElementById('logs-level').value;
+            output.textContent = UI_LANGUAGE === 'en' ? 'Loading logs…' : 'Cargando registros…';
+            fetch('/api/logs?limit=300&level=' + encodeURIComponent(level))
+                .then(r => {
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    return r.json();
+                })
+                .then(data => {
+                    output.textContent = (data.lines || []).join('') ||
+                        (UI_LANGUAGE === 'en' ? 'No log entries available.' : 'No hay registros disponibles.');
+                    count.textContent = (data.count || 0) + (UI_LANGUAGE === 'en' ? ' entries' : ' registros');
+                    output.scrollTop = output.scrollHeight;
+                })
+                .catch(() => {
+                    output.textContent = UI_LANGUAGE === 'en' ? 'Unable to load logs.' : 'No se pudieron cargar los registros.';
+                    count.textContent = '';
+                });
         }
 
         function loadHealth() {
@@ -660,6 +706,7 @@
         updateStatus();
         loadHealth();
         loadConfig();
+        loadLogs();
     </script>
 </body>
 </html>
