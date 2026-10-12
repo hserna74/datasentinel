@@ -5,26 +5,16 @@ import time
 import csv
 import io
 import shutil
-import subprocess
-import requests
 from datetime import datetime
 from flask import Flask, render_template, jsonify, Response, send_file, request
-from PIL import Image
 from apscheduler.schedulers.background import BackgroundScheduler
 from backup import run_photo_backup, calculate_crc32
+from settings import get_ui_language, is_read_only_mode
+from photo_validation import is_image_corrupt, is_video_corrupt
+from notifications import send_webhook_notification
 
 
 app = Flask(__name__)
-
-def get_ui_language():
-    """Return the UI language configured through APP_LANGUAGE (es or en)."""
-    language = os.getenv("APP_LANGUAGE", "en").strip().lower().split("-", 1)[0]
-    return language if language in ("es", "en") else "en"
-
-def is_read_only_mode():
-    """When enabled, prevent operations that modify photos or settings."""
-    return os.getenv("READ_ONLY_MODE", "false").strip().lower() in ("1", "true", "yes", "on")
-
 
 @app.context_processor
 def inject_ui_language():
@@ -157,114 +147,6 @@ def get_config(key):
     row = c.fetchone()
     conn.close()
     return row[0] if row else ""
-
-def is_image_corrupt(filepath):
-    """Comprueba la integridad de una imagen sin tratar avisos menores como corrupción."""
-    ext = os.path.splitext(filepath)[1].lower()
-
-    # Formatos RAW: ExifTool puede emitir avisos menores (por ejemplo, arrays
-    # grandes o MakerNotes). Esos avisos no implican que la foto esté corrupta.
-    if ext in ('.cr2', '.nef', '.arw', '.dng', '.orf', '.rw2'):
-        try:
-            res = subprocess.run(
-                ['exiftool', '-m', '-Error', '-Warning', filepath],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
-            )
-            lines = (res.stdout + "\n" + res.stderr).splitlines()
-            meaningful_errors = []
-            meaningful_warnings = []
-
-            for line in lines:
-                stripped = line.strip()
-                if not stripped:
-                    continue
-                lower = stripped.lower()
-                # ExifTool suele etiquetar estos mensajes como Warning y/o Minor.
-                if 'warning' in lower or '[minor]' in lower:
-                    meaningful_warnings.append(stripped)
-                    continue
-                if 'error' in lower or 'fatal' in lower:
-                    # Evita interpretar textos como "No errors" como un fallo.
-                    if 'no error' not in lower and '0 error' not in lower:
-                        meaningful_errors.append(stripped)
-
-            if meaningful_errors:
-                return True, '; '.join(meaningful_errors)
-
-            # Un código distinto de cero sin errores/avisos identificables suele
-            # indicar que ExifTool no pudo procesar el archivo o no está disponible.
-            if res.returncode != 0 and not meaningful_warnings:
-                detail = (res.stderr or res.stdout).strip()
-                if not detail:
-                    detail = f"ExifTool terminó con código {res.returncode}"
-                return True, detail
-
-            # Los avisos menores se conservan como diagnóstico en consola, pero
-            # no marcan la fotografía como corrupta.
-            if meaningful_warnings:
-                print(f"Aviso ExifTool ignorado para {os.path.basename(filepath)}: "
-                      + '; '.join(meaningful_warnings))
-            return False, None
-        except subprocess.TimeoutExpired:
-            return True, "Tiempo de espera agotado al validar el archivo RAW con ExifTool"
-        except FileNotFoundError:
-            return True, "No se encuentra ExifTool; instálalo para validar archivos RAW"
-        except Exception as e:
-            return True, f"Error validando RAW: {str(e)}"
-
-    # HEIC/HEIF: usar pillow-heif, que registra su decodificador en Pillow.
-    elif ext in ('.heic', '.heif'):
-        from heif_support import is_heif_corrupt
-        return is_heif_corrupt(filepath)
-
-    # JPEG, PNG, WEBP, TIFF y BMP.
-    try:
-        with Image.open(filepath) as img:
-            img.verify()
-        with Image.open(filepath) as img:
-            img.load()
-        return False, None
-    except Exception as e:
-        return True, str(e)
-
-def is_video_corrupt(filepath):
-    """Valida estructura y metadatos de vídeo con ffprobe, sin decodificar todos los fotogramas."""
-    try:
-        result = subprocess.run(
-            ['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
-             '-of', 'default=noprint_wrappers=1:nokey=1', filepath],
-            capture_output=True, text=True, timeout=120, check=False
-        )
-        if result.returncode != 0 or not result.stdout.strip():
-            detail = (result.stderr or "ffprobe no pudo leer la estructura del vídeo").strip()
-            return True, detail
-        return False, None
-    except subprocess.TimeoutExpired:
-        return True, "Tiempo de espera agotado al validar el vídeo con ffprobe"
-    except FileNotFoundError:
-        return True, "ffprobe no está instalado; no se puede validar este vídeo"
-    except Exception as e:
-        return True, f"Error validando vídeo: {str(e)}"
-
-
-def send_webhook_notification(scan_id, corrupt_count, missing_count):
-    webhook_url = get_config('webhook_url')
-    if not webhook_url:
-        return
-
-    payload = {
-        "text": f"⚠️ **Verificador de Fotos Synology - Ejecución #{scan_id}**\n"
-                f"- Fotos corruptas: {corrupt_count}\n"
-                f"- Fotos desaparecidas: {missing_count}\n"
-                f"Accede a la interfaz web para revisar los detalles o moverlas a cuarentena."
-    }
-    try:
-        requests.post(webhook_url, json=payload, timeout=10)
-    except Exception as e:
-        print(f"Error enviando notificación por webhook: {e}")
 
 def scan_photos():
     global current_status, backup_status
