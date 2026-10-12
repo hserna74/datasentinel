@@ -621,7 +621,7 @@ def api_statistics():
 def export_statistics_csv():
     """Exporta el resumen diario del periodo seleccionado a CSV."""
     response = api_statistics()
-    if response[1] if isinstance(response, tuple) else False:
+    if isinstance(response, tuple):
         return response
     data = response.get_json()
     output = io.StringIO()
