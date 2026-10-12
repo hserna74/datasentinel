@@ -154,6 +154,43 @@
         #detail-subtitle { color: var(--muted) !important; }
         #duplicates-summary { color: var(--muted); }
         #detail-table, #duplicates-table { overflow: hidden; }
+        .stats-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:18px; }
+        .stats-toolbar label { font-size:.9rem; font-weight:650; color:var(--muted); }
+        .stats-toolbar select { margin-left:8px; padding:9px 12px; border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--ink); font:inherit; }
+        .stats-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-bottom:22px; }
+        .stats-kpi { min-width:0; padding:18px; border:1px solid var(--line); border-radius:13px; background:var(--surface); }
+        .stats-kpi-label { color:var(--muted); font-size:.82rem; font-weight:650; }
+        .stats-kpi-value { display:block; color:var(--ink); font-size:clamp(1.35rem,2.4vw,2rem); font-weight:780; letter-spacing:-.04em; margin-top:8px; overflow-wrap:anywhere; }
+        .stats-kpi-note { color:var(--muted); font-size:.78rem; margin-top:5px; }
+        .stats-columns { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(260px,1fr); gap:18px; }
+        .stats-panel { min-width:0; border:1px solid var(--line); border-radius:13px; padding:18px; background:var(--surface); margin-bottom:18px; }
+        .stats-panel h3 { margin:0 0 14px; font-size:1rem; }
+        .stats-bars { display:grid; gap:12px; }
+        .stats-bar-row { display:grid; grid-template-columns:minmax(78px,100px) minmax(0,1fr) 48px; align-items:center; gap:10px; font-size:.82rem; }
+        .stats-bar-label { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .stats-bar-track { height:10px; border-radius:99px; background:var(--surface-soft); overflow:hidden; }
+        .stats-bar-fill { height:100%; border-radius:99px; background:var(--brand); min-width:0; }
+        .stats-bar-fill.copied { background:var(--good); }
+        .stats-bar-fill.corrupt { background:var(--bad); }
+        .stats-bar-fill.missing { background:#d97706; }
+        .stats-bar-value { text-align:right; font-variant-numeric:tabular-nums; font-weight:700; }
+        .stats-library-list { display:grid; gap:12px; }
+        .stats-library-item { display:flex; justify-content:space-between; gap:12px; padding-bottom:10px; border-bottom:1px solid var(--line); }
+        .stats-library-item:last-child { border-bottom:0; padding-bottom:0; }
+        .stats-library-item span { color:var(--muted); }
+        .stats-empty { color:var(--muted); padding:18px 0; font-size:.9rem; }
+        .stats-table-wrap { overflow-x:auto; }
+        .stats-table-wrap table { margin-top:0; }
+        @media (max-width: 900px) {
+            .stats-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .stats-columns { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 560px) {
+            .stats-kpis { grid-template-columns: 1fr; }
+            .stats-kpi { padding: 15px; }
+            .stats-bar-row { grid-template-columns: 76px minmax(0, 1fr) 42px; gap: 7px; }
+        }
+        #stats-message { color:var(--muted); font-size:.9rem; margin-bottom:12px; }
         @media (max-width: 1050px) {
             .app-shell { grid-template-columns: 210px minmax(0, 1fr); gap: 18px; }
             .sidebar { padding: 16px 10px; }
@@ -206,6 +243,9 @@
                     </button>
                     <button type="button" class="nav-item" data-section="duplicates" onclick="showSection('duplicates', this)">
                         <span class="nav-icon" aria-hidden="true">⧉</span><span>{% if ui_language == 'en' %}Duplicate check{% else %}Comprobar duplicados{% endif %}</span>
+                    </button>
+                    <button type="button" class="nav-item" data-section="statistics" onclick="showSection('statistics', this)">
+                        <span class="nav-icon" aria-hidden="true">▥</span><span>{% if ui_language == 'en' %}Statistics{% else %}Estadísticas{% endif %}</span>
                     </button>
                     <button type="button" class="nav-item" data-section="logs" onclick="showSection('logs', this)">
                         <span class="nav-icon" aria-hidden="true">≡</span><span>{% if ui_language == 'en' %}Activity log{% else %}Registro de actividad{% endif %}</span>
@@ -324,6 +364,48 @@
             </table>
         </div>
 
+        <div class="card view-card" data-view="statistics" id="statistics-card" hidden>
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Photo library statistics{% else %}Estadísticas de la fototeca{% endif %}</h2>
+                    <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Historical scan, backup and integrity metrics. Issue totals reflect records saved for each scan.{% else %}Métricas históricas de escaneos, copias e integridad. Las incidencias se calculan a partir del registro de cada ejecución.{% endif %}</p>
+                </div>
+            </div>
+            <div class="stats-toolbar" style="margin-top:18px;">
+                <div>
+                    <label for="stats-period">{% if ui_language == 'en' %}Period{% else %}Periodo{% endif %}
+                        <select id="stats-period" onchange="loadStatistics()">
+                            <option value="7">{% if ui_language == 'en' %}Last 7 days{% else %}Últimos 7 días{% endif %}</option>
+                            <option value="30" selected>{% if ui_language == 'en' %}Last 30 days{% else %}Últimos 30 días{% endif %}</option>
+                            <option value="90">{% if ui_language == 'en' %}Last 90 days{% else %}Últimos 90 días{% endif %}</option>
+                            <option value="365">{% if ui_language == 'en' %}Last 365 days{% else %}Últimos 365 días{% endif %}</option>
+                            <option value="0">{% if ui_language == 'en' %}All history{% else %}Todo el histórico{% endif %}</option>
+                        </select>
+                    </label>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn-secondary" onclick="exportStatistics()">{% if ui_language == 'en' %}Export CSV{% else %}Exportar CSV{% endif %}</button>
+                    <button type="button" onclick="loadStatistics()">{% if ui_language == 'en' %}Refresh{% else %}Actualizar{% endif %}</button>
+                </div>
+            </div>
+            <div id="stats-message" aria-live="polite">{% if ui_language == 'en' %}Loading statistics…{% else %}Cargando estadísticas…{% endif %}</div>
+            <div id="stats-kpis" class="stats-kpis"></div>
+            <div class="stats-columns">
+                <section class="stats-panel">
+                    <h3>{% if ui_language == 'en' %}Daily activity{% else %}Actividad diaria{% endif %}</h3>
+                    <div id="stats-daily" class="stats-bars"></div>
+                </section>
+                <section class="stats-panel">
+                    <h3>{% if ui_language == 'en' %}Current library health{% else %}Estado actual de la fototeca{% endif %}</h3>
+                    <div id="stats-library" class="stats-library-list"></div>
+                </section>
+            </div>
+            <section class="stats-panel">
+                <h3>{% if ui_language == 'en' %}Daily detail{% else %}Detalle diario{% endif %}</h3>
+                <div id="stats-daily-table" class="stats-table-wrap"></div>
+            </section>
+        </div>
+
         <!-- BLOQUE 4: CONFIGURACIÓN Y BACKUPS -->
         <div class="card view-card" data-view="settings" hidden>
             <h2>{% if ui_language == 'en' %}System settings{% else %}Configuración del sistema{% endif %}</h2>
@@ -383,6 +465,7 @@
 
     <script>
         function showSection(section, button) {
+            if (section === 'statistics') loadStatistics();
             document.querySelectorAll('[data-view]').forEach(function (panel) {
                 panel.hidden = panel.dataset.view !== section;
             });
@@ -393,6 +476,125 @@
                     item.removeAttribute('aria-current');
                 }
             });
+        }
+
+        function exportStatistics() {
+            const days = document.getElementById('stats-period').value;
+            window.location.href = '/api/statistics/export.csv?days=' + encodeURIComponent(days);
+        }
+
+        function loadStatistics() {
+            const message = document.getElementById('stats-message');
+            const kpis = document.getElementById('stats-kpis');
+            const daily = document.getElementById('stats-daily');
+            const library = document.getElementById('stats-library');
+            const table = document.getElementById('stats-daily-table');
+            if (!message || !kpis || !daily || !library || !table) return;
+            message.textContent = UI_LANGUAGE === 'en' ? 'Loading statistics…' : 'Cargando estadísticas…';
+            const days = document.getElementById('stats-period').value;
+            fetch('/api/statistics?days=' + encodeURIComponent(days))
+                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+                .then(data => {
+                    const s = data.summary || {};
+                    const l = data.library || {};
+                    const rows = data.daily || [];
+                    const duration = Math.round(s.duration_seconds || 0);
+                    const durationLabel = Math.floor(duration / 3600) + ' h ' + Math.floor((duration % 3600) / 60) + ' min';
+                    const cards = [
+                        [UI_LANGUAGE === 'en' ? 'Photos scanned' : 'Fotos examinadas', s.scanned || 0, (s.scan_runs || 0) + (UI_LANGUAGE === 'en' ? ' runs' : ' ejecuciones')],
+                        [UI_LANGUAGE === 'en' ? 'Files copied' : 'Archivos copiados', s.copied || 0, (s.backup_runs || 0) + (UI_LANGUAGE === 'en' ? ' backup runs' : ' ejecuciones de backup')],
+                        [UI_LANGUAGE === 'en' ? 'Damaged records' : 'Registros corruptos', s.corrupt || 0, UI_LANGUAGE === 'en' ? 'Across selected period' : 'En el periodo seleccionado'],
+                        [UI_LANGUAGE === 'en' ? 'Missing records' : 'Registros faltantes', s.missing || 0, UI_LANGUAGE === 'en' ? 'Across selected period' : 'En el periodo seleccionado'],
+                        [UI_LANGUAGE === 'en' ? 'Total scan time' : 'Tiempo total', durationLabel, UI_LANGUAGE === 'en' ? 'Scan + backup duration' : 'Escaneo + copia de seguridad'],
+                        [UI_LANGUAGE === 'en' ? 'Backup errors' : 'Errores de backup', s.backup_errors || 0, (s.backup_skipped || 0) + (UI_LANGUAGE === 'en' ? ' skipped' : ' omitidos')],
+                        [UI_LANGUAGE === 'en' ? 'Verified backups' : 'Copias verificadas', l.verified_backups || s.verified_backups || 0, UI_LANGUAGE === 'en' ? 'Current manifest' : 'Manifiesto actual'],
+                        [UI_LANGUAGE === 'en' ? 'File actions' : 'Acciones sobre archivos', s.file_actions || 0, UI_LANGUAGE === 'en' ? 'Restore, quarantine, resolve…' : 'Restaurar, cuarentena, resolver…']
+                    ];
+                    kpis.innerHTML = '';
+                    cards.forEach(([label, value, note]) => {
+                        const card = document.createElement('div');
+                        card.className = 'stats-kpi';
+                        const title = document.createElement('div'); title.className = 'stats-kpi-label'; title.textContent = label;
+                        const number = document.createElement('strong'); number.className = 'stats-kpi-value'; number.textContent = Number.isFinite(value) ? Number(value).toLocaleString() : value;
+                        const sub = document.createElement('div'); sub.className = 'stats-kpi-note'; sub.textContent = note;
+                        card.append(title, number, sub); kpis.appendChild(card);
+                    });
+
+                    const barMetrics = [
+                        ['scanned', UI_LANGUAGE === 'en' ? 'Scanned' : 'Examinadas', ''],
+                        ['copied', UI_LANGUAGE === 'en' ? 'Copied' : 'Copiadas', 'copied'],
+                        ['corrupt', UI_LANGUAGE === 'en' ? 'Damaged' : 'Corruptas', 'corrupt'],
+                        ['missing', UI_LANGUAGE === 'en' ? 'Missing' : 'Faltantes', 'missing']
+                    ];
+                    daily.innerHTML = '';
+                    if (!rows.length) {
+                        daily.innerHTML = '<div class="stats-empty">' + (UI_LANGUAGE === 'en' ? 'No scan history for this period yet.' : 'Todavía no hay historial de escaneos en este periodo.') + '</div>';
+                    } else {
+                        rows.slice(-14).forEach(row => {
+                            const heading = document.createElement('div');
+                            heading.style.cssText = 'font-size:.82rem;font-weight:750;margin-top:5px;';
+                            heading.textContent = row.day;
+                            daily.appendChild(heading);
+                            barMetrics.forEach(([key, label, cls]) => {
+                                const line = document.createElement('div'); line.className = 'stats-bar-row';
+                                const name = document.createElement('span'); name.className = 'stats-bar-label'; name.textContent = label;
+                                const track = document.createElement('div'); track.className = 'stats-bar-track';
+                                const fill = document.createElement('div'); fill.className = 'stats-bar-fill ' + cls;
+                                const seriesMax = Math.max(1, ...rows.map(item => Number(item[key] || 0)));
+                                fill.style.width = Math.min(100, (Number(row[key] || 0) / seriesMax) * 100) + '%';
+                                track.appendChild(fill);
+                                const val = document.createElement('strong'); val.className = 'stats-bar-value'; val.textContent = Number(row[key] || 0).toLocaleString();
+                                line.append(name, track, val); daily.appendChild(line);
+                            });
+                        });
+                    }
+
+                    const libraryRows = [
+                        [UI_LANGUAGE === 'en' ? 'Total indexed files' : 'Archivos indexados', l.total || 0],
+                        [UI_LANGUAGE === 'en' ? 'Healthy' : 'Correctos', l.ok || 0],
+                        [UI_LANGUAGE === 'en' ? 'Damaged' : 'Corruptos', l.corrupt || 0],
+                        [UI_LANGUAGE === 'en' ? 'Missing' : 'No encontrados', l.missing || 0],
+                        [UI_LANGUAGE === 'en' ? 'Quarantined' : 'En cuarentena', l.quarantined || 0],
+                        [UI_LANGUAGE === 'en' ? 'Other states' : 'Otros estados', l.other || 0],
+                        [UI_LANGUAGE === 'en' ? 'Verified backup copies' : 'Copias verificadas', s.verified_backups || 0]
+                    ];
+                    library.innerHTML = '';
+                    libraryRows.forEach(([label, value]) => {
+                        const item = document.createElement('div'); item.className = 'stats-library-item';
+                        const name = document.createElement('span'); name.textContent = label;
+                        const amount = document.createElement('strong'); amount.textContent = Number(value || 0).toLocaleString();
+                        item.append(name, amount); library.appendChild(item);
+                    });
+
+                    table.innerHTML = '';
+                    if (!rows.length) {
+                        table.textContent = UI_LANGUAGE === 'en' ? 'No daily records.' : 'No hay registros diarios.';
+                    } else {
+                        const tbl = document.createElement('table');
+                        const headings = UI_LANGUAGE === 'en'
+                            ? ['Date', 'Runs', 'Scanned', 'Copied', 'Damaged', 'Missing', 'Duration (s)']
+                            : ['Fecha', 'Ejecuciones', 'Examinadas', 'Copiadas', 'Corruptas', 'Faltantes', 'Duración (s)'];
+                        const thead = document.createElement('thead'); const trHead = document.createElement('tr');
+                        headings.forEach(label => { const th = document.createElement('th'); th.textContent = label; trHead.appendChild(th); });
+                        thead.appendChild(trHead); tbl.appendChild(thead);
+                        const tbody = document.createElement('tbody');
+                        rows.slice().reverse().forEach(row => {
+                            const tr = document.createElement('tr');
+                            [row.day, row.runs, row.scanned, row.copied, row.corrupt, row.missing, row.duration_seconds].forEach(value => {
+                                const td = document.createElement('td'); td.textContent = typeof value === 'number' ? value.toLocaleString() : value; tr.appendChild(td);
+                            });
+                            tbody.appendChild(tr);
+                        });
+                        tbl.appendChild(tbody); table.appendChild(tbl);
+                    }
+                    const periodLabel = days === '0'
+                        ? (UI_LANGUAGE === 'en' ? 'All available history' : 'Todo el histórico disponible')
+                        : (UI_LANGUAGE === 'en' ? 'Last ' + days + ' days' : 'Últimos ' + days + ' días');
+                    message.textContent = periodLabel + ' · ' + (s.completed_scans || 0) + (UI_LANGUAGE === 'en' ? ' completed scans' : ' escaneos completados');
+                })
+                .catch(() => {
+                    message.textContent = UI_LANGUAGE === 'en' ? 'Could not load statistics.' : 'No se pudieron cargar las estadísticas.';
+                });
         }
 
         const UI_LANGUAGE = {{ ui_language|tojson }};
