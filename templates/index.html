@@ -228,7 +228,7 @@
             </div>
         </div>
 
-        <div class="card view-card" data-view="duplicates" id="duplicates-card">
+        <div class="card view-card" data-view="duplicates" id="duplicates-card" hidden>
             <div class="status-header">
                 <div>
                     <h2>{% if ui_language == 'en' %}Exact duplicate files{% else %}Archivos duplicados exactos{% endif %}</h2>
@@ -325,7 +325,7 @@
         </div>
 
         <!-- BLOQUE 4: CONFIGURACIÓN Y BACKUPS -->
-        <div class="card view-card" data-view="settings">
+        <div class="card view-card" data-view="settings" hidden>
             <h2>{% if ui_language == 'en' %}System settings{% else %}Configuración del sistema{% endif %}</h2>
             <div class="form-group">
                 <label>{% if ui_language == 'en' %}Automatic scan interval (hours):{% else %}Intervalo de escaneo automático (horas):{% endif %}</label>
@@ -356,7 +356,7 @@
             <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
         </div>
 
-        <div class="card view-card" data-view="logs" id="logs-card">
+        <div class="card view-card" data-view="logs" id="logs-card" hidden>
             <div class="status-header">
                 <div>
                     <h2>{% if ui_language == 'en' %}Application logs{% else %}Registro de actividad{% endif %}</h2>
