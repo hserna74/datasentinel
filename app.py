@@ -557,7 +557,7 @@ def export_duplicate_candidates_csv():
         for filepath in group.get('candidates', []):
             writer.writerow([group['crc32'], group['size'], filepath, 'Candidata; revisar antes de borrar'])
     return Response(
-        '\\ufeff' + output.getvalue(),
+        '\ufeff' + output.getvalue(),
         mimetype='text/csv; charset=utf-8',
         headers={'Content-Disposition': 'attachment; filename=candidatas_duplicados.csv'}
     )
