@@ -50,3 +50,11 @@ El correo está desactivado por defecto. Para habilitarlo, configura estas varia
 Ejemplo para Gmail: SMTP_HOST=smtp.gmail.com, puerto 587, STARTTLS activado y una contraseña de aplicación (no la contraseña habitual de la cuenta). Si el envío falla, el error queda registrado y no interrumpe el análisis ni la copia de seguridad.
 
 Los logs pueden incluir nombres y rutas de archivos para facilitar el diagnóstico. Expón la interfaz web solo a usuarios de confianza.
+## License and permitted use
+
+Synology Photo Checker is available free of charge for **non-commercial use only**, under the custom license in [`LICENSE`](LICENSE).
+
+You may use, modify, and share the project for non-commercial purposes under that license. **Commercial use requires prior written permission** from the copyright holder. This includes selling or commercially redistributing the software, incorporating it into a paid product, or offering it as part of a paid hosting or managed service. Uses by or on behalf of a business may also require permission; consult the license for the definition and examples.
+
+Third-party dependencies remain subject to their own licenses. The non-commercial restriction in this project's license does not override those terms.
+
