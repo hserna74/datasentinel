@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import threading
+import logging
 import time
 import csv
 import io
@@ -12,6 +13,11 @@ from backup import run_photo_backup, calculate_crc32
 from settings import get_ui_language, is_read_only_mode
 from photo_validation import is_image_corrupt, is_video_corrupt
 from notifications import send_webhook_notification
+from logging_setup import configure_logging, LOG_PATH
+from email_notifications import send_email_notification
+
+configure_logging()
+logger = logging.getLogger(__name__)
 
 
 app = Flask(__name__)
@@ -151,7 +157,10 @@ def get_config(key):
 def scan_photos():
     global current_status, backup_status
     if current_status["is_running"]:
+        logger.warning("Scan request ignored because a scan is already running")
         return
+
+    logger.info("Photo scan started")
 
     init_db()
     cancel_scan_flag.clear()
@@ -339,7 +348,7 @@ def scan_photos():
         else:
             run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, cancel_scan_flag)
     except Exception as e:
-        print(f"Error inesperado durante el backup de la ejecución #{scan_id}: {e}")
+        logger.exception("Unexpected backup error for scan #%s", scan_id)
         backup_status = {
             "is_running": False,
             "step": f"Error en backup: {e}",
@@ -389,6 +398,27 @@ def scan_photos():
         "total_estimated": scanned_count,
         "start_time": None
     }
+
+    logger.info(
+        "Scan #%s completed: scanned=%s corrupt=%s missing=%s backup_copied=%s backup_errors=%s duration_seconds=%.1f",
+        scan_id, scanned_count, corrupt_in_this_scan, missing_count, backup_count, backup_errors, duration_seconds
+    )
+    email_body = (
+        f"Escaneo #{scan_id}: COMPLETADO\n"
+        f"Archivos revisados: {scanned_count}\n"
+        f"Archivos corruptos: {corrupt_in_this_scan}\n"
+        f"Archivos desaparecidos pendientes: {missing_count}\n"
+        f"Backup: {backup_run_state}\n"
+        f"Archivos copiados: {backup_count}\n"
+        f"Archivos omitidos: {int(backup_status.get('skipped', 0) or 0)}\n"
+        f"Errores de backup: {backup_errors}\n"
+        f"Duración total: {duration_seconds:.1f} segundos"
+    )
+    send_email_notification(
+        f"Synology Photo Checker — resumen del escaneo #{scan_id}",
+        email_body,
+        has_issues=bool(corrupt_in_this_scan or missing_count or backup_errors or backup_run_state == "ERROR"),
+    )
 
 # Inicializar Base de Datos y limpiar estados colgados anteriores
 init_db()
@@ -693,6 +723,28 @@ def resolve_missing_photo():
     if not changed:
         return jsonify({"result": "not_pending"}), 404
     return jsonify({"result": "success", "status": new_status})
+
+
+@app.route('/api/logs')
+def api_logs():
+    """Return a bounded tail of application logs for the dashboard."""
+    try:
+        limit = int(request.args.get("limit", "200"))
+    except (TypeError, ValueError):
+        limit = 200
+    limit = min(500, max(1, limit))
+    level = request.args.get("level", "ALL").strip().upper()
+    allowed_levels = {"ALL", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+    if level not in allowed_levels:
+        return jsonify({"error": "invalid log level"}), 400
+    try:
+        with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as log_file:
+            lines = log_file.readlines()[-limit:]
+    except OSError:
+        lines = []
+    if level != "ALL":
+        lines = [line for line in lines if f" {level} " in line]
+    return jsonify({"lines": lines, "count": len(lines)})
 
 
 @app.route('/api/config', methods=['GET', 'POST'])
