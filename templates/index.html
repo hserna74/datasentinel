@@ -42,6 +42,124 @@
         .form-group { margin-bottom: 12px; }
         .form-group label { display: block; font-weight: bold; margin-bottom: 4px; }
         .form-group input { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+    
+        /* Modern dashboard refresh: lightweight, dependency-free and responsive. */
+        :root {
+            color-scheme: light;
+            --page: #f4f7fb;
+            --surface: #ffffff;
+            --surface-soft: #f8faff;
+            --ink: #17243a;
+            --muted: #68778d;
+            --line: #e4eaf3;
+            --brand: #4169e1;
+            --brand-dark: #2f50bd;
+            --brand-soft: #edf2ff;
+            --good: #13795b;
+            --good-soft: #e7f7f0;
+            --warn: #a85c08;
+            --warn-soft: #fff4df;
+            --bad: #b42335;
+            --bad-soft: #fff0f1;
+            --radius: 16px;
+            --shadow: 0 8px 28px rgba(31, 49, 79, .055), 0 1px 3px rgba(31, 49, 79, .04);
+        }
+        * { box-sizing: border-box; }
+        html { scroll-behavior: smooth; }
+        body {
+            font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background: radial-gradient(ellipse at top left, rgba(65,105,225,.07), transparent 38%), var(--page);
+            margin: 0; padding: 30px 24px 48px; color: var(--ink); line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+        }
+        .container { max-width: 1440px; margin: 0 auto; }
+        .container > h1 {
+            font-size: clamp(1.65rem, 2.6vw, 2.25rem); letter-spacing: -.045em; line-height: 1.2;
+            font-weight: 760; color: var(--ink); margin: 0 0 26px; padding: 4px 0 4px 17px;
+            border-left: 5px solid var(--brand);
+        }
+        .card {
+            background: var(--surface); padding: clamp(18px, 2.2vw, 28px); border: 1px solid rgba(220,228,240,.9);
+            border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 22px; min-width: 0;
+        }
+        h1, h2, h3 { color: var(--ink); }
+        h2 { font-size: 1.12rem; letter-spacing: -.02em; line-height: 1.35; font-weight: 720; margin: 0 0 14px; }
+        p { line-height: 1.6; }
+        .status-header, .detail-header { display: flex; justify-content: space-between; align-items: center; gap: 18px; }
+        .status-header > div:first-child, .detail-header > div:first-child { min-width: 0; }
+        #health-summary, #status-text { color: var(--ink); font-size: 1rem; font-weight: 600; }
+        #health-storage, #status-file { color: var(--muted) !important; font-size: .88rem !important; overflow-wrap: anywhere; }
+        .badge { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; font-weight: 700; font-size: .8rem; white-space: nowrap; }
+        .badge-running { background: var(--brand-soft); color: var(--brand-dark); }
+        .badge-idle { background: var(--good-soft); color: var(--good); }
+        .progress-bar-bg { background: #e9eef7; height: 9px; border-radius: 999px; overflow: hidden; margin-top: 22px; }
+        .progress-bar-fill { background: linear-gradient(90deg, #4169e1, #6e8df0); height: 100%; width: 0%; border-radius: inherit; transition: width .35s ease; }
+        table { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 14px; font-size: .9rem; }
+        th, td { padding: 13px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+        th { background: var(--surface-soft); color: #58677f; font-size: .75rem; text-transform: uppercase; letter-spacing: .055em; font-weight: 750; white-space: nowrap; }
+        thead th:first-child { border-top-left-radius: 9px; }
+        thead th:last-child { border-top-right-radius: 9px; }
+        tbody tr:last-child td { border-bottom: 0; }
+        tbody tr:hover td { background: #fafbff; }
+        .clickable-row { cursor: pointer; transition: background .15s ease; }
+        .clickable-row:hover td { background: #f3f6ff; }
+        .clickable-row.selected td { background: var(--brand-soft) !important; }
+        .text-corrupt { color: var(--bad); font-weight: 750; }
+        .text-missing { color: var(--warn); font-weight: 750; }
+        button {
+            appearance: none; background: var(--brand); color: white; border: 1px solid var(--brand);
+            padding: 10px 16px; border-radius: 10px; cursor: pointer; font: inherit; font-size: .88rem;
+            font-weight: 700; line-height: 1.35; box-shadow: 0 2px 5px rgba(65,105,225,.14);
+            transition: background .15s ease, border-color .15s ease, transform .15s ease, box-shadow .15s ease;
+        }
+        button:hover { background: var(--brand-dark); border-color: var(--brand-dark); box-shadow: 0 4px 12px rgba(65,105,225,.2); transform: translateY(-1px); }
+        button:active { transform: translateY(0); }
+        button:focus-visible, input:focus-visible { outline: 3px solid rgba(65,105,225,.25); outline-offset: 2px; }
+        button:disabled { background: #d9e0eb; border-color: #d9e0eb; color: #77849a; cursor: not-allowed; box-shadow: none; transform: none; }
+        .btn-secondary { background: var(--good); border-color: var(--good); box-shadow: none; }
+        .btn-secondary:hover { background: #0e6249; border-color: #0e6249; }
+        .btn-warning { background: var(--bad); border-color: var(--bad); }
+        .btn-warning:hover { background: #8f1d2b; border-color: #8f1d2b; }
+        .btn-cancel { background: #fff; color: var(--bad); border-color: #f0c5cb; margin-left: 10px; display: none; box-shadow: none; }
+        .btn-cancel:hover { background: var(--bad-soft); color: var(--bad); border-color: #e6a5ad; }
+        .img-preview { max-width: 120px; max-height: 80px; border-radius: 9px; object-fit: cover; box-shadow: 0 2px 8px rgba(23,36,58,.12); }
+        .form-group { margin-bottom: 18px; }
+        .form-group label { display: block; color: #34445d; font-weight: 650; font-size: .88rem; margin-bottom: 7px; }
+        .form-group input:not([type="checkbox"]), .form-group select, .form-group textarea {
+            width: 100%; padding: 11px 13px; border: 1px solid #d7e0ed; border-radius: 10px;
+            background: #fbfcff; color: var(--ink); font: inherit; font-size: .92rem; transition: border-color .15s, box-shadow .15s;
+        }
+        .form-group input:not([type="checkbox"]):focus, .form-group select:focus, .form-group textarea:focus {
+            outline: none; border-color: #829bf0; box-shadow: 0 0 0 4px rgba(65,105,225,.1); background: #fff;
+        }
+        input[type="checkbox"] { accent-color: var(--brand); width: 16px; height: 16px; vertical-align: middle; }
+        hr { border-top-color: var(--line) !important; }
+        #health-card { border-top: 3px solid #7a96f0; }
+        #detail-subtitle { color: var(--muted) !important; }
+        #duplicates-summary { color: var(--muted); }
+        #detail-table, #duplicates-table { overflow: hidden; }
+        @media (max-width: 900px) {
+            body { padding: 22px 16px 36px; }
+            .status-header, .detail-header { align-items: flex-start; flex-direction: column; }
+            .status-header > div:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+            .status-header > div:last-child button { margin-left: 0 !important; }
+            .card { padding: 20px; }
+            table { display: block; overflow-x: auto; white-space: nowrap; }
+        }
+        @media (max-width: 560px) {
+            body { padding: 16px 10px 28px; }
+            .container > h1 { font-size: 1.45rem; margin-bottom: 18px; padding-left: 12px; }
+            .card { padding: 16px; border-radius: 13px; margin-bottom: 15px; }
+            h2 { font-size: 1.03rem; }
+            button { max-width: 100%; }
+            .status-header > div:last-child { width: 100%; }
+            .status-header > div:last-child button { flex: 1 1 auto; }
+            th, td { padding: 10px 11px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+        }
+
     </style>
 </head>
 <body>
