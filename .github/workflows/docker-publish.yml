@@ -36,3 +36,4 @@ jobs:
           push: true
           tags: |
             hserna74/synology-photo-checker:3.${{ github.run_number }}
+            hserna74/synology-photo-checker:latest
