@@ -770,7 +770,7 @@
                                 ignoreBtn.style.marginLeft = '6px';
                                 ignoreBtn.addEventListener('click', () => resolveMissing(item.filepath, 'ignore'));
                                 actionCell.append(deletedBtn, ignoreBtn);
-                            } else {
+                            } else if (item.status !== 'CORRUPT') {
                                 actionCell.textContent = T.notAvailable;
                             }
 
