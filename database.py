@@ -57,6 +57,12 @@ class _DebugConnection(sqlite3.Connection):
     def executescript(self, sql_script):
         return self.cursor().executescript(sql_script)
 
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
 
 def connect_db(db_path):
     """Open a SQLite connection with a consistent timeout and SQL diagnostics."""
