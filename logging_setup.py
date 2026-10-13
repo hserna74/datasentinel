@@ -29,5 +29,18 @@ def configure_logging():
     stream_handler = logging.StreamHandler()
     stream_handler.setFormatter(formatter)
     root.addHandler(stream_handler)
+    # Reclassify high-volume Werkzeug request access messages as DEBUG.
+    class _WerkzeugAccessLogFilter(logging.Filter):
+        def filter(self, record):
+            if record.name == "werkzeug" and record.levelno < logging.WARNING:
+                record.levelno = logging.DEBUG
+                record.levelname = "DEBUG"
+            return True
+
+    werkzeug_logger = logging.getLogger("werkzeug")
+    werkzeug_logger.setLevel(logging.DEBUG)
+    for handler in root.handlers:
+        handler.addFilter(_WerkzeugAccessLogFilter())
+
     root._photo_checker_configured = True
     return LOG_PATH
