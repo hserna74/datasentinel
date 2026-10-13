@@ -424,23 +424,43 @@
                 <label>{% if ui_language == 'en' %}Excluded folders (comma-separated):{% else %}Carpetas excluidas (separadas por comas):{% endif %}</label>
                 <input type="text" id="cfg-exclude" value="@eaDir,#recycle,@tmp,_cuarentena">
             </div>
-
-            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
-        </div>
-
-        <div class="card view-card" data-view="backup" hidden>
-            <h2>{% if ui_language == 'en' %}Backup settings{% else %}Configuración de copias de seguridad{% endif %}</h2>
-            <p style="color:var(--muted);">{% if ui_language == 'en' %}Configure automatic backups after successful integrity checks and choose the destination folder.{% else %}Configura las copias automáticas al finalizar correctamente la comprobación de integridad y elige la carpeta de destino.{% endif %}</p>
+            <h3>{% if ui_language == 'en' %}Backup configuration{% else %}Configuración de copias de seguridad{% endif %}</h3>
             <div class="form-group">
-                <label>
-                    <input type="checkbox" id="cfg-backup-enabled"> {% if ui_language == 'en' %}Enable automatic backup after each scan{% else %}Activar la copia de seguridad automática al terminar cada escaneo{% endif %}
-                </label>
+                <label><input type="checkbox" id="cfg-backup-enabled"> {% if ui_language == 'en' %}Enable backups{% else %}Habilitar copias de seguridad{% endif %}</label>
+            </div>
+            <div class="form-group">
+                <label><input type="checkbox" id="cfg-backup-after-scan"> {% if ui_language == 'en' %}Run backup automatically after CRC integrity checks{% else %}Ejecutar automáticamente el backup después de comprobar los CRC{% endif %}</label>
             </div>
             <div class="form-group">
                 <label>{% if ui_language == 'en' %}Backup destination path (Docker volume):{% else %}Ruta de destino de la copia de seguridad (volumen Docker):{% endif %}</label>
                 <input type="text" id="cfg-backup-dir" value="/media/backup">
             </div>
-            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save backup settings{% else %}Guardar configuración de backup{% endif %}</button>
+            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
+        </div>
+
+        <div class="card view-card" data-view="backup" hidden>
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Backup execution{% else %}Ejecución de copias de seguridad{% endif %}</h2>
+                    <p style="color:var(--muted);margin-top:4px;">{% if ui_language == 'en' %}Start a backup and monitor real file-by-file progress.{% else %}Lanza una copia manual y consulta el progreso real archivo a archivo.{% endif %}</p>
+                </div>
+                <span id="backup-status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Ready{% else %}Preparado{% endif %}</span>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;">
+                <button type="button" id="btn-backup-start" onclick="startBackup()">{% if ui_language == 'en' %}Start backup{% else %}Iniciar backup{% endif %}</button>
+                <button type="button" id="btn-backup-cancel" class="btn-cancel" style="display:none;" onclick="cancelBackup()">{% if ui_language == 'en' %}Cancel backup{% else %}Cancelar backup{% endif %}</button>
+            </div>
+            <p id="backup-status-text" aria-live="polite">{% if ui_language == 'en' %}Waiting for status…{% else %}Esperando estado…{% endif %}</p>
+            <div class="progress-bar-bg" role="progressbar" aria-label="{% if ui_language == 'en' %}Backup progress{% else %}Progreso del backup{% endif %}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="backup-progress">
+                <div class="progress-bar-fill" id="backup-progress-fill"></div>
+            </div>
+            <p id="backup-progress-caption" style="color:var(--muted);font-size:.9em;">0%</p>
+            <p id="backup-current-file" style="overflow-wrap:anywhere;color:var(--muted);"></p>
+            <div class="stats-grid" style="margin-top:16px;">
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Copied{% else %}Copiados{% endif %}</span><strong id="backup-copied">0</strong></div>
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Unchanged / skipped{% else %}Sin cambios / omitidos{% endif %}</span><strong id="backup-skipped">0</strong></div>
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Errors{% else %}Errores{% endif %}</span><strong id="backup-errors">0</strong></div>
+            </div>
         </div>
 
         <div class="card view-card" data-view="logs" id="logs-card" hidden>
@@ -639,7 +659,7 @@
             healthHealthy: 'No hay incidencias pendientes de corrupción o archivos ausentes', healthCritical: 'Hay incidencias de corrupción o archivos no encontrados', healthCounts: 'Archivos: {total} total · {ok} correctos · {corrupt} dañados · {missing} ausentes', storageFree: 'Espacio libre: {free}', lastBackup: 'Última copia: {status} · copiadas: {copied} · omitidas: {skipped} · errores: {errors}', readOnly: 'El modo de solo lectura está activado', duplicateNone: 'No se encontraron duplicados exactos.', duplicateGroups: 'Grupos duplicados: {groups} · copias adicionales: {files}', duplicateError: 'No se pudieron buscar duplicados.',
             steps: {'En reposo':'En reposo','Backup en reposo':'Copia de seguridad en reposo','Buscando archivos...':'Buscando archivos...','Verificando imágenes...':'Verificando imágenes...','Verificando archivos desaparecidos...':'Verificando archivos no encontrados...','Análisis interrumpido por el usuario':'Análisis cancelado por el usuario','En reposo (Última ejecución finalizada)':'En reposo (última ejecución finalizada)','Backup finalizado':'Copia de seguridad finalizada','Backup cancelado por el usuario':'Copia de seguridad cancelada por el usuario'}
         };
-        function translateStep(step) { if (step && step.startsWith('Error en backup:')) return UI_LANGUAGE === 'en' ? step.replace('Error en backup:', 'Backup error:') : step.replace('Error en backup:', 'Error en la copia de seguridad:'); return T.steps[step] || step; }
+        function translateStep(step) { if (step === 'Backup automático desactivado') return UI_LANGUAGE === 'en' ? 'Automatic backup after CRC checks is disabled' : step; if (step && step.startsWith('Error en backup:')) return UI_LANGUAGE === 'en' ? step.replace('Error en backup:', 'Backup error:') : step.replace('Error en backup:', 'Error en la copia de seguridad:'); return T.steps[step] || step; }
 
         let currentSelectedScanId = null;
 
@@ -848,18 +868,20 @@
                     const text = document.getElementById('status-text');
                     const fileText = document.getElementById('status-file');
                     const fill = document.getElementById('progress-fill');
+                    const backup = data.backup || {};
+                    const backupRunning = !!backup.is_running;
+                    const scanRunning = !!data.is_running;
 
-                    if (data.backup && data.backup.is_running) {
-                        const backup = data.backup;
+                    if (backupRunning) {
                         btn.disabled = true;
-                        btnCancel.style.display = 'inline-block';
+                        btnCancel.style.display = scanRunning ? 'inline-block' : 'none';
                         btnCancel.textContent = T.cancelProcess;
                         badge.className = "badge badge-running";
                         badge.innerText = T.copyingBackup;
                         text.innerText = `${T.backupPrefix}: ${translateStep(backup.step)} (${backup.processed} / ${backup.total}) — ${backup.percent}%`;
                         fileText.innerText = backup.current_file ? `${T.file}: ${backup.current_file} | ${T.copied}: ${backup.copied} | ${T.skipped}: ${backup.skipped} | ${T.errors}: ${backup.errors}` : '';
                         fill.style.width = `${backup.percent}%`;
-                    } else if (data.is_running) {
+                    } else if (scanRunning) {
                         btn.disabled = true;
                         btnCancel.style.display = 'inline-block';
                         btnCancel.textContent = T.cancelScan;
@@ -867,22 +889,67 @@
                         badge.innerText = T.scanning;
                         text.innerText = `${translateStep(data.step)} (${data.scanned} / ${data.total_estimated})`;
                         fileText.innerText = data.current_file ? `${T.processing}: ${data.current_file}` : '';
-                        let pct = data.total_estimated > 0 ? (data.scanned / data.total_estimated) * 100 : 0;
+                        const pct = data.total_estimated > 0 ? (data.scanned / data.total_estimated) * 100 : 0;
                         fill.style.width = `${pct}%`;
                     } else {
                         btn.disabled = false;
                         btnCancel.style.display = 'none';
                         badge.className = "badge badge-idle";
                         badge.innerText = T.idle;
-                        text.innerText = data.backup && data.backup.step === "Backup finalizado"
-                            ? `${T.backupDone}: ${data.backup.copied} ${T.copiedCount}, ${data.backup.skipped} ${T.skippedCount}, ${data.backup.errors} ${T.errorCount}`
-                            : data.backup && data.backup.step === "Backup cancelado por el usuario"
-                                ? translateStep(data.backup.step) : data.step;
+                        text.innerText = backup.step === "Backup finalizado"
+                            ? `${T.backupDone}: ${backup.copied} ${T.copiedCount}, ${backup.skipped} ${T.skippedCount}, ${backup.errors} ${T.errorCount}`
+                            : backup.step === "Backup cancelado por el usuario" ? translateStep(backup.step) : data.step;
                         fileText.innerText = "";
-                        fill.style.width = data.backup && ['Backup finalizado', 'Backup cancelado por el usuario'].includes(data.backup.step)
-                            ? `${data.backup.percent}%` : "0%";
+                        fill.style.width = ['Backup finalizado', 'Backup cancelado por el usuario'].includes(backup.step) ? `${backup.percent}%` : "0%";
                     }
-                });
+
+                    const startButton = document.getElementById('btn-backup-start');
+                    const cancelButton = document.getElementById('btn-backup-cancel');
+                    const backupBadge = document.getElementById('backup-status-badge');
+                    const backupText = document.getElementById('backup-status-text');
+                    if (startButton && backupText) {
+                        startButton.disabled = scanRunning || backupRunning;
+                        cancelButton.style.display = backupRunning ? 'inline-block' : 'none';
+                        backupBadge.className = backupRunning ? 'badge badge-running' : 'badge badge-idle';
+                        backupBadge.textContent = backupRunning
+                            ? (UI_LANGUAGE === 'en' ? 'Running' : 'En ejecución')
+                            : (UI_LANGUAGE === 'en' ? 'Ready' : 'Preparado');
+                        backupText.textContent = translateStep(backup.step || (UI_LANGUAGE === 'en' ? 'Waiting for backup' : 'Esperando backup'));
+                        const percent = Math.max(0, Math.min(100, Number(backup.percent || 0)));
+                        document.getElementById('backup-progress-fill').style.width = percent + '%';
+                        document.getElementById('backup-progress').setAttribute('aria-valuenow', String(percent));
+                        document.getElementById('backup-progress-caption').textContent = percent + '% — ' + (backup.processed || 0) + ' / ' + (backup.total || 0);
+                        document.getElementById('backup-current-file').textContent = backup.current_file
+                            ? (UI_LANGUAGE === 'en' ? 'Current file: ' : 'Archivo actual: ') + backup.current_file : '';
+                        document.getElementById('backup-copied').textContent = backup.copied || 0;
+                        document.getElementById('backup-skipped').textContent = backup.skipped || 0;
+                        document.getElementById('backup-errors').textContent = backup.errors || 0;
+                    }
+                })
+                .catch(() => {});
+        }
+
+        function startBackup() {
+            fetch('/api/backup/start', { method: 'POST' })
+                .then(r => r.json().then(data => ({ok: r.ok, data})))
+                .then(({ok, data}) => {
+                    if (!ok) {
+                        const messages = {
+                            read_only_mode: UI_LANGUAGE === 'en' ? 'Backup is disabled in read-only mode.' : 'El backup está deshabilitado en modo de solo lectura.',
+                            backup_disabled: UI_LANGUAGE === 'en' ? 'Enable backups first in Settings.' : 'Activa las copias de seguridad en Configuración antes de iniciar.'
+                        };
+                        if (data.result !== 'already_running') alert(messages[data.result] || (UI_LANGUAGE === 'en' ? 'Could not start backup.' : 'No se pudo iniciar el backup.'));
+                    }
+                    updateStatus();
+                })
+                .catch(() => alert(T.serverCommunicationError));
+        }
+
+        function cancelBackup() {
+            if (!confirm(UI_LANGUAGE === 'en' ? 'Cancel the current backup?' : '¿Cancelar la copia de seguridad en curso?')) return;
+            fetch('/api/backup/cancel', { method: 'POST' })
+                .then(() => updateStatus())
+                .catch(() => alert(T.serverCommunicationError));
         }
 
         function triggerScan() {
@@ -1049,8 +1116,9 @@
                     if (cfg.webhook_url) document.getElementById('cfg-webhook').value = cfg.webhook_url;
                     if (cfg.exclude_folders) document.getElementById('cfg-exclude').value = cfg.exclude_folders;
                     
-                    // Cargar parámetros de backup
-                    if (cfg.backup_enabled) document.getElementById('cfg-backup-enabled').checked = (cfg.backup_enabled === 'true');
+                    // La configuración del backup pertenece a Configuración, no a su pantalla de ejecución.
+                    document.getElementById('cfg-backup-enabled').checked = (cfg.backup_enabled === 'true');
+                    document.getElementById('cfg-backup-after-scan').checked = (cfg.backup_after_scan || 'true') === 'true';
                     if (cfg.backup_destination_dir) document.getElementById('cfg-backup-dir').value = cfg.backup_destination_dir;
                 });
         }
@@ -1061,6 +1129,7 @@
                 webhook_url: document.getElementById('cfg-webhook').value,
                 exclude_folders: document.getElementById('cfg-exclude').value,
                 backup_enabled: document.getElementById('cfg-backup-enabled').checked ? 'true' : 'false',
+                backup_after_scan: document.getElementById('cfg-backup-after-scan').checked ? 'true' : 'false',
                 backup_destination_dir: document.getElementById('cfg-backup-dir').value
             };
 
