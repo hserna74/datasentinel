@@ -1,0 +1,41 @@
+<div class="card view-card" data-view="statistics" id="statistics-card" hidden>
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Photo library statistics{% else %}Estadísticas de la fototeca{% endif %}</h2>
+                    <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Historical scan, backup and integrity metrics. Issue totals reflect records saved for each scan.{% else %}Métricas históricas de escaneos, copias e integridad. Las incidencias se calculan a partir del registro de cada ejecución.{% endif %}</p>
+                </div>
+            </div>
+            <div class="stats-toolbar" style="margin-top:18px;">
+                <div>
+                    <label for="stats-period">{% if ui_language == 'en' %}Period{% else %}Periodo{% endif %}
+                        <select id="stats-period" onchange="loadStatistics()">
+                            <option value="7">{% if ui_language == 'en' %}Last 7 days{% else %}Últimos 7 días{% endif %}</option>
+                            <option value="30" selected>{% if ui_language == 'en' %}Last 30 days{% else %}Últimos 30 días{% endif %}</option>
+                            <option value="90">{% if ui_language == 'en' %}Last 90 days{% else %}Últimos 90 días{% endif %}</option>
+                            <option value="365">{% if ui_language == 'en' %}Last 365 days{% else %}Últimos 365 días{% endif %}</option>
+                            <option value="0">{% if ui_language == 'en' %}All history{% else %}Todo el histórico{% endif %}</option>
+                        </select>
+                    </label>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn-secondary" onclick="exportStatistics()">{% if ui_language == 'en' %}Export CSV{% else %}Exportar CSV{% endif %}</button>
+                    <button type="button" onclick="loadStatistics()">{% if ui_language == 'en' %}Refresh{% else %}Actualizar{% endif %}</button>
+                </div>
+            </div>
+            <div id="stats-message" aria-live="polite">{% if ui_language == 'en' %}Loading statistics…{% else %}Cargando estadísticas…{% endif %}</div>
+            <div id="stats-kpis" class="stats-kpis"></div>
+            <div class="stats-columns">
+                <section class="stats-panel">
+                    <h3>{% if ui_language == 'en' %}Daily activity{% else %}Actividad diaria{% endif %}</h3>
+                    <div id="stats-daily" class="stats-bars"></div>
+                </section>
+                <section class="stats-panel">
+                    <h3>{% if ui_language == 'en' %}Current library health{% else %}Estado actual de la fototeca{% endif %}</h3>
+                    <div id="stats-library" class="stats-library-list"></div>
+                </section>
+            </div>
+            <section class="stats-panel">
+                <h3>{% if ui_language == 'en' %}Daily detail{% else %}Detalle diario{% endif %}</h3>
+                <div id="stats-daily-table" class="stats-table-wrap"></div>
+            </section>
+        </div>
