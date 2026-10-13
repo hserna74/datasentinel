@@ -1,0 +1,34 @@
+<div class="card view-card" data-view="integrity">
+            <h2>{% if ui_language == 'en' %}Run history{% else %}Historial de ejecuciones{% endif %}</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>{% if ui_language == 'en' %}Started{% else %}Inicio{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Finished{% else %}Fin{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos scanned{% else %}Fotos examinadas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos with errors{% else %}Fotos con errores{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Missing photos{% else %}Fotos no encontradas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos copied to backup{% else %}Fotos copiadas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Total duration{% else %}Duración total{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for scan in scans %}
+                    <tr class="clickable-row" onclick="selectScan({{ scan[0] }}, this)">
+                        <td>#{{ scan[0] }}</td>
+                        <td>{{ scan[1] }}</td>
+                        <td>{{ scan[2] or ('In progress...' if ui_language == 'en' else 'En curso...') }}</td>
+                        <td>{{ scan[3] }}</td>
+                        <td class="{{ 'text-corrupt' if (scan[4] | default(0, true)) > 0 else '' }}">{{ scan[4] | default(0, true) }}</td>
+                        <td class="{{ 'text-missing' if (scan[5] | default(0, true)) > 0 else '' }}">{{ scan[5] | default(0, true) }}</td>
+                        <td>{{ scan[6] | default(0, true) }}</td>
+                        {% set duration = (scan[7] | default(0, true)) | int %}
+                        <td>{{ '%02d:%02d:%02d' | format(duration // 3600, (duration % 3600) // 60, duration % 60) }}</td>
+                        <td>{% if ui_language == 'en' %}{{ {'EN_PROCESO': 'In progress', 'COMPLETADO': 'Completed', 'OK': 'Completed', 'INTERRUMPIDO': 'Interrupted', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% else %}{{ {'EN_PROCESO': 'En curso', 'COMPLETADO': 'Finalizada', 'OK': 'Finalizada', 'INTERRUMPIDO': 'Interrumpida', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
