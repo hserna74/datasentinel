@@ -1138,8 +1138,19 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             })
-            .then(r => r.json())
-           .then(() => alert(T.saved));
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ ok, data }) => {
+                if (!ok || data.result !== 'saved') {
+                    const message = data.message || (UI_LANGUAGE === 'en'
+                        ? 'Could not save settings.'
+                        : 'No se pudo guardar la configuración.');
+                    alert(message);
+                    return;
+                }
+                alert(T.saved);
+                loadConfig();
+            })
+            .catch(() => alert(T.serverCommunicationError));
         }
 
         setInterval(updateStatus, 2000);
