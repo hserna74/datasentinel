@@ -1,0 +1,27 @@
+<div class="card view-card" data-view="settings" hidden>
+            <h2>{% if ui_language == 'en' %}System settings{% else %}Configuración del sistema{% endif %}</h2>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Automatic scan interval (hours):{% else %}Intervalo de escaneo automático (horas):{% endif %}</label>
+                <input type="number" id="cfg-interval" value="24" min="1">
+            </div>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Notification webhook (Discord / Telegram / generic):{% else %}Webhook de notificación (Discord / Telegram / genérico):{% endif %}</label>
+                <input type="text" id="cfg-webhook" placeholder="https://discord.com/api/webhooks/...">
+            </div>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Excluded folders (comma-separated):{% else %}Carpetas excluidas (separadas por comas):{% endif %}</label>
+                <input type="text" id="cfg-exclude" value="@eaDir,#recycle,@tmp,_cuarentena">
+            </div>
+            <h3>{% if ui_language == 'en' %}Backup configuration{% else %}Configuración de copias de seguridad{% endif %}</h3>
+            <div class="form-group">
+                <label><input type="checkbox" id="cfg-backup-enabled"> {% if ui_language == 'en' %}Enable backups{% else %}Habilitar copias de seguridad{% endif %}</label>
+            </div>
+            <div class="form-group">
+                <label><input type="checkbox" id="cfg-backup-after-scan"> {% if ui_language == 'en' %}Run backup automatically after CRC integrity checks{% else %}Ejecutar automáticamente el backup después de comprobar los CRC{% endif %}</label>
+            </div>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Backup destination path (Docker volume):{% else %}Ruta de destino de la copia de seguridad (volumen Docker):{% endif %}</label>
+                <input type="text" id="cfg-backup-dir" value="/media/backup">
+            </div>
+            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
+        </div>
