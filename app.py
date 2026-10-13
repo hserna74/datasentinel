@@ -15,6 +15,7 @@ from photo_validation import is_image_corrupt, is_video_corrupt
 from notifications import send_webhook_notification
 from logging_setup import configure_logging, LOG_PATH
 from email_notifications import send_email_notification
+from events import emit_event, query_events, ensure_events_table
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -134,6 +135,14 @@ def init_db():
                   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                   detail TEXT)''')
 
+    # Historial persistente de eventos estructurados para el visor de actividad.
+    c.execute('''CREATE TABLE IF NOT EXISTS events
+                 (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, priority TEXT NOT NULL,
+                  category TEXT NOT NULL, message TEXT NOT NULL, task_id TEXT, details TEXT)''')
+    c.execute("CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp DESC)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_events_priority ON events(priority)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_events_category ON events(category)")
+
     # Tabla para la configuración global
     c.execute('''CREATE TABLE IF NOT EXISTS config 
                  (key TEXT PRIMARY KEY, value TEXT)''')
@@ -186,6 +195,7 @@ def scan_photos():
     c.execute("INSERT INTO scans (start_time, total_scanned, corrupt_count, missing_count, status) VALUES (?, 0, 0, 0, 'EN_PROCESO')", (start_time,))
     scan_id = c.lastrowid
     conn.commit()
+    emit_event(DB_PATH, "INFO", "scanner", "Escaneo iniciado" if get_ui_language() == "es" else "Scan started", task_id=scan_id, details={"started_at": start_time.isoformat()})
 
     current_status = {
         "is_running": True,
@@ -216,6 +226,7 @@ def scan_photos():
         c.execute("UPDATE scans SET end_time = ?, duration_seconds = ?, status = 'INTERRUMPIDO' WHERE id = ?", (end_time, (end_time - start_time).total_seconds(), scan_id))
         conn.commit()
         conn.close()
+        emit_event(DB_PATH, "WARNING", "scanner", "Escaneo cancelado por el usuario" if get_ui_language() == "es" else "Scan cancelled by user", task_id=scan_id, details={"scanned": 0})
         current_status = {
             "is_running": False,
             "step": "Análisis interrumpido por el usuario",
@@ -291,6 +302,7 @@ def scan_photos():
                      WHERE id = ?''', (end_time, scanned_count, corrupt_in_this_scan, (end_time - start_time).total_seconds(), scan_id))
         conn.commit()
         conn.close()
+        emit_event(DB_PATH, "WARNING", "scanner", "Escaneo cancelado por el usuario" if get_ui_language() == "es" else "Scan cancelled by user", task_id=scan_id, details={"scanned": scanned_count})
         current_status = {
             "is_running": False,
             "step": "Análisis interrumpido por el usuario",
@@ -332,6 +344,7 @@ def scan_photos():
                   (end_time, scanned_count, (end_time - start_time).total_seconds(), scan_id))
         conn.commit()
         conn.close()
+        emit_event(DB_PATH, "WARNING", "scanner", "Escaneo cancelado por el usuario" if get_ui_language() == "es" else "Scan cancelled by user", task_id=scan_id, details={"scanned": scanned_count})
         current_status = {"is_running": False, "step": "Análisis interrumpido por el usuario",
                           "current_file": "", "scanned": scanned_count,
                           "total_estimated": len(files_to_scan), "start_time": None}
@@ -342,6 +355,9 @@ def scan_photos():
     missing_count = c.fetchone()[0]
 
     logger.info("Comprobación de integridad finalizada: revisados=%s, dañados=%s, ausentes=%s.", scanned_count, corrupt_in_this_scan, missing_count)
+    scan_priority = "WARNING" if corrupt_in_this_scan or missing_count else "INFO"
+    scan_message = (("Escaneo finalizado: {scanned} archivos revisados, {corrupt} dañados y {missing} ausentes" if get_ui_language() == "es" else "Scan completed: {scanned} files checked, {corrupt} corrupt and {missing} missing").format(scanned=scanned_count, corrupt=corrupt_in_this_scan, missing=missing_count))
+    emit_event(DB_PATH, scan_priority, "integrity", scan_message, task_id=scan_id, details={"scanned": scanned_count, "corrupt": corrupt_in_this_scan, "missing": missing_count})
 
     # Actualizar estado finalizado del escaneo
     c.execute('''UPDATE scans 
@@ -373,6 +389,16 @@ def scan_photos():
                 logger.warning("Copia de seguridad cancelada por el usuario.")
             elif progress.get("step", "").startswith("Backup omitido"):
                 logger.warning("%s", progress.get("step"))
+            step = str(progress.get("step", ""))
+            if step == "Preparando copia de seguridad":
+                emit_event(DB_PATH, "INFO", "backup", "Copia de seguridad automática iniciada" if get_ui_language() == "es" else "Automatic backup started", task_id=scan_id, details={"total": total})
+            elif step == "Backup finalizado":
+                errors = int(progress.get("errors", 0) or 0)
+                emit_event(DB_PATH, "WARNING" if errors else "INFO", "backup", ("Copia de seguridad automática finalizada: {copied} copiadas, {skipped} omitidas, {errors} errores" if get_ui_language() == "es" else "Automatic backup finished: {copied} copied, {skipped} skipped, {errors} errors").format(copied=progress.get("copied", 0), skipped=progress.get("skipped", 0), errors=errors), task_id=scan_id, details={"copied": progress.get("copied", 0), "skipped": progress.get("skipped", 0), "errors": errors})
+            elif step == "Backup cancelado por el usuario":
+                emit_event(DB_PATH, "WARNING", "backup", "Copia de seguridad automática cancelada" if get_ui_language() == "es" else "Automatic backup cancelled", task_id=scan_id)
+            elif step.startswith("Backup omitido") or step in ("Backup deshabilitado", "Backup automático desactivado"):
+                emit_event(DB_PATH, "WARNING" if step.startswith("Backup omitido") else "INFO", "backup", ("Copia de seguridad omitida: " + step if get_ui_language() == "es" else "Backup skipped: " + step), task_id=scan_id)
 
     if is_read_only_mode():
         backup_status = {
@@ -899,6 +925,16 @@ def update_backup_progress_global(progress):
         logger.warning("Error durante backup manual: %s", progress.get("current_file") or progress.get("step"))
     if progress.get("step") != previous.get("step"):
         logger.info("Backup manual: %s", progress.get("step"))
+        step = str(progress.get("step", ""))
+        if step == "Preparando copia de seguridad":
+            emit_event(DB_PATH, "INFO", "backup", "Copia de seguridad manual iniciada" if get_ui_language() == "es" else "Manual backup started", details={"total": progress.get("total", 0)})
+        elif step == "Backup finalizado":
+            errors = int(progress.get("errors", 0) or 0)
+            emit_event(DB_PATH, "WARNING" if errors else "INFO", "backup", ("Copia de seguridad manual finalizada: {copied} copiadas, {skipped} omitidas, {errors} errores" if get_ui_language() == "es" else "Manual backup finished: {copied} copied, {skipped} skipped, {errors} errors").format(copied=progress.get("copied", 0), skipped=progress.get("skipped", 0), errors=errors), details={"copied": progress.get("copied", 0), "skipped": progress.get("skipped", 0), "errors": errors})
+        elif step == "Backup cancelado por el usuario":
+            emit_event(DB_PATH, "WARNING", "backup", "Copia de seguridad manual cancelada" if get_ui_language() == "es" else "Manual backup cancelled")
+        elif step.startswith("Backup omitido") or step in ("Backup deshabilitado", "Backup automático desactivado"):
+            emit_event(DB_PATH, "WARNING" if step.startswith("Backup omitido") else "INFO", "backup", ("Copia de seguridad omitida: " + step if get_ui_language() == "es" else "Backup skipped: " + step))
 
 
 def run_manual_backup():
@@ -912,6 +948,7 @@ def run_manual_backup():
         run_id = cursor.lastrowid
         conn.commit()
         conn.close()
+        emit_event(DB_PATH, "INFO", "backup", "Solicitud de copia de seguridad manual aceptada" if get_ui_language() == "es" else "Manual backup request accepted", task_id=run_id)
         backup_cancel_flag.clear()
         backup_status = {
             "is_running": True, "step": "Preparando copia de seguridad",
@@ -925,6 +962,7 @@ def run_manual_backup():
         )
     except Exception as exc:
         logger.exception("Error inesperado durante backup manual")
+        emit_event(DB_PATH, "ERROR", "backup", "Error inesperado durante la copia de seguridad manual" if get_ui_language() == "es" else "Unexpected error during manual backup", task_id=run_id, details=str(exc))
         backup_status = {
             "is_running": False, "step": f"Error en backup: {exc}",
             "current_file": "", "processed": 0, "total": 0,
@@ -1148,6 +1186,27 @@ def resolve_missing_photo():
     if not changed:
         return jsonify({"result": "not_pending"}), 404
     return jsonify({"result": "success", "status": new_status})
+
+
+@app.route('/api/events')
+def api_events():
+    """Return structured, persistent events for the Events viewer."""
+    try:
+        limit = int(request.args.get("limit", "100"))
+    except (TypeError, ValueError):
+        limit = 100
+    priority = request.args.get("priority", "ALL").strip().upper()
+    category = request.args.get("category", "ALL").strip().lower()
+    search = request.args.get("q", "")
+    try:
+        ensure_events_table(DB_PATH)
+        result = query_events(DB_PATH, limit=limit, priority=priority, category=category, search=search)
+    except ValueError:
+        return jsonify({"error": "invalid event filter"}), 400
+    except sqlite3.Error:
+        logger.exception("Could not query structured events")
+        return jsonify({"error": "events_unavailable"}), 500
+    return jsonify(result)
 
 
 @app.route('/api/logs')
