@@ -16,6 +16,7 @@ from notifications import send_webhook_notification
 from logging_setup import configure_logging, LOG_PATH
 from email_notifications import send_email_notification
 from events import emit_event, query_events, ensure_events_table
+from database import connect_db, configure_database
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -61,7 +62,8 @@ backup_lock = threading.Lock()
 
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    configure_database(DB_PATH)
+    conn = connect_db(DB_PATH)
     c = conn.cursor()
     
     # Tabla para el detalle de fotos
@@ -162,7 +164,7 @@ def init_db():
 def cleanup_orphaned_scans():
     """Marca como INTERRUMPIDO cualquier escaneo que se haya quedado colgado por un reinicio."""
     init_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     c = conn.cursor()
     c.execute("UPDATE scans SET status = 'INTERRUMPIDO', end_time = ? WHERE status = 'EN_PROCESO'", (datetime.now(),))
     conn.commit()
@@ -170,7 +172,7 @@ def cleanup_orphaned_scans():
 
 def get_config(key):
     init_db()  # Asegura que las tablas existan antes de consultar
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     c = conn.cursor()
     c.execute("SELECT value FROM config WHERE key = ?", (key,))
     row = c.fetchone()
@@ -190,7 +192,7 @@ def scan_photos():
     backup_cancel_flag.clear()
     start_time = datetime.now()
     
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     c = conn.cursor()
     c.execute("INSERT INTO scans (start_time, total_scanned, corrupt_count, missing_count, status) VALUES (?, 0, 0, 0, 'EN_PROCESO')", (start_time,))
     scan_id = c.lastrowid
@@ -408,7 +410,7 @@ def scan_photos():
         }
 
     backup_run_started = datetime.now()
-    backup_conn = sqlite3.connect(DB_PATH)
+    backup_conn = connect_db(DB_PATH)
     backup_cursor = backup_conn.cursor()
     backup_cursor.execute("INSERT INTO backup_runs (start_time, status) VALUES (?, 'RUNNING')", (backup_run_started,))
     backup_run_id = backup_cursor.lastrowid
@@ -447,7 +449,7 @@ def scan_photos():
             backup_run_state = "ERROR"
         else:
             backup_run_state = "COMPLETED"
-        history_conn = sqlite3.connect(DB_PATH)
+        history_conn = connect_db(DB_PATH)
         history_conn.execute(
             "UPDATE scans SET end_time = ?, backup_count = ?, duration_seconds = ? WHERE id = ?",
             (end_time, backup_count, duration_seconds, scan_id)
@@ -504,7 +506,7 @@ scheduler.start()
 @app.route('/api/health')
 def api_health():
     """Resumen del estado de la fototeca y del almacenamiento."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     c = conn.cursor()
     c.execute("SELECT status, COUNT(*) FROM photos GROUP BY status")
     counts = dict(c.fetchall())
@@ -541,7 +543,7 @@ def api_backup_history():
     except (TypeError, ValueError):
         limit = 10
     limit = min(100, max(1, limit))
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     rows = conn.execute(
         "SELECT id, start_time, end_time, status, copied_count, skipped_count, error_count, detail "
         "FROM backup_runs ORDER BY id DESC LIMIT ?", (limit,)
@@ -568,7 +570,7 @@ def api_statistics():
     where = " WHERE date(s.start_time) >= ?" if cutoff else ""
     params = (cutoff,) if cutoff else ()
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         library_rows = conn.execute(
@@ -689,11 +691,11 @@ def export_statistics_csv():
 @app.route('/api/duplicates')
 def api_duplicates():
     """Busca duplicados exactos por CRC32 y tamaño, sin análisis visual."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     rows = conn.execute("SELECT filepath, mtime, size, crc32 FROM photos WHERE status = 'OK' ORDER BY filepath").fetchall()
     conn.close()
     grouped, errors = {}, 0
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     try:
         for filepath, saved_mtime, saved_size, cached_crc in rows:
             if not is_path_in_media(filepath) or not os.path.isfile(filepath):
@@ -774,7 +776,7 @@ def delete_duplicate_candidates():
         if selected_in_group and len(selected_in_group) >= len(group['files']):
             return jsonify({"result": "must_keep_one_per_group", "group": group['files']}), 400
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     deleted, failures = [], []
     try:
         for filepath in selected:
@@ -807,7 +809,7 @@ def delete_duplicate_candidates():
 
 def get_verified_backup(filepath):
     """Devuelve (backup_path, crc32, None) solo si la copia existe y pasa todas las validaciones."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     try:
         manifest = conn.execute(
             "SELECT backup_path, crc32, size FROM backup_manifest WHERE filepath = ?",
@@ -857,7 +859,7 @@ def restore_photo_from_backup():
     if not filepath or not is_path_in_media(filepath):
         return jsonify({"result": "invalid_path"}), 400
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     photo = conn.execute("SELECT status FROM photos WHERE filepath = ?", (filepath,)).fetchone()
     conn.close()
     if not photo or photo[0] not in ("CORRUPT", "MISSING"):
@@ -895,7 +897,7 @@ def restore_photo_from_backup():
             if quarantine_path and not os.path.exists(filepath) and os.path.exists(quarantine_path):
                 shutil.move(quarantine_path, filepath)
             raise
-        conn = sqlite3.connect(DB_PATH)
+        conn = connect_db(DB_PATH)
         stat = os.stat(filepath)
         conn.execute("UPDATE photos SET status = 'OK', error = 'Restaurado desde backup verificado', mtime = ?, size = ?, crc32 = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
                      (stat.st_mtime, stat.st_size, backup_crc, filepath))
@@ -942,7 +944,7 @@ def run_manual_backup():
     global backup_status
     started = datetime.now()
     with backup_lock:
-        conn = sqlite3.connect(DB_PATH)
+        conn = connect_db(DB_PATH)
         cursor = conn.cursor()
         cursor.execute("INSERT INTO backup_runs (start_time, status) VALUES (?, 'RUNNING')", (started,))
         run_id = cursor.lastrowid
@@ -980,7 +982,7 @@ def run_manual_backup():
             state = "ERROR"
         else:
             state = "COMPLETED"
-        conn = sqlite3.connect(DB_PATH)
+        conn = connect_db(DB_PATH)
         conn.execute(
             "UPDATE backup_runs SET end_time = ?, status = ?, copied_count = ?, skipped_count = ?, error_count = ?, detail = ? WHERE id = ?",
             (finished, state, int(backup_status.get("copied", 0) or 0),
@@ -1041,7 +1043,7 @@ def api_cancel_scan():
 
 @app.route('/api/scans/<int:scan_id>/details')
 def api_scan_details(scan_id):
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     c = conn.cursor()
     c.execute(
         "SELECT filepath, status, error FROM scan_issues WHERE scan_id = ? ORDER BY status, filepath",
@@ -1073,7 +1075,7 @@ def api_scan_details(scan_id):
 
 @app.route('/api/scans/<int:scan_id>/export/csv')
 def export_scan_csv(scan_id):
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     c = conn.cursor()
     c.execute(
         "SELECT filepath, status, error, last_checked FROM scan_issues "
@@ -1148,7 +1150,7 @@ def move_to_quarantine():
 
     try:
         shutil.move(filepath, dest_path)
-        conn = sqlite3.connect(DB_PATH)
+        conn = connect_db(DB_PATH)
         c = conn.cursor()
         c.execute("UPDATE photos SET status = 'QUARANTINED', filepath = ? WHERE filepath = ?", (dest_path, filepath))
         c.execute("INSERT INTO file_actions (action, original_path, resulting_path, detail) VALUES (?, ?, ?, ?)",
@@ -1173,7 +1175,7 @@ def resolve_missing_photo():
     new_status = 'MISSING_DELETED' if action == 'confirm_deleted' else 'MISSING_IGNORED'
     description = ('Borrado confirmado manualmente' if action == 'confirm_deleted'
                    else 'Excluido manualmente de futuras alertas')
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     c = conn.cursor()
     c.execute("UPDATE photos SET status = ?, error = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ? AND status = 'MISSING'",
               (new_status, description, filepath))
@@ -1233,7 +1235,7 @@ def api_logs():
 
 @app.route('/api/config', methods=['GET', 'POST'])
 def handle_config():
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     c = conn.cursor()
     if request.method == 'POST':
         data = request.json or {}
@@ -1279,7 +1281,7 @@ def handle_config():
 
 @app.route('/')
 def index():
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     c = conn.cursor()
     c.execute("SELECT id, start_time, end_time, total_scanned, corrupt_count, missing_count, backup_count, duration_seconds, status FROM scans ORDER BY id DESC")
     scans = c.fetchall()
