@@ -1,0 +1,21 @@
+<div class="card view-card" data-view="logs" id="logs-card" hidden>
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Application logs{% else %}Registro de actividad{% endif %}</h2>
+                    <p style="color:var(--muted);margin-top:4px;">{% if ui_language == 'en' %}Recent application events and errors{% else %}Eventos recientes y errores de la aplicación{% endif %}</p>
+                </div>
+                <button type="button" onclick="loadLogs()">{% if ui_language == 'en' %}Refresh logs{% else %}Actualizar registros{% endif %}</button>
+            </div>
+            <div class="log-controls">
+                <label for="logs-level">{% if ui_language == 'en' %}Level{% else %}Nivel{% endif %}</label>
+                <select id="logs-level" onchange="loadLogs()">
+                    <option value="ALL">{% if ui_language == 'en' %}All levels{% else %}Todos los niveles{% endif %}</option>
+                    <option value="INFO">INFO</option>
+                    <option value="WARNING">WARNING</option>
+                    <option value="ERROR">ERROR</option>
+                    <option value="CRITICAL">CRITICAL</option>
+                </select>
+                <span id="logs-count" style="color:var(--muted);font-size:.9em;"></span>
+            </div>
+            <pre id="log-output" aria-live="polite">{% if ui_language == 'en' %}Loading logs…{% else %}Cargando registros…{% endif %}</pre>
+        </div>
