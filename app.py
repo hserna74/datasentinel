@@ -961,8 +961,8 @@ def api_status():
 @app.route('/api/backup/start', methods=['POST'])
 def api_start_backup():
     global backup_status
-    if is_read_only_mode():
-        return jsonify({"result": "read_only_mode"}), 403
+    # La copia de seguridad solo lee los originales y escribe en el destino;
+    # el modo de solo lectura no debe impedirla.
     if get_config('backup_enabled') != 'true':
         return jsonify({"result": "backup_disabled"}), 409
     with backup_lock:
