@@ -55,6 +55,8 @@ backup_status = {
 
 # Bandera de control para la cancelación del análisis
 cancel_scan_flag = threading.Event()
+backup_cancel_flag = threading.Event()
+backup_lock = threading.Lock()
 
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
@@ -142,6 +144,7 @@ def init_db():
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('exclude_folders', '@eaDir,#recycle,@tmp,_cuarentena')")
 
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
+    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_after_scan', 'true')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
 
     conn.commit()
@@ -167,7 +170,7 @@ def get_config(key):
 
 def scan_photos():
     global current_status, backup_status
-    if current_status["is_running"]:
+    if current_status["is_running"] or backup_status.get("is_running"):
         logger.warning("Scan request ignored because a scan is already running")
         return
 
@@ -175,6 +178,7 @@ def scan_photos():
 
     init_db()
     cancel_scan_flag.clear()
+    backup_cancel_flag.clear()
     start_time = datetime.now()
     
     conn = sqlite3.connect(DB_PATH)
@@ -386,7 +390,7 @@ def scan_photos():
     backup_conn.close()
 
     try:
-            run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, cancel_scan_flag)
+            run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, backup_cancel_flag)
     except Exception as e:
         logger.exception("Unexpected backup error for scan #%s", scan_id)
         backup_status = {
@@ -411,7 +415,7 @@ def scan_photos():
             backup_run_state = "CANCELLED"
         elif backup_step == "Backup deshabilitado":
             backup_run_state = "DISABLED"
-        elif backup_step.startswith("Backup omitido"):
+        elif backup_step.startswith("Backup omitido") or backup_step == "Backup automático desactivado":
             backup_run_state = "SKIPPED"
         elif backup_errors:
             backup_run_state = "ERROR"
@@ -885,15 +889,106 @@ def restore_photo_from_backup():
             pass
 
 
+
+def update_backup_progress_global(progress):
+    """Actualiza el estado compartido de la copia manual para la HMI."""
+    global backup_status
+    previous = backup_status.copy()
+    backup_status = progress.copy()
+    if progress.get("errors", 0) > previous.get("errors", 0):
+        logger.warning("Error durante backup manual: %s", progress.get("current_file") or progress.get("step"))
+    if progress.get("step") != previous.get("step"):
+        logger.info("Backup manual: %s", progress.get("step"))
+
+
+def run_manual_backup():
+    """Ejecuta un backup independiente del escaneo y guarda su historial."""
+    global backup_status
+    started = datetime.now()
+    with backup_lock:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute("INSERT INTO backup_runs (start_time, status) VALUES (?, 'RUNNING')", (started,))
+        run_id = cursor.lastrowid
+        conn.commit()
+        conn.close()
+        backup_cancel_flag.clear()
+        backup_status = {
+            "is_running": True, "step": "Preparando copia de seguridad",
+            "current_file": "", "processed": 0, "total": 0,
+            "copied": 0, "skipped": 0, "errors": 0, "percent": 0
+        }
+    try:
+        run_photo_backup(
+            DB_PATH, MEDIA_DIR, get_config, init_db,
+            update_backup_progress_global, backup_cancel_flag, force=True
+        )
+    except Exception as exc:
+        logger.exception("Error inesperado durante backup manual")
+        backup_status = {
+            "is_running": False, "step": f"Error en backup: {exc}",
+            "current_file": "", "processed": 0, "total": 0,
+            "copied": 0, "skipped": 0, "errors": 1, "percent": 100
+        }
+    finally:
+        finished = datetime.now()
+        step = str(backup_status.get("step", ""))
+        errors = int(backup_status.get("errors", 0) or 0)
+        if step == "Backup cancelado por el usuario":
+            state = "CANCELLED"
+        elif step.startswith("Backup omitido") or step in ("Backup deshabilitado", "Backup automático desactivado"):
+            state = "SKIPPED"
+        elif errors or step.startswith("Error en backup"):
+            state = "ERROR"
+        else:
+            state = "COMPLETED"
+        conn = sqlite3.connect(DB_PATH)
+        conn.execute(
+            "UPDATE backup_runs SET end_time = ?, status = ?, copied_count = ?, skipped_count = ?, error_count = ?, detail = ? WHERE id = ?",
+            (finished, state, int(backup_status.get("copied", 0) or 0),
+             int(backup_status.get("skipped", 0) or 0), errors, step, run_id)
+        )
+        conn.commit()
+        conn.close()
+
+
 @app.route('/api/status')
 def api_status():
     status = current_status.copy()
     status["backup"] = backup_status.copy()
     return jsonify(status)
 
+@app.route('/api/backup/start', methods=['POST'])
+def api_start_backup():
+    global backup_status
+    if is_read_only_mode():
+        return jsonify({"result": "read_only_mode"}), 403
+    if get_config('backup_enabled') != 'true':
+        return jsonify({"result": "backup_disabled"}), 409
+    with backup_lock:
+        if current_status.get("is_running") or backup_status.get("is_running"):
+            return jsonify({"result": "already_running"}), 409
+        backup_cancel_flag.clear()
+        backup_status = {
+            "is_running": True, "step": "Preparando copia de seguridad",
+            "current_file": "", "processed": 0, "total": 0,
+            "copied": 0, "skipped": 0, "errors": 0, "percent": 0
+        }
+        threading.Thread(target=run_manual_backup, daemon=True).start()
+    return jsonify({"result": "started"})
+
+
+@app.route('/api/backup/cancel', methods=['POST'])
+def api_cancel_backup():
+    if backup_status.get("is_running"):
+        backup_cancel_flag.set()
+        return jsonify({"result": "cancel_signaled"})
+    return jsonify({"result": "not_running"})
+
+
 @app.route('/api/scan/start', methods=['POST'])
 def api_start_scan():
-    if not current_status["is_running"]:
+    if not current_status["is_running"] and not backup_status.get("is_running"):
         threading.Thread(target=scan_photos, daemon=True).start()
         return jsonify({"result": "started"})
     return jsonify({"result": "already_running"})
@@ -902,6 +997,7 @@ def api_start_scan():
 def api_cancel_scan():
     if current_status["is_running"]:
         cancel_scan_flag.set()
+        backup_cancel_flag.set()
         return jsonify({"result": "cancel_signaled"})
     return jsonify({"result": "not_running"})
 
@@ -1093,7 +1189,7 @@ def handle_config():
             return jsonify({"result": "error", "message": "El intervalo debe ser un número entre 1 y 8760 horas"}), 400
 
         data['scan_interval_hours'] = new_hours
-        for key in ['scan_interval_hours', 'webhook_url', 'exclude_folders', 'backup_enabled', 'backup_destination_dir']:
+        for key in ['scan_interval_hours', 'webhook_url', 'exclude_folders', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir']:
             if key in data:
                 c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, str(data[key])))
         conn.commit()
