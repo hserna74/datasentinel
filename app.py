@@ -926,7 +926,6 @@ def update_backup_progress_global(progress):
     if progress.get("errors", 0) > previous.get("errors", 0):
         logger.warning("Error durante backup manual: %s", progress.get("current_file") or progress.get("step"))
     if progress.get("step") != previous.get("step"):
-        logger.info("Backup manual: %s", progress.get("step"))
         step = str(progress.get("step", ""))
         if step == "Preparando copia de seguridad":
             emit_event(DB_PATH, "INFO", "backup", "Copia de seguridad manual iniciada" if get_ui_language() == "es" else "Manual backup started", details={"total": progress.get("total", 0)})
