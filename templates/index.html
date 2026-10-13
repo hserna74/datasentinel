@@ -200,7 +200,7 @@
             .sidebar { position: static; min-height: 0; padding: 12px; }
             .sidebar-brand { padding: 2px 6px 12px; margin-bottom: 10px; }
             .sidebar-label { margin: 10px 6px 6px; }
-            .sidebar-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+            .sidebar-nav { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
             .nav-item { flex-direction: column; justify-content: center; gap: 5px; padding: 9px 5px; text-align: center; font-size: .78rem; }
             .nav-icon { width: 28px; height: 28px; flex-basis: 28px; }
         }
@@ -249,6 +249,9 @@
                     </button>
                     <button type="button" class="nav-item" data-section="logs" onclick="showSection('logs', this)">
                         <span class="nav-icon" aria-hidden="true">≡</span><span>{% if ui_language == 'en' %}Activity log{% else %}Registro de actividad{% endif %}</span>
+                    </button>
+                    <button type="button" class="nav-item" data-section="backup" onclick="showSection('backup', this)">
+                        <span class="nav-icon" aria-hidden="true">↻</span><span>{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %}</span>
                     </button>
                     <button type="button" class="nav-item" data-section="settings" onclick="showSection('settings', this)">
                         <span class="nav-icon" aria-hidden="true">⚙</span><span>{% if ui_language == 'en' %}Settings{% else %}Configuración{% endif %}</span>
@@ -422,9 +425,12 @@
                 <input type="text" id="cfg-exclude" value="@eaDir,#recycle,@tmp,_cuarentena">
             </div>
 
-            <hr style="margin: 20px 0; border: 0; border-top: 1px solid #eee;">
+            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
+        </div>
 
-            <!-- Opciones de Backup Integradas -->
+        <div class="card view-card" data-view="backup" hidden>
+            <h2>{% if ui_language == 'en' %}Backup settings{% else %}Configuración de copias de seguridad{% endif %}</h2>
+            <p style="color:var(--muted);">{% if ui_language == 'en' %}Configure automatic backups after successful integrity checks and choose the destination folder.{% else %}Configura las copias automáticas al finalizar correctamente la comprobación de integridad y elige la carpeta de destino.{% endif %}</p>
             <div class="form-group">
                 <label>
                     <input type="checkbox" id="cfg-backup-enabled"> {% if ui_language == 'en' %}Enable automatic backup after each scan{% else %}Activar la copia de seguridad automática al terminar cada escaneo{% endif %}
@@ -434,8 +440,7 @@
                 <label>{% if ui_language == 'en' %}Backup destination path (Docker volume):{% else %}Ruta de destino de la copia de seguridad (volumen Docker):{% endif %}</label>
                 <input type="text" id="cfg-backup-dir" value="/media/backup">
             </div>
-
-            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
+            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save backup settings{% else %}Guardar configuración de backup{% endif %}</button>
         </div>
 
         <div class="card view-card" data-view="logs" id="logs-card" hidden>
