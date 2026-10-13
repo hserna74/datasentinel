@@ -3,6 +3,9 @@ import sqlite3
 import shutil
 import tempfile
 import zlib
+import logging
+
+logger = logging.getLogger(__name__)
 from datetime import datetime
 
 def calculate_crc32(filepath, chunk_size=65536):
@@ -51,7 +54,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
         pass
     if not os.path.exists(dest_dir):
         message = f"El destino '{dest_dir}' no existe en el contenedor"
-        print(f"Backup omitido: {message}.")
+        logger.warning("No se puede iniciar la copia de seguridad: %s.", message)
         report(False, f"Backup omitido: {message}")
         return
 
@@ -71,7 +74,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     processed_count = 0
     total_count = len(healthy_photos)
 
-    print("Iniciando proceso de copia de seguridad (validación por CRC y existencia)...")
+    logger.info("Iniciando copia de seguridad y verificación CRC de las fotos. Total: %s.", total_count)
     report(True, "Preparando copia de seguridad", total=total_count)
 
     cancelled = False
@@ -167,9 +170,11 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                 manifest_conn.commit()
         except Exception as e:
             error_count += 1
-            print(f"Excepción al respaldar {src_path}: {e}")
+            logger.error("Error al copiar/verificar %s: %s", src_path, e)
         finally:
             processed_count += 1
+            if processed_count % 100 == 0 or processed_count == total_count:
+                logger.info("Progreso de copia de seguridad: %s/%s archivos (%.1f%%).", processed_count, total_count, processed_count * 100 / total_count if total_count else 100)
             report(True, "Copiando y verificando", filename, processed_count,
                    total_count, copied_count, skipped_count, error_count)
 
@@ -177,7 +182,10 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     if cancel_event is not None and cancel_event.is_set():
         cancelled = True
     final_step = "Backup cancelado por el usuario" if cancelled else "Backup finalizado"
-    print(f"{final_step}. Copiados (nuevos o modificados): {copied_count}, Omitidos (idénticos): {skipped_count}, Errores: {error_count}")
+    if cancelled:
+        logger.warning("Copia de seguridad cancelada: copiadas=%s, idénticas=%s, errores=%s.", copied_count, skipped_count, error_count)
+    else:
+        logger.info("Copia de seguridad finalizada: copiadas=%s, idénticas=%s, errores=%s.", copied_count, skipped_count, error_count)
     report(False, final_step, "", processed_count, total_count,
            copied_count, skipped_count, error_count)
 
