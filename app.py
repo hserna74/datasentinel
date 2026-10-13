@@ -1174,12 +1174,23 @@ def api_logs():
 
 @app.route('/api/config', methods=['GET', 'POST'])
 def handle_config():
-    if request.method == 'POST' and is_read_only_mode():
-        return jsonify({"result": "read_only_mode", "message": "Configuración deshabilitada en modo de solo lectura"}), 403
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     if request.method == 'POST':
         data = request.json or {}
+        if is_read_only_mode():
+            # En solo lectura no se cambian los ajustes que afectan a los originales,
+            # pero sí se permite configurar las copias de seguridad (solo leen el origen).
+            for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir']:
+                if key in data:
+                    value = str(data[key])
+                    if key in ('backup_enabled', 'backup_after_scan') and value not in ('true', 'false'):
+                        conn.close()
+                        return jsonify({"result": "error", "message": "Valor de configuración de backup no válido"}), 400
+                    c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, value))
+            conn.commit()
+            conn.close()
+            return jsonify({"result": "saved"})
         try:
             new_hours = int(data.get('scan_interval_hours', get_config('scan_interval_hours') or 24))
             if not 1 <= new_hours <= 8760:
