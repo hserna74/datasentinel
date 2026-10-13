@@ -1,0 +1,17 @@
+<div class="card view-card" data-view="integrity">
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Current system status{% else %}Estado actual del sistema{% endif %}</h2>
+                    <div id="status-text">{% if ui_language == 'en' %}Loading status...{% else %}Cargando estado...{% endif %}</div>
+                    <div id="status-file" style="font-size: 0.85em; color: #666; margin-top: 4px;"></div>
+                </div>
+                <div>
+                    <span id="status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Idle{% else %}En reposo{% endif %}</span>
+                    <button id="btn-scan" onclick="triggerScan()" style="margin-left: 10px;">{% if ui_language == 'en' %}Scan now{% else %}Escanear ahora{% endif %}</button>
+                    <button id="btn-cancel" class="btn-cancel" onclick="cancelScan()">{% if ui_language == 'en' %}Cancel scan{% else %}Cancelar análisis{% endif %}</button>
+                </div>
+            </div>
+            <div class="progress-bar-bg">
+                <div id="progress-fill" class="progress-bar-fill"></div>
+            </div>
+        </div>
