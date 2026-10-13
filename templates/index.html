@@ -277,7 +277,8 @@
                     <h2>{% if ui_language == 'en' %}Exact duplicate files{% else %}Archivos duplicados exactos{% endif %}</h2>
                     <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Preview exact matches, review proposed deletions and keep at least one copy per group.{% else %}Previsualiza coincidencias exactas, revisa los borrados propuestos y conserva al menos una copia por grupo.{% endif %}</p>
                 </div>
-                <button onclick="findDuplicates()">{% if ui_language == 'en' %}Find duplicates{% else %}Buscar duplicados{% endif %}</button>
+                <button id="duplicates-find" onclick="findDuplicates()">{% if ui_language == 'en' %}Find duplicates{% else %}Buscar duplicados{% endif %}</button>
+                <button id="duplicates-cancel" class="btn-cancel" style="display:none;margin-left:0;" onclick="cancelDuplicateSearch()">{% if ui_language == 'en' %}Cancel search{% else %}Cancelar búsqueda{% endif %}</button>
             </div>
             <div id="duplicates-summary" style="margin-top:12px;"></div>
             <div id="duplicates-actions" style="display:none;gap:10px;flex-wrap:wrap;margin:14px 0;">
@@ -640,7 +641,7 @@
             issueIgnored: 'Issue ignored. It will not be reported again.',
             serverCommunicationError: 'Server communication error.', saved: 'Settings saved successfully.', notAvailable: 'N/A',
             restore: 'Restore from verified backup', restoreConfirm: 'Restore this file from the verified backup? The current file will be preserved in quarantine.', restoreDone: 'File restored successfully. The previous file was moved to quarantine.', restoreError: 'Could not restore from backup',
-            healthHealthy: 'No pending corruption or missing-file incidents', healthCritical: 'There are corruption or missing-file incidents', healthCounts: 'Files: {total} total · {ok} healthy · {corrupt} damaged · {missing} missing', storageFree: 'Free space: {free}', lastBackup: 'Last backup: {status} · copied: {copied} · skipped: {skipped} · errors: {errors}', readOnly: 'Read-only mode is enabled', duplicateNone: 'No exact duplicates found.', duplicateGroups: 'Duplicate groups: {groups} · extra copies: {files}', duplicateError: 'Could not search for duplicates.',
+            healthHealthy: 'No pending corruption or missing-file incidents', healthCritical: 'There are corruption or missing-file incidents', healthCounts: 'Files: {total} total · {ok} healthy · {corrupt} damaged · {missing} missing', storageFree: 'Free space: {free}', lastBackup: 'Last backup: {status} · copied: {copied} · skipped: {skipped} · errors: {errors}', readOnly: 'Read-only mode is enabled', duplicateNone: 'No exact duplicates found.', duplicateGroups: 'Duplicate groups: {groups} · extra copies: {files}', duplicateError: 'Could not search for duplicates.', duplicateProcessing: 'Searching for duplicates…', duplicateCancelled: 'Duplicate search cancelled. No partial results or pending CRCs were saved.', duplicateCancelRequested: 'Cancellation requested; waiting for the current file to finish.', duplicateAlreadyRunning: 'A duplicate search is already running.',
             steps: {'En reposo':'Idle','Backup en reposo':'Backup idle','Buscando archivos...':'Finding files...','Verificando imágenes...':'Checking images...','Verificando archivos desaparecidos...':'Checking for missing files...','Análisis interrumpido por el usuario':'Scan cancelled by user','En reposo (Última ejecución finalizada)':'Idle (last run completed)','Backup finalizado':'Backup completed','Backup cancelado por el usuario':'Backup cancelled by user'}
         } : {
             idle: 'En reposo', scanning: 'Escaneando', copyingBackup: 'Copiando archivos al respaldo',
@@ -657,7 +658,7 @@
             deletedConfirmed: 'Borrado confirmado. No se volverá a avisar.', issueIgnored: 'Incidencia ignorada. No se volverá a avisar.',
             serverCommunicationError: 'Error de comunicación con el servidor.', saved: 'Configuración guardada correctamente.', notAvailable: 'N/D',
             restore: 'Restaurar desde copia verificada', restoreConfirm: '¿Restaurar este archivo desde la copia verificada? El archivo actual se conservará en cuarentena.', restoreDone: 'Archivo restaurado correctamente. El anterior se ha movido a cuarentena.', restoreError: 'No se pudo restaurar desde la copia',
-            healthHealthy: 'No hay incidencias pendientes de corrupción o archivos ausentes', healthCritical: 'Hay incidencias de corrupción o archivos no encontrados', healthCounts: 'Archivos: {total} total · {ok} correctos · {corrupt} dañados · {missing} ausentes', storageFree: 'Espacio libre: {free}', lastBackup: 'Última copia: {status} · copiadas: {copied} · omitidas: {skipped} · errores: {errors}', readOnly: 'El modo de solo lectura está activado', duplicateNone: 'No se encontraron duplicados exactos.', duplicateGroups: 'Grupos duplicados: {groups} · copias adicionales: {files}', duplicateError: 'No se pudieron buscar duplicados.',
+            healthHealthy: 'No hay incidencias pendientes de corrupción o archivos ausentes', healthCritical: 'Hay incidencias de corrupción o archivos no encontrados', healthCounts: 'Archivos: {total} total · {ok} correctos · {corrupt} dañados · {missing} ausentes', storageFree: 'Espacio libre: {free}', lastBackup: 'Última copia: {status} · copiadas: {copied} · omitidas: {skipped} · errores: {errors}', readOnly: 'El modo de solo lectura está activado', duplicateNone: 'No se encontraron duplicados exactos.', duplicateGroups: 'Grupos duplicados: {groups} · copias adicionales: {files}', duplicateError: 'No se pudieron buscar duplicados.', duplicateProcessing: 'Buscando duplicados…', duplicateCancelled: 'Búsqueda cancelada. No se han guardado resultados parciales ni CRC pendientes.', duplicateCancelRequested: 'Cancelación solicitada; esperando a que termine el archivo actual.', duplicateAlreadyRunning: 'Ya hay una búsqueda de duplicados en curso.',
             steps: {'En reposo':'En reposo','Backup en reposo':'Copia de seguridad en reposo','Buscando archivos...':'Buscando archivos...','Verificando imágenes...':'Verificando imágenes...','Verificando archivos desaparecidos...':'Verificando archivos no encontrados...','Análisis interrumpido por el usuario':'Análisis cancelado por el usuario','En reposo (Última ejecución finalizada)':'En reposo (última ejecución finalizada)','Backup finalizado':'Copia de seguridad finalizada','Backup cancelado por el usuario':'Copia de seguridad cancelada por el usuario'}
         };
         function translateStep(step) { if (step === 'Backup automático desactivado') return UI_LANGUAGE === 'en' ? 'Automatic backup after CRC checks is disabled' : step; if (step && step.startsWith('Error en backup:')) return UI_LANGUAGE === 'en' ? step.replace('Error en backup:', 'Backup error:') : step.replace('Error en backup:', 'Error en la copia de seguridad:'); return T.steps[step] || step; }
@@ -720,17 +721,33 @@
         }
 
         let duplicateReadOnly = true;
+        let duplicateScanInProgress = false;
 
         function findDuplicates() {
+            if (duplicateScanInProgress) return;
+            duplicateScanInProgress = true;
+            const findButton = document.getElementById('duplicates-find');
+            const cancelButton = document.getElementById('duplicates-cancel');
+            findButton.disabled = true;
+            cancelButton.style.display = 'inline-block';
             const summary = document.getElementById('duplicates-summary');
             const results = document.getElementById('duplicates-results');
             const actions = document.getElementById('duplicates-actions');
-            summary.textContent = T.processing + '…';
+            summary.textContent = T.duplicateProcessing;
             results.innerHTML = '';
             actions.style.display = 'none';
             fetch('/api/duplicates')
-                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-                .then(data => {
+                .then(r => r.json().then(data => ({ok: r.ok, data})))
+                .then(({ok, data}) => {
+                    if (!ok && data.result !== 'already_running' && data.result !== 'cancelled') throw new Error('HTTP error');
+                    if (data.cancelled || data.result === 'cancelled') {
+                        summary.textContent = T.duplicateCancelled;
+                        return;
+                    }
+                    if (data.result === 'already_running') {
+                        summary.textContent = T.duplicateAlreadyRunning;
+                        return;
+                    }
                     duplicateReadOnly = !!data.read_only;
                     if (!data.group_count) {
                         summary.textContent = T.duplicateNone;
@@ -797,7 +814,29 @@
                         results.appendChild(card);
                     });
                 })
-                .catch(() => { summary.textContent = T.duplicateError; });
+                .catch(() => { summary.textContent = T.duplicateError; })
+                .finally(() => {
+                    duplicateScanInProgress = false;
+                    findButton.disabled = false;
+                    cancelButton.style.display = 'none';
+                });
+        }
+
+        function cancelDuplicateSearch() {
+            if (!duplicateScanInProgress) return;
+            const summary = document.getElementById('duplicates-summary');
+            const cancelButton = document.getElementById('duplicates-cancel');
+            cancelButton.disabled = true;
+            summary.textContent = T.duplicateCancelRequested;
+            fetch('/api/duplicates/cancel', { method: 'POST' })
+                .then(r => r.json().then(data => ({ok: r.ok, data})))
+                .then(({ok, data}) => {
+                    if (!ok && data.result !== 'not_running') {
+                        summary.textContent = T.duplicateError;
+                    }
+                })
+                .catch(() => { summary.textContent = T.duplicateError; })
+                .finally(() => { cancelButton.disabled = false; });
         }
 
         function deleteSelectedDuplicates() {
