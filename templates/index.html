@@ -475,6 +475,7 @@
                 <label for="logs-level">{% if ui_language == 'en' %}Level{% else %}Nivel{% endif %}</label>
                 <select id="logs-level" onchange="loadLogs()">
                     <option value="ALL">{% if ui_language == 'en' %}All levels{% else %}Todos los niveles{% endif %}</option>
+                    <option value="DEBUG">DEBUG</option>
                     <option value="INFO">INFO</option>
                     <option value="WARNING">WARNING</option>
                     <option value="ERROR">ERROR</option>
