@@ -1,0 +1,24 @@
+<div class="card view-card" data-view="backup" hidden>
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Backup execution{% else %}Ejecución de copias de seguridad{% endif %}</h2>
+                    <p style="color:var(--muted);margin-top:4px;">{% if ui_language == 'en' %}Start a backup and monitor real file-by-file progress.{% else %}Lanza una copia manual y consulta el progreso real archivo a archivo.{% endif %}</p>
+                </div>
+                <span id="backup-status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Ready{% else %}Preparado{% endif %}</span>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;">
+                <button type="button" id="btn-backup-start" onclick="startBackup()">{% if ui_language == 'en' %}Start backup{% else %}Iniciar backup{% endif %}</button>
+                <button type="button" id="btn-backup-cancel" class="btn-cancel" style="display:none;" onclick="cancelBackup()">{% if ui_language == 'en' %}Cancel backup{% else %}Cancelar backup{% endif %}</button>
+            </div>
+            <p id="backup-status-text" aria-live="polite">{% if ui_language == 'en' %}Waiting for status…{% else %}Esperando estado…{% endif %}</p>
+            <div class="progress-bar-bg" role="progressbar" aria-label="{% if ui_language == 'en' %}Backup progress{% else %}Progreso del backup{% endif %}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="backup-progress">
+                <div class="progress-bar-fill" id="backup-progress-fill"></div>
+            </div>
+            <p id="backup-progress-caption" style="color:var(--muted);font-size:.9em;">0%</p>
+            <p id="backup-current-file" style="overflow-wrap:anywhere;color:var(--muted);"></p>
+            <div class="stats-grid" style="margin-top:16px;">
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Copied{% else %}Copiados{% endif %}</span><strong id="backup-copied">0</strong></div>
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Unchanged / skipped{% else %}Sin cambios / omitidos{% endif %}</span><strong id="backup-skipped">0</strong></div>
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Errors{% else %}Errores{% endif %}</span><strong id="backup-errors">0</strong></div>
+            </div>
+        </div>
