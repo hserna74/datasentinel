@@ -457,9 +457,9 @@
             <p id="backup-progress-caption" style="color:var(--muted);font-size:.9em;">0%</p>
             <p id="backup-current-file" style="overflow-wrap:anywhere;color:var(--muted);"></p>
             <div class="stats-grid" style="margin-top:16px;">
-                <div class="stat-card"><span>{% if ui_language == 'en' %}Copied{% else %}Copiados{% endif %}</span><strong id="backup-copied">0</strong></div>
-                <div class="stat-card"><span>{% if ui_language == 'en' %}Unchanged / skipped{% else %}Sin cambios / omitidos{% endif %}</span><strong id="backup-skipped">0</strong></div>
-                <div class="stat-card"><span>{% if ui_language == 'en' %}Errors{% else %}Errores{% endif %}</span><strong id="backup-errors">0</strong></div>
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Copied: {% else %}Copiados: {% endif %}</span><strong id="backup-copied">0</strong></div>
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Unchanged / skipped: {% else %}Sin cambios / omitidos: {% endif %}</span><strong id="backup-skipped">0</strong></div>
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Errors: {% else %}Errores: {% endif %}</span><strong id="backup-errors">0</strong></div>
             </div>
         </div>
 
