@@ -69,8 +69,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     c.execute("SELECT filepath FROM photos WHERE status = 'OK'")
     healthy_photos = [row[0] for row in c.fetchall()]
     conn.close()
-    manifest_conn = sqlite3.connect(db_path)
-
+    
     media_root = os.path.realpath(media_dir)
     copied_count = 0
     skipped_count = 0
