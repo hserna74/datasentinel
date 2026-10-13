@@ -5,6 +5,7 @@ meaningful state changes and grouped findings for the user-facing event history.
 """
 import json
 import logging
+from database import connect_db
 import sqlite3
 from datetime import datetime, timezone
 
@@ -15,7 +16,7 @@ VALID_PRIORITIES = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 
 def ensure_events_table(db_path):
     """Create the event history table and indexes without changing existing data."""
-    with sqlite3.connect(db_path, timeout=10) as conn:
+    with connect_db(db_path) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS events (
@@ -55,7 +56,7 @@ def emit_event(db_path, priority, category, message, task_id=None, details=None)
 
     try:
         ensure_events_table(db_path)
-        with sqlite3.connect(db_path, timeout=10) as conn:
+        with connect_db(db_path) as conn:
             conn.execute(
                 """
                 INSERT INTO events
@@ -99,7 +100,7 @@ def query_events(db_path, limit=100, priority="ALL", category="ALL", search=""):
     where = " WHERE " + " AND ".join(filters) if filters else ""
     limit = min(300, max(1, int(limit)))
 
-    with sqlite3.connect(db_path, timeout=10) as conn:
+    with connect_db(db_path) as conn:
         conn.row_factory = sqlite3.Row
         count = conn.execute(
             "SELECT COUNT(*) FROM events" + where, params
