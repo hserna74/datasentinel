@@ -1,0 +1,23 @@
+<div class="card view-card" data-view="integrity" id="detail-card">
+            <div class="detail-header">
+                <div>
+                    <h2 id="detail-title">{% if ui_language == 'en' %}Issue details{% else %}Detalle de incidencias{% endif %}</h2>
+                    <p id="detail-subtitle" style="color: #666; margin: 0;">{% if ui_language == 'en' %}Select a history row to view damaged or missing photos.{% else %}Selecciona una fila del historial para ver las fotos dañadas o no encontradas.{% endif %}</p>
+                </div>
+                <button id="btn-export" class="btn-secondary" style="display: none;" onclick="exportCSV()">{% if ui_language == 'en' %}Download CSV{% else %}Descargar CSV{% endif %}</button>
+            </div>
+
+            <table id="detail-table" style="display: none;">
+                <thead>
+                    <tr>
+                        <th>{% if ui_language == 'en' %}Preview{% else %}Vista previa{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}File path{% else %}Ruta del archivo{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Type{% else %}Tipo{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Error details{% else %}Detalle del error{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Actions{% else %}Acciones{% endif %}</th>
+                    </tr>
+                </thead>
+                <tbody id="detail-tbody">
+                </tbody>
+            </table>
+        </div>
