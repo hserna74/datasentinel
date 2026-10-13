@@ -19,7 +19,7 @@ def calculate_crc32(filepath, chunk_size=65536):
     except Exception:
         return None
 
-def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress_callback=None, cancel_event=None):
+def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress_callback=None, cancel_event=None, force=False):
     """Copia fotos sanas, verifica integridad y permite cancelar entre archivos."""
     def report(is_running, step, current_file="", processed=0, total=0,
                copied=0, skipped=0, errors=0):
@@ -38,8 +38,11 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
             progress_callback(status)
 
     enabled = get_config_func('backup_enabled')
-    if enabled != 'true':
+    if not force and enabled != 'true':
         report(False, "Backup deshabilitado")
+        return
+    if not force and get_config_func('backup_after_scan') != 'true':
+        report(False, "Backup automático desactivado")
         return
 
     dest_dir = get_config_func('backup_destination_dir') or '/media/backup'
