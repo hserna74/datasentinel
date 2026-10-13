@@ -1,0 +1,322 @@
+"""Rutas de salud, estadísticas y gestión de duplicados."""
+
+def register_library_routes(app, core):
+    connect_db = core.connect_db
+    DB_PATH = core.DB_PATH
+    MEDIA_DIR = core.MEDIA_DIR
+    shutil = core.shutil
+    jsonify = core.jsonify
+    is_read_only_mode = core.is_read_only_mode
+    request = core.request
+    sqlite3 = core.sqlite3
+    datetime = core.datetime
+    timedelta = core.timedelta
+    io = core.io
+    csv = core.csv
+    Response = core.Response
+    calculate_crc32 = core.calculate_crc32
+    is_path_in_media = core.is_path_in_media
+    os = core.os
+
+    @app.route('/api/health')
+    def api_health():
+        """Resumen del estado de la fototeca y del almacenamiento."""
+        conn = connect_db(DB_PATH)
+        c = conn.cursor()
+        c.execute("SELECT status, COUNT(*) FROM photos GROUP BY status")
+        counts = dict(c.fetchall())
+        c.execute("SELECT start_time, end_time, status, backup_count, duration_seconds FROM scans ORDER BY id DESC LIMIT 1")
+        last_scan = c.fetchone()
+        c.execute("SELECT start_time, end_time, status, copied_count, skipped_count, error_count FROM backup_runs ORDER BY id DESC LIMIT 1")
+        last_backup = c.fetchone()
+        conn.close()
+        try:
+            usage = shutil.disk_usage(MEDIA_DIR)
+            storage = {"total_bytes": usage.total, "used_bytes": usage.used, "free_bytes": usage.free}
+        except OSError:
+            storage = {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0}
+        return jsonify({
+            "read_only": is_read_only_mode(),
+            "status": "critical" if counts.get("CORRUPT", 0) or counts.get("MISSING", 0) or (last_backup and last_backup[5]) else "healthy",
+            "counts": {"ok": counts.get("OK", 0), "corrupt": counts.get("CORRUPT", 0),
+                       "missing": counts.get("MISSING", 0), "total": sum(counts.values())},
+            "storage": storage,
+            "last_scan": {"start_time": last_scan[0], "end_time": last_scan[1],
+                          "status": last_scan[2], "backup_count": last_scan[3] or 0,
+                          "duration_seconds": last_scan[4] or 0} if last_scan else None,
+            "last_backup": {"start_time": last_backup[0], "end_time": last_backup[1],
+                            "status": last_backup[2], "copied": last_backup[3] or 0,
+                            "skipped": last_backup[4] or 0, "errors": last_backup[5] or 0}
+                           if last_backup else None
+        })
+    
+    
+    @app.route('/api/backups/history')
+    def api_backup_history():
+        try:
+            limit = int(request.args.get("limit", "10"))
+        except (TypeError, ValueError):
+            limit = 10
+        limit = min(100, max(1, limit))
+        conn = connect_db(DB_PATH)
+        rows = conn.execute(
+            "SELECT id, start_time, end_time, status, copied_count, skipped_count, error_count, detail "
+            "FROM backup_runs ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        conn.close()
+        return jsonify([{
+            "id": row[0], "start_time": row[1], "end_time": row[2], "status": row[3],
+            "copied": row[4] or 0, "skipped": row[5] or 0, "errors": row[6] or 0,
+            "detail": row[7] or ""
+        } for row in rows])
+    
+    
+    @app.route('/api/statistics')
+    def api_statistics():
+        """Resumen histórico de escaneos, incidencias y copias de seguridad."""
+        try:
+            days = int(request.args.get("days", "30"))
+        except (TypeError, ValueError):
+            days = 30
+        if days not in (0, 7, 30, 90, 365):
+            return jsonify({"error": "days must be one of 0, 7, 30, 90, 365"}), 400
+    
+        cutoff = (datetime.now().date() - timedelta(days=days - 1)).isoformat() if days else None
+        where = " WHERE date(s.start_time) >= ?" if cutoff else ""
+        params = (cutoff,) if cutoff else ()
+    
+        conn = connect_db(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        try:
+            library_rows = conn.execute(
+                "SELECT status, COUNT(*) AS amount FROM photos GROUP BY status"
+            ).fetchall()
+            library = {row["status"]: row["amount"] for row in library_rows}
+    
+            scan_summary = conn.execute(
+                "SELECT COUNT(s.id) AS runs, COALESCE(SUM(s.total_scanned), 0) AS scanned, "
+                "COALESCE(SUM(s.backup_count), 0) AS copied, "
+                "COALESCE(SUM(COALESCE(i.corrupt_count, s.corrupt_count, 0)), 0) AS corrupt, "
+                "COALESCE(SUM(COALESCE(i.missing_count, s.missing_count, 0)), 0) AS missing, "
+                "COALESCE(SUM(s.duration_seconds), 0) AS duration, "
+                "SUM(CASE WHEN s.status = 'COMPLETADO' THEN 1 ELSE 0 END) AS completed "
+                "FROM scans s LEFT JOIN ("
+                "SELECT scan_id, "
+                "SUM(CASE WHEN status = 'CORRUPT' THEN 1 ELSE 0 END) AS corrupt_count, "
+                "SUM(CASE WHEN status = 'MISSING' THEN 1 ELSE 0 END) AS missing_count "
+                "FROM scan_issues GROUP BY scan_id"
+                ") i ON i.scan_id = s.id" + where,
+                params
+            ).fetchone()
+    
+            daily = conn.execute(
+                "SELECT date(s.start_time) AS day, COUNT(s.id) AS runs, "
+                "COALESCE(SUM(s.total_scanned), 0) AS scanned, "
+                "COALESCE(SUM(s.backup_count), 0) AS copied, "
+                "COALESCE(SUM(COALESCE(i.corrupt_count, s.corrupt_count, 0)), 0) AS corrupt, "
+                "COALESCE(SUM(COALESCE(i.missing_count, s.missing_count, 0)), 0) AS missing, "
+                "COALESCE(SUM(s.duration_seconds), 0) AS duration "
+                "FROM scans s LEFT JOIN ("
+                "SELECT scan_id, "
+                "SUM(CASE WHEN status = 'CORRUPT' THEN 1 ELSE 0 END) AS corrupt_count, "
+                "SUM(CASE WHEN status = 'MISSING' THEN 1 ELSE 0 END) AS missing_count "
+                "FROM scan_issues GROUP BY scan_id"
+                ") i ON i.scan_id = s.id" + where +
+                " GROUP BY date(s.start_time) ORDER BY day ASC",
+                params
+            ).fetchall()
+    
+            backup_where = " WHERE date(start_time) >= ?" if cutoff else ""
+            backup_summary = conn.execute(
+                "SELECT COUNT(*) AS runs, COALESCE(SUM(copied_count), 0) AS copied, "
+                "COALESCE(SUM(skipped_count), 0) AS skipped, "
+                "COALESCE(SUM(error_count), 0) AS errors "
+                "FROM backup_runs" + backup_where,
+                params
+            ).fetchone()
+            verified_backups = conn.execute("SELECT COUNT(*) FROM backup_manifest").fetchone()[0]
+            action_count = conn.execute(
+                "SELECT COUNT(*) FROM file_actions" +
+                (" WHERE date(created_at) >= ?" if cutoff else ""),
+                params
+            ).fetchone()[0]
+        finally:
+            conn.close()
+    
+        total_library = sum(library.values())
+        return jsonify({
+            "days": days,
+            "cutoff": cutoff,
+            "summary": {
+                "scan_runs": scan_summary["runs"] or 0,
+                "completed_scans": scan_summary["completed"] or 0,
+                "scanned": scan_summary["scanned"] or 0,
+                "copied": scan_summary["copied"] or 0,
+                "corrupt": scan_summary["corrupt"] or 0,
+                "missing": scan_summary["missing"] or 0,
+                "duration_seconds": round(scan_summary["duration"] or 0, 1),
+                "backup_runs": backup_summary["runs"] or 0,
+                "backup_copied": backup_summary["copied"] or 0,
+                "backup_skipped": backup_summary["skipped"] or 0,
+                "backup_errors": backup_summary["errors"] or 0,
+                "verified_backups": verified_backups,
+                "file_actions": action_count
+            },
+            "library": {
+                "total": total_library,
+                "ok": library.get("OK", 0),
+                "corrupt": library.get("CORRUPT", 0),
+                "missing": library.get("MISSING", 0),
+                "quarantined": library.get("QUARANTINED", 0),
+                "other": sum(value for status, value in library.items()
+                             if status not in ("OK", "CORRUPT", "MISSING", "QUARANTINED"))
+            },
+            "daily": [{
+                "day": row["day"],
+                "runs": row["runs"] or 0,
+                "scanned": row["scanned"] or 0,
+                "copied": row["copied"] or 0,
+                "corrupt": row["corrupt"] or 0,
+                "missing": row["missing"] or 0,
+                "duration_seconds": round(row["duration"] or 0, 1)
+            } for row in daily]
+        })
+    
+    
+    @app.route('/api/statistics/export.csv')
+    def export_statistics_csv():
+        """Exporta el resumen diario del periodo seleccionado a CSV."""
+        response = api_statistics()
+        if isinstance(response, tuple):
+            return response
+        data = response.get_json()
+        output = io.StringIO()
+        writer = csv.writer(output, delimiter=';')
+        writer.writerow(['Fecha', 'Ejecuciones', 'Fotos examinadas', 'Copiadas', 'Corruptas registradas', 'Faltantes', 'Duración (segundos)'])
+        for row in data.get("daily", []):
+            writer.writerow([row["day"], row["runs"], row["scanned"], row["copied"],
+                             row["corrupt"], row["missing"], row["duration_seconds"]])
+        return Response(
+            '\ufeff' + output.getvalue(),
+            mimetype='text/csv; charset=utf-8',
+            headers={'Content-Disposition': 'attachment; filename=estadisticas_fototeca.csv'}
+        )
+    
+    
+    @app.route('/api/duplicates')
+    def api_duplicates():
+        """Busca duplicados exactos por CRC32 y tamaño, sin análisis visual."""
+        conn = connect_db(DB_PATH)
+        rows = conn.execute("SELECT filepath, mtime, size, crc32 FROM photos WHERE status = 'OK' ORDER BY filepath").fetchall()
+        conn.close()
+        grouped, errors = {}, 0
+        conn = connect_db(DB_PATH)
+        try:
+            for filepath, saved_mtime, saved_size, cached_crc in rows:
+                if not is_path_in_media(filepath) or not os.path.isfile(filepath):
+                    continue
+                try:
+                    stat = os.stat(filepath)
+                    if stat.st_mtime != saved_mtime or stat.st_size != saved_size:
+                        continue
+                    crc = cached_crc or calculate_crc32(filepath)
+                    if not crc:
+                        errors += 1
+                        continue
+                    if not cached_crc:
+                        conn.execute("UPDATE photos SET crc32 = ? WHERE filepath = ? AND mtime = ? AND size = ?",
+                                     (crc, filepath, saved_mtime, saved_size))
+                    grouped.setdefault((crc, saved_size), []).append(filepath)
+                except OSError:                errors += 1
+            conn.commit()
+        finally:
+            conn.close()
+        groups = []
+        for (crc, size), paths in grouped.items():
+            if len(paths) > 1:
+                paths = sorted(paths)
+                groups.append({"crc32": crc, "size": size, "count": len(paths),
+                               "files": paths, "keep": paths[0], "candidates": paths[1:]})
+        groups.sort(key=lambda item: (-item["count"], -item["size"]))
+        return jsonify({"groups": groups, "group_count": len(groups),
+                        "duplicate_files": sum(g["count"] - 1 for g in groups),
+                        "errors": errors, "method": "CRC32+size",
+                        "read_only": is_read_only_mode()})
+    
+    
+    @app.route('/api/duplicates/export.csv')
+    def export_duplicate_candidates_csv():
+        """Exporta candidatas a eliminación sin modificar ningún archivo."""
+        data = api_duplicates().get_json()
+        output = io.StringIO()
+        writer = csv.writer(output, delimiter=';')
+        writer.writerow(['CRC32', 'Tamaño (bytes)', 'Ruta', 'Acción propuesta'])
+        for group in data.get('groups', []):
+            for filepath in group.get('candidates', []):
+                writer.writerow([group['crc32'], group['size'], filepath, 'Candidata; revisar antes de borrar'])
+        return Response(
+            '\ufeff' + output.getvalue(),
+            mimetype='text/csv; charset=utf-8',
+            headers={'Content-Disposition': 'attachment; filename=candidatas_duplicados.csv'}
+        )
+    
+    
+    @app.route('/api/duplicates/delete', methods=['POST'])
+    def delete_duplicate_candidates():
+        """Elimina únicamente duplicados seleccionados y registra el borrado intencionado."""
+        if is_read_only_mode():
+            return jsonify({"result": "read_only_mode"}), 403
+        data = request.get_json(silent=True) or {}
+        if data.get('confirmed') is not True:
+            return jsonify({"result": "confirmation_required"}), 400
+        selected = data.get('paths')
+        if not isinstance(selected, list) or not selected:
+            return jsonify({"result": "no_selection"}), 400
+        if any(not isinstance(path, str) or not path or not is_path_in_media(path) for path in selected):
+            return jsonify({"result": "invalid_path"}), 400
+        if len(set(selected)) != len(selected):
+            return jsonify({"result": "duplicate_selection"}), 400
+    
+        duplicate_data = api_duplicates().get_json()
+        group_by_path = {}
+        for group in duplicate_data.get('groups', []):
+            for path in group['files']:
+                group_by_path[path] = group
+        if any(path not in group_by_path for path in selected):
+            return jsonify({"result": "not_a_current_duplicate"}), 409
+    
+        selected_set = set(selected)
+        for group in duplicate_data.get('groups', []):
+            selected_in_group = selected_set.intersection(group['files'])
+            if selected_in_group and len(selected_in_group) >= len(group['files']):
+                return jsonify({"result": "must_keep_one_per_group", "group": group['files']}), 400
+    
+        conn = connect_db(DB_PATH)
+        deleted, failures = [], []
+        try:
+            for filepath in selected:
+                # Revalidar existencia justo antes del borrado.
+                if not is_path_in_media(filepath) or not os.path.isfile(filepath):
+                    failures.append({"path": filepath, "reason": "file_not_found"})
+                    continue
+                try:
+                    os.remove(filepath)
+                    conn.execute(
+                        "UPDATE photos SET status = 'MISSING_DELETED', error = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
+                        ("Duplicado eliminado intencionadamente desde la herramienta de duplicados", filepath)
+                    )
+                    conn.execute(
+                        "INSERT INTO file_actions (action, original_path, resulting_path, detail) VALUES (?, ?, ?, ?)",
+                        ("duplicate_delete", filepath, None, "Borrado intencionado confirmado desde la comprobación de duplicados")
+                    )
+                    deleted.append(filepath)
+                except OSError as exc:
+                    failures.append({"path": filepath, "reason": str(exc)})
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return jsonify({"result": "success" if not failures else "partial",
+                        "deleted": deleted, "failures": failures})
