@@ -41,7 +41,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     if not force and enabled != 'true':
         report(False, "Backup deshabilitado")
         return
-    if not force and get_config_func('backup_after_scan') != 'true':
+    if not force and get_config_func('backup_after_scan') == 'false':
         report(False, "Backup automático desactivado")
         return
 
