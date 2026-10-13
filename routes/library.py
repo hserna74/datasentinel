@@ -210,27 +210,40 @@ def register_library_routes(app, core):
         rows = conn.execute("SELECT filepath, mtime, size, crc32 FROM photos WHERE status = 'OK' ORDER BY filepath").fetchall()
         conn.close()
         grouped, errors = {}, 0
-        conn = connect_db(DB_PATH)
-        try:
-            for filepath, saved_mtime, saved_size, cached_crc in rows:
-                if not is_path_in_media(filepath) or not os.path.isfile(filepath):
+        # Do not keep a SQLite connection open while reading and hashing files.
+        # CRC calculation can take a long time on a NAS; writing each cache entry
+        # inside that loop holds SQLite's single-writer lock for the whole scan.
+        crc_updates = []
+        for filepath, saved_mtime, saved_size, cached_crc in rows:
+            if not is_path_in_media(filepath) or not os.path.isfile(filepath):
+                continue
+            try:
+                stat = os.stat(filepath)
+                if stat.st_mtime != saved_mtime or stat.st_size != saved_size:
                     continue
-                try:
-                    stat = os.stat(filepath)
-                    if stat.st_mtime != saved_mtime or stat.st_size != saved_size:
-                        continue
-                    crc = cached_crc or calculate_crc32(filepath)
-                    if not crc:
-                        errors += 1
-                        continue
-                    if not cached_crc:
-                        conn.execute("UPDATE photos SET crc32 = ? WHERE filepath = ? AND mtime = ? AND size = ?",
-                                     (crc, filepath, saved_mtime, saved_size))
-                    grouped.setdefault((crc, saved_size), []).append(filepath)
-                except OSError:                errors += 1
-            conn.commit()
-        finally:
-            conn.close()
+                crc = cached_crc or calculate_crc32(filepath)
+                if not crc:
+                    errors += 1
+                    continue
+                if not cached_crc:
+                    crc_updates.append((crc, filepath, saved_mtime, saved_size))
+                grouped.setdefault((crc, saved_size), []).append(filepath)
+            except OSError:
+                errors += 1
+
+        # Persist cached CRCs only after all filesystem I/O has finished, using
+        # one short transaction. The mtime/size predicates avoid caching a hash
+        # if a file's database metadata changed while the scan was running.
+        if crc_updates:
+            conn = connect_db(DB_PATH)
+            try:
+                conn.executemany(
+                    "UPDATE photos SET crc32 = ? WHERE filepath = ? AND mtime = ? AND size = ?",
+                    crc_updates,
+                )
+                conn.commit()
+            finally:
+                conn.close()
         groups = []
         for (crc, size), paths in grouped.items():
             if len(paths) > 1:
