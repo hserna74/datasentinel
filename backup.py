@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import zlib
 import logging
+from database import connect_db
 
 logger = logging.getLogger(__name__)
 from datetime import datetime
@@ -62,14 +63,13 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
         return
 
     init_db_func()
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     c = conn.cursor()
     # Seleccionar únicamente archivos marcados estrictamente como 'OK' tras la comprobación
     c.execute("SELECT filepath FROM photos WHERE status = 'OK'")
     healthy_photos = [row[0] for row in c.fetchall()]
     conn.close()
-    manifest_conn = sqlite3.connect(db_path)
-
+    
     media_root = os.path.realpath(media_dir)
     copied_count = 0
     skipped_count = 0
@@ -166,11 +166,13 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                         pass
 
             if verified_crc:
-                manifest_conn.execute(
-                    "INSERT OR REPLACE INTO backup_manifest (filepath, backup_path, crc32, size, verified_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
-                    (src_path, dest_path, verified_crc, os.path.getsize(src_path))
-                )
-                manifest_conn.commit()
+                # Keep SQLite write transactions short: file I/O and CRC verification
+                # have already completed before this connection is opened.
+                with connect_db(db_path) as manifest_conn:
+                    manifest_conn.execute(
+                        "INSERT OR REPLACE INTO backup_manifest (filepath, backup_path, crc32, size, verified_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                        (src_path, dest_path, verified_crc, os.path.getsize(src_path))
+                    )
         except Exception as e:
             error_count += 1
             logger.error("Error al copiar/verificar %s: %s", src_path, e)
@@ -181,7 +183,6 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
             report(True, "Copiando y verificando", filename, processed_count,
                    total_count, copied_count, skipped_count, error_count)
 
-    manifest_conn.close()
     if cancel_event is not None and cancel_event.is_set():
         cancelled = True
     final_step = "Backup cancelado por el usuario" if cancelled else "Backup finalizado"
