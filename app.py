@@ -492,8 +492,12 @@ def scan_photos():
         has_issues=bool(corrupt_in_this_scan or missing_count or backup_errors or backup_run_state == "ERROR"),
     )
 
-# Inicializar Base de Datos y limpiar estados colgados anteriores
+# Inicializar la base de datos y las tablas de verificación antes de registrar rutas.
 init_db()
+from backup_verification import ensure_verification_tables
+ensure_verification_tables(DB_PATH)
+with connect_db(DB_PATH) as conn:
+    conn.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_verify_interval_hours', '168')")
 cleanup_orphaned_scans()
 
 # Programador
