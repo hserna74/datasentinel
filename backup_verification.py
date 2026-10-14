@@ -122,8 +122,7 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None):
             status["percent"] = round(status["processed"] * 100 / len(rows)) if rows else 100
             status["step"] = os.path.basename(backup_path)
             with connect_db(db_path) as conn:
-                if issue_status:
-                    conn.execute("INSERT INTO backup_verification_issues (run_id, filepath, backup_path, status, expected_crc32, actual_crc32, detail) VALUES (?, ?, ?, ?, ?, ?, ?)", (run_id, filepath, backup_path, issue_status, expected_crc, actual_crc, detail))
+                conn.execute("INSERT INTO backup_verification_issues (run_id, filepath, backup_path, status, expected_crc32, actual_crc32, detail) VALUES (?, ?, ?, ?, ?, ?, ?)", (run_id, filepath, backup_path, issue_status or "OK", expected_crc, actual_crc, detail))
                 conn.execute("UPDATE backup_verification_runs SET verified_count = ?, missing_count = ?, mismatch_count = ?, error_count = ?, detail = ? WHERE id = ?", (status["verified"], status["missing"], status["mismatched"], status["errors"], "Verificación en curso", run_id))
             verification_status.update(status)
             if progress_callback:
