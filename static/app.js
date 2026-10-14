@@ -1,3 +1,4 @@
+const UI_LANGUAGE = document.documentElement.lang || 'es';
 
         function showSection(section, button) {
             if (section === 'statistics') loadStatistics();
@@ -804,11 +805,45 @@
             .catch(() => alert(T.serverCommunicationError));
         }
 
+
+function refreshBackupPage() {
+    fetch('/api/status').then(r => r.json()).then(data => {
+        const backup = data.backup || {};
+        const scanRunning = !!data.is_running;
+        const backupRunning = !!backup.is_running;
+        const startButton = document.getElementById('btn-backup-start');
+        const cancelButton = document.getElementById('btn-backup-cancel');
+        const badge = document.getElementById('backup-status-badge');
+        const statusText = document.getElementById('backup-status-text');
+        if (!startButton || !cancelButton || !badge || !statusText) return;
+        startButton.disabled = scanRunning || backupRunning;
+        cancelButton.style.display = backupRunning ? 'inline-block' : 'none';
+        badge.className = backupRunning ? 'badge badge-running' : 'badge badge-idle';
+        badge.textContent = backupRunning ? (UI_LANGUAGE === 'en' ? 'Running' : 'En ejecución') : (UI_LANGUAGE === 'en' ? 'Ready' : 'Preparado');
+        statusText.textContent = translateStep(backup.step || (UI_LANGUAGE === 'en' ? 'Waiting for backup' : 'Esperando backup'));
+        const percent = Math.max(0, Math.min(100, Number(backup.percent || 0)));
+        const progress = document.getElementById('backup-progress');
+        const fill = document.getElementById('backup-progress-fill');
+        if (progress) progress.setAttribute('aria-valuenow', String(percent));
+        if (fill) fill.style.width = percent + '%';
+        const caption = document.getElementById('backup-progress-caption');
+        if (caption) caption.textContent = percent + '%';
+        const current = document.getElementById('backup-current-file');
+        if (current) current.textContent = backup.current_file || '';
+        [['backup-copied',backup.copied],['backup-skipped',backup.skipped],['backup-errors',backup.errors]].forEach(([id,value]) => {
+            const el = document.getElementById(id); if (el) el.textContent = value ?? 0;
+        });
+    }).catch(() => {
+        const statusText = document.getElementById('backup-status-text');
+        if (statusText) statusText.textContent = UI_LANGUAGE === 'en' ? 'Could not retrieve backup status.' : 'No se pudo consultar el estado del backup.';
+    });
+}
+
 document.addEventListener('DOMContentLoaded', function () {
     const page = document.body.dataset.page;
     if (page === 'integrity') { setInterval(updateStatus, 2000); setInterval(loadHealth, 30000); updateStatus(); loadHealth(); }
     if (page === 'statistics') loadStatistics();
     if (page === 'logs') loadLogs();
     if (page === 'settings') { loadConfig(); loadVerificationSchedule(); }
-    if (page === 'backup') { setInterval(updateStatus, 2000); updateStatus(); }
+    if (page === 'backup') { setInterval(refreshBackupPage, 2000); refreshBackupPage(); }
 });
