@@ -12,7 +12,7 @@ def register_backup_verification_routes(app, core):
     render_template = core.render_template
     scheduler = core.scheduler
     from backup_verification import (
-        run_backup_verification, verification_status, verification_lock,
+        run_backup_verification, verification_status, verification_lock, verification_cancel_event,
     )
 
     def run_scheduled_verification():
@@ -66,6 +66,12 @@ def register_backup_verification_routes(app, core):
                          args=(DB_PATH, get_config), daemon=True).start()
         return jsonify({"result": "started"})
 
+    @app.route("/api/backup-verification/stop", methods=["POST"])
+    def backup_verification_stop():
+        if not verification_lock.locked() or not verification_status.get("is_running"):
+            return jsonify({"result": "not_running"}), 409
+        verification_cancel_event.set()
+        return jsonify({"result": "cancellation_requested"})
     @app.route("/api/backup-verification/config", methods=["GET", "POST"])
     def backup_verification_config():
         if request.method == "POST":
