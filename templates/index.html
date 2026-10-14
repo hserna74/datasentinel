@@ -2,7 +2,7 @@
 <html lang="{{ ui_language }}">
 <head>
     <meta charset="UTF-8">
-    <title>{% if ui_language == 'en' %}Synology Photo Integrity Checker Pro{% else %}Verificador de integridad de fotos Synology Pro{% endif %}</title>
+    <title>{% if ui_language == 'en' %}DataSentinel{% else %}DataSentinel{% endif %}</title>
     <style>
         body { font-family: system-ui, -apple-system, sans-serif; background: #f0f2f5; margin: 0; padding: 20px; color: #1c1e21; }
         .container { max-width: 1200px; margin: 0 auto; }
@@ -251,8 +251,8 @@
         <div class="app-shell">
             <aside class="sidebar" aria-label="{% if ui_language == 'en' %}Main navigation{% else %}Navegación principal{% endif %}">
                 <div class="sidebar-brand">
-                    <strong>Synology Photo Checker</strong>
-                    <span>{% if ui_language == 'en' %}Photo library tools{% else %}Herramientas de fototeca{% endif %}</span>
+                    <strong>DataSentinel</strong>
+                    <span>{% if ui_language == 'en' %}Data integrity and availability{% else %}Integridad y disponibilidad de datos{% endif %}</span>
                 </div>
                 <div class="sidebar-label">{% if ui_language == 'en' %}Workspace{% else %}Espacio de trabajo{% endif %}</div>
                 <nav class="sidebar-nav">
@@ -278,13 +278,13 @@
                 </nav>
             </aside>
             <main class="main-content">
-        <h1>{% if ui_language == 'en' %}Synology Photo Library Checker (Pro){% else %}Verificador de la fototeca Synology (Pro){% endif %}</h1>
-        <p class="page-intro">{% if ui_language == 'en' %}Monitor library integrity, find exact duplicates and manage your settings.{% else %}Comprueba la integridad de la fototeca, encuentra duplicados exactos y gestiona la configuración.{% endif %}</p>
+        <h1>{% if ui_language == 'en' %}DataSentinel — Data Integrity{% else %}DataSentinel — Integridad de datos{% endif %}</h1>
+        <p class="page-intro">{% if ui_language == 'en' %}Verify file integrity, find exact duplicates and manage your settings.{% else %}Verifica la integridad de los archivos, encuentra duplicados exactos y gestiona la configuración.{% endif %}</p>
         <div class="card view-card" data-view="integrity" id="health-card">
             <div class="status-header">
                 <div>
-                    <h2>{% if ui_language == 'en' %}Photo library health{% else %}Salud de la fototeca{% endif %}</h2>
-                    <div id="health-summary">{% if ui_language == 'en' %}Loading library health...{% else %}Cargando estado de la fototeca...{% endif %}</div>
+                    <h2>{% if ui_language == 'en' %}Data integrity status{% else %}Estado de integridad de los datos{% endif %}</h2>
+                    <div id="health-summary">{% if ui_language == 'en' %}Loading data integrity status...{% else %}Cargando el estado de integridad de los datos...{% endif %}</div>
                     <div id="health-storage" style="font-size:0.9em;color:#666;margin-top:6px;"></div>
                 </div>
             </div>
@@ -390,7 +390,7 @@
         <div class="card view-card" data-view="statistics" id="statistics-card" hidden>
             <div class="status-header">
                 <div>
-                    <h2>{% if ui_language == 'en' %}Photo library statistics{% else %}Estadísticas de la fototeca{% endif %}</h2>
+                    <h2>{% if ui_language == 'en' %}File integrity statistics{% else %}Estadísticas de integridad de archivos{% endif %}</h2>
                     <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Historical scan, backup and integrity metrics. Issue totals reflect records saved for each scan.{% else %}Métricas históricas de escaneos, copias e integridad. Las incidencias se calculan a partir del registro de cada ejecución.{% endif %}</p>
                 </div>
             </div>
@@ -421,7 +421,7 @@
                     <div id="stats-daily" class="stats-bars"></div>
                 </section>
                 <section class="stats-panel">
-                    <h3>{% if ui_language == 'en' %}Current library health{% else %}Estado actual de la fototeca{% endif %}</h3>
+                    <h3>{% if ui_language == 'en' %}Current data status{% else %}Estado actual de los datos{% endif %}</h3>
                     <div id="stats-library" class="stats-library-list"></div>
                 </section>
             </div>
