@@ -30,7 +30,7 @@ def register_backup_verification_routes(app, core):
 
     @app.route("/backup-verification")
     def backup_verification_page():
-        return render_template("backup_verification.html")
+        return render_template("backup_verification.html", active_page='backup-verification')
 
     @app.route("/api/backup-verification/status")
     def backup_verification_api_status():
