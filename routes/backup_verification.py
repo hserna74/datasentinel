@@ -12,13 +12,8 @@ def register_backup_verification_routes(app, core):
     render_template = core.render_template
     scheduler = core.scheduler
     from backup_verification import (
-        ensure_verification_tables, run_backup_verification,
-        verification_status, verification_lock,
+        run_backup_verification, verification_status, verification_lock,
     )
-
-    ensure_verification_tables(DB_PATH)
-    with connect_db(DB_PATH) as conn:
-        conn.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_verify_interval_hours', '168')")
 
     def run_scheduled_verification():
         if get_config("backup_enabled") == "true":
