@@ -3,29 +3,64 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% if ui_language == 'en' %}Backup verification{% else %}Verificación de copias{% endif %}</title>
+<title>{% if ui_language == 'en' %}Backup integrity verification{% else %}Verificación de integridad de copias{% endif %} · Synology Photo Checker</title>
 <style>
-body{font-family:system-ui,sans-serif;background:#f0f2f5;color:#1c1e21;margin:0;padding:24px}.container{max-width:1200px;margin:auto}.card{background:#fff;border-radius:10px;padding:20px;margin-bottom:18px;box-shadow:0 1px 3px #0001}h1,h2{color:#2c3e50}button,a{display:inline-block;background:#1976d2;color:white;padding:10px 14px;border:0;border-radius:6px;text-decoration:none;cursor:pointer;font-weight:600}a{background:#52617a}.muted{color:#667085}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.stat{padding:14px;background:#f8f9fa;border-radius:8px}.stat strong{display:block;font-size:1.5rem}table{width:100%;border-collapse:collapse;overflow-wrap:anywhere}th,td{text-align:left;padding:10px;border-bottom:1px solid #e5e7eb}th{background:#f8f9fa}.danger{color:#b42318}.warning{color:#b54708}input{padding:8px;width:90px}#issues{overflow:auto} @media(max-width:700px){body{padding:10px}table{font-size:13px}}
-</style></head><body><main class="container">
-<div class="card"><a href="/">← {% if ui_language == 'en' %}Back to Photo Checker{% else %}Volver a Photo Checker{% endif %}</a>
+:root{--surface:#fff;--surface-soft:#f4f6fb;--line:#e3e8f2;--ink:#172033;--muted:#667085;--brand:#315ee8;--brand-soft:#edf2ff;--brand-dark:#2448b8;--radius:16px;--shadow:0 8px 24px #1720330a}
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f6f8fc;color:var(--ink);margin:0;padding:24px}
+.container{max-width:1500px;margin:auto}.app-shell{display:grid;grid-template-columns:250px minmax(0,1fr);gap:24px;align-items:start}
+.sidebar{position:sticky;top:24px;padding:20px 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);min-height:calc(100vh - 48px)}
+.sidebar-brand{padding:4px 10px 22px;margin-bottom:12px;border-bottom:1px solid var(--line)}.sidebar-brand strong{display:block;font-size:1rem;letter-spacing:-.02em}.sidebar-brand span{display:block;color:var(--muted);font-size:.78rem;margin-top:4px}
+.sidebar-label{padding:0 10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-size:.68rem;font-weight:800;margin:16px 0 8px}.sidebar-nav{display:grid;gap:6px}
+.nav-item{display:flex;align-items:center;gap:12px;width:100%;padding:12px 11px;border:1px solid transparent;background:transparent;color:#52617a;text-align:left;font-weight:650;border-radius:11px;text-decoration:none;font-size:.94rem}
+.nav-item:hover{background:var(--surface-soft);color:var(--ink)}.nav-item[aria-current=page]{color:var(--brand-dark);background:var(--brand-soft);border-color:#dce5ff}.nav-icon{width:20px;text-align:center}
+.main-content{min-width:0}.page-intro{color:var(--muted);margin-top:-8px;margin-bottom:22px}.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:22px;margin-bottom:18px;box-shadow:var(--shadow)}h1,h2{color:var(--ink);letter-spacing:-.025em}h1{font-size:1.8rem;margin-top:0}h2{font-size:1.2rem;margin-top:0}
+button{display:inline-block;background:var(--brand);color:white;padding:10px 14px;border:0;border-radius:9px;cursor:pointer;font-weight:650}button:disabled{opacity:.45;cursor:not-allowed}.muted{color:var(--muted)}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}.stat{padding:14px;background:var(--surface-soft);border:1px solid var(--line);border-radius:12px}.stat strong{display:block;font-size:1.5rem;margin-top:4px}
+table{width:100%;border-collapse:collapse;overflow-wrap:anywhere}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line);vertical-align:top}th{background:var(--surface-soft);font-size:.85rem}#issues{overflow:auto}#progress-track{height:12px;background:#e5e7eb;border-radius:8px;overflow:hidden;margin-top:14px}#progress-fill{height:100%;width:0;background:var(--brand);transition:width .2s}
+@media(max-width:900px){body{padding:14px}.app-shell{grid-template-columns:1fr;gap:14px}.sidebar{position:static;min-height:0;padding:14px}.sidebar-brand{padding:2px 6px 12px;margin-bottom:8px}.sidebar-label{margin:10px 6px 6px}.sidebar-nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.nav-item{padding:10px 8px;font-size:.83rem}.card{padding:16px}}
+@media(max-width:520px){.sidebar-nav{grid-template-columns:1fr 1fr}.nav-item{gap:7px}.main-content h1{font-size:1.45rem}table{font-size:13px}th,td{padding:7px}}
+</style>
+</head>
+<body>
+<div class="container"><div class="app-shell">
+<aside class="sidebar" aria-label="{% if ui_language == 'en' %}Main navigation{% else %}Navegación principal{% endif %}">
+  <div class="sidebar-brand"><strong>Synology Photo Checker</strong><span>{% if ui_language == 'en' %}Photo library tools{% else %}Herramientas de fototeca{% endif %}</span></div>
+  <div class="sidebar-label">{% if ui_language == 'en' %}Workspace{% else %}Espacio de trabajo{% endif %}</div>
+  <nav class="sidebar-nav">
+    <a class="nav-item" href="/?section=integrity"><span class="nav-icon" aria-hidden="true">✓</span><span>{% if ui_language == 'en' %}Integrity check{% else %}Comprobar integridad{% endif %}</span></a>
+    <a class="nav-item" href="/?section=duplicates"><span class="nav-icon" aria-hidden="true">⧉</span><span>{% if ui_language == 'en' %}Duplicate check{% else %}Comprobar duplicados{% endif %}</span></a>
+    <a class="nav-item" href="/?section=statistics"><span class="nav-icon" aria-hidden="true">▥</span><span>{% if ui_language == 'en' %}Statistics{% else %}Estadísticas{% endif %}</span></a>
+    <a class="nav-item" href="/?section=logs"><span class="nav-icon" aria-hidden="true">≡</span><span>{% if ui_language == 'en' %}Activity log{% else %}Registro de actividad{% endif %}</span></a>
+    <a class="nav-item" href="/?section=backup"><span class="nav-icon" aria-hidden="true">↻</span><span>{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %}</span></a>
+    <a class="nav-item" href="/backup-verification" aria-current="page"><span class="nav-icon" aria-hidden="true">✓</span><span>{% if ui_language == 'en' %}Verify backup integrity{% else %}Verificar integridad{% endif %}</span></a>
+    <a class="nav-item" href="/?section=settings"><span class="nav-icon" aria-hidden="true">⚙</span><span>{% if ui_language == 'en' %}Settings{% else %}Configuración{% endif %}</span></a>
+  </nav>
+</aside>
+<main class="main-content">
 <h1>{% if ui_language == 'en' %}Backup integrity verification{% else %}Verificación de integridad de copias{% endif %}</h1>
-<p class="muted">{% if ui_language == 'en' %}Read-only check against the stored CRC32 manifest. Files and manifest are never repaired or modified.{% else %}Comprobación de solo lectura contra los CRC32 guardados. No se reparan ni modifican los archivos ni el manifiesto.{% endif %}</p>
-<button id="start" onclick="startCheck()">{% if ui_language == 'en' %}Verify now{% else %}Verificar ahora{% endif %}</button>
-<button id="stop" onclick="stopCheck()" disabled style="background:#b42318">{% if ui_language == 'en' %}Stop verification{% else %}Parar comprobación{% endif %}</button>
-<span id="state" aria-live="polite">—</span>
-<div style="height:12px;background:#e5e7eb;border-radius:8px;overflow:hidden;margin-top:14px"><div id="progress-fill" style="height:100%;width:0;background:#1976d2;transition:width .2s"></div></div>
-<p id="progress-text" class="muted">0 / 0 (0%)</p></div>
-<div class="card"><h2>{% if ui_language == 'en' %}Scheduled verification{% else %}Verificación programada{% endif %}</h2>
-<label>{% if ui_language == 'en' %}Interval (hours):{% else %}Intervalo (horas):{% endif %} <input id="interval" type="number" min="1" max="8760" value="168"></label>
-<button onclick="saveConfig()">{% if ui_language == 'en' %}Save schedule{% else %}Guardar programación{% endif %}</button><span id="configMessage"></span>
-<p class="muted">{% if ui_language == 'en' %}Default: weekly. Scheduled runs occur only while backups are enabled.{% else %}Por defecto: semanal. La tarea programada se ejecuta únicamente si las copias de seguridad están habilitadas.{% endif %}</p></div>
+<p class="page-intro">{% if ui_language == 'en' %}Read-only check against the stored CRC32 manifest. Files and manifest are never repaired or modified.{% else %}Comprobación de solo lectura contra los CRC32 guardados. No se reparan ni modifican los archivos ni el manifiesto.{% endif %}</p>
+<div class="card">
+  <button id="start" onclick="startCheck()">{% if ui_language == 'en' %}Verify now{% else %}Verificar ahora{% endif %}</button>
+  <button id="stop" onclick="stopCheck()" disabled style="background:#b42318">{% if ui_language == 'en' %}Stop verification{% else %}Parar comprobación{% endif %}</button>
+  <span id="state" class="muted" aria-live="polite">—</span>
+  <div id="progress-track" role="progressbar" aria-label="{% if ui_language == 'en' %}Verification progress{% else %}Progreso de verificación{% endif %}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
+  <p id="progress-text" class="muted">0 / 0 (0%)</p>
+</div>
 <div class="card"><h2>{% if ui_language == 'en' %}Latest result{% else %}Último resultado{% endif %}</h2>
-<div class="stats"><div class="stat">{% if ui_language == 'en' %}Verified{% else %}Correctas{% endif %}<strong id="verified">—</strong></div><div class="stat">Ausentes<strong id="missing">—</strong></div><div class="stat">CRC distinto<strong id="mismatch">—</strong></div><div class="stat">{% if ui_language == 'en' %}Errors{% else %}Errores{% endif %}<strong id="errors">—</strong></div></div><p id="summary" class="muted"></p></div>
-<div class="card" id="issues"><h2>{% if ui_language == 'en' %}Verification results{% else %}Resultados de la comprobación{% endif %}</h2><table><thead><tr><th>Estado</th><th>Original</th><th>Copia</th><th>CRC esperado</th><th>CRC actual</th><th>Detalle</th></tr></thead><tbody id="rows"><tr><td colspan="6">—</td></tr></tbody></table></div>
-</main><script>
-async function refresh(){try{const r=await fetch('/api/backup-verification/status');const d=await r.json();const c=d.current||{},l=d.latest||{};document.getElementById('state').textContent=c.is_running?(c.step+' ('+c.percent+'%)'):(c.step||'En reposo');document.getElementById('start').disabled=!!c.is_running;document.getElementById('stop').disabled=!c.is_running;document.getElementById('verified').textContent=c.is_running?c.verified:(l.verified_count??'—');document.getElementById('missing').textContent=c.is_running?c.missing:(l.missing_count??'—');document.getElementById('mismatch').textContent=c.is_running?c.mismatched:(l.mismatch_count??'—');document.getElementById('errors').textContent=c.is_running?c.errors:(l.error_count??'—');document.getElementById('progress-fill').style.width=(c.percent||0)+'%';document.getElementById('progress-text').textContent=(c.processed||0)+' / '+(c.total||0)+' ('+(c.percent||0)+'%)';document.getElementById('summary').textContent=l.id?('Ejecución #'+l.id+' · '+l.status+' · '+(l.end_time||l.start_time||'')+' · '+(l.detail||'')):'Todavía no hay verificaciones registradas.';const body=document.getElementById('rows');body.replaceChildren();for(const i of d.issues||[]){const tr=document.createElement('tr');[i.status,i.filepath,i.backup_path,i.expected_crc32,i.actual_crc32,i.detail].forEach(v=>{const td=document.createElement('td');td.textContent=v||'—';tr.appendChild(td)});body.appendChild(tr)}if(!body.children.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=6;td.textContent='Todavía no hay resultados para esta verificación.';tr.appendChild(td);body.appendChild(tr)}}catch(e){document.getElementById('state').textContent='Error consultando estado'}}
+  <div class="stats">
+    <div class="stat">{% if ui_language == 'en' %}Verified{% else %}Correctas{% endif %}<strong id="verified">—</strong></div>
+    <div class="stat">{% if ui_language == 'en' %}Missing{% else %}Ausentes{% endif %}<strong id="missing">—</strong></div>
+    <div class="stat">{% if ui_language == 'en' %}CRC mismatch{% else %}CRC distinto{% endif %}<strong id="mismatch">—</strong></div>
+    <div class="stat">{% if ui_language == 'en' %}Errors{% else %}Errores{% endif %}<strong id="errors">—</strong></div>
+  </div><p id="summary" class="muted"></p>
+</div>
+<div class="card" id="issues"><h2>{% if ui_language == 'en' %}Verification results{% else %}Resultados de la comprobación{% endif %}</h2>
+  <table><thead><tr><th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th><th>{% if ui_language == 'en' %}Original{% else %}Original{% endif %}</th><th>{% if ui_language == 'en' %}Backup copy{% else %}Copia{% endif %}</th><th>{% if ui_language == 'en' %}Expected CRC{% else %}CRC esperado{% endif %}</th><th>{% if ui_language == 'en' %}Actual CRC{% else %}CRC actual{% endif %}</th><th>{% if ui_language == 'en' %}Details{% else %}Detalle{% endif %}</th></tr></thead><tbody id="rows"><tr><td colspan="6">—</td></tr></tbody></table>
+</div>
+</main></div></div>
+<script>
+async function refresh(){try{const r=await fetch('/api/backup-verification/status');const d=await r.json();const c=d.current||{},l=d.latest||{};document.getElementById('state').textContent=c.is_running?(c.step+' ('+c.percent+'%)'):(c.step||'En reposo');document.getElementById('start').disabled=!!c.is_running;document.getElementById('stop').disabled=!c.is_running;document.getElementById('verified').textContent=c.is_running?c.verified:(l.verified_count??'—');document.getElementById('missing').textContent=c.is_running?c.missing:(l.missing_count??'—');document.getElementById('mismatch').textContent=c.is_running?c.mismatched:(l.mismatch_count??'—');document.getElementById('errors').textContent=c.is_running?c.errors:(l.error_count??'—');document.getElementById('progress-fill').style.width=(c.percent||0)+'%';document.getElementById('progress-track').setAttribute('aria-valuenow',c.percent||0);document.getElementById('progress-text').textContent=(c.processed||0)+' / '+(c.total||0)+' ('+(c.percent||0)+'%)';document.getElementById('summary').textContent=l.id?('Ejecución #'+l.id+' · '+l.status+' · '+(l.end_time||l.start_time||'')+' · '+(l.detail||'')):'Todavía no hay verificaciones registradas.';const body=document.getElementById('rows');body.replaceChildren();for(const i of d.issues||[]){const tr=document.createElement('tr');[i.status,i.filepath,i.backup_path,i.expected_crc32,i.actual_crc32,i.detail].forEach(v=>{const td=document.createElement('td');td.textContent=v||'—';tr.appendChild(td)});body.appendChild(tr)}if(!body.children.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=6;td.textContent='Todavía no hay resultados para esta verificación.';tr.appendChild(td);body.appendChild(tr)}}catch(e){document.getElementById('state').textContent='Error consultando estado'}}
 async function startCheck(){const r=await fetch('/api/backup-verification/start',{method:'POST'});const d=await r.json();if(!r.ok)alert(d.message||d.result);refresh()}
 async function stopCheck(){const r=await fetch('/api/backup-verification/stop',{method:'POST'});const d=await r.json();if(!r.ok)alert(d.result);refresh()}
-async function saveConfig(){const r=await fetch('/api/backup-verification/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({interval_hours:Number(document.getElementById('interval').value)})});const d=await r.json();document.getElementById('configMessage').textContent=r.ok?'Guardado':' '+(d.message||'Error');}
-fetch('/api/backup-verification/config').then(r=>r.json()).then(d=>document.getElementById('interval').value=d.interval_hours).catch(()=>{});refresh();setInterval(refresh,1000);
-</script></body></html>
+refresh();setInterval(refresh,1000);
+</script>
+</body></html>
