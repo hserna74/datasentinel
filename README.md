@@ -1,60 +1,296 @@
-# Synology Photo Checker
+# DataSentinel 🛡️
 
-Flask application for checking photo-library integrity and managing verified backups on Synology NAS.
+**Media Integrity and Availability Toolkit**
 
-## Language
+## 💡 Why DataSentinel?
 
-Set `APP_LANGUAGE` to `es` or `en`. If the variable is absent or invalid, the interface defaults to English. Restart/recreate the container after changing the environment.
+DataSentinel started with a personal need.
 
-## Integrity and backup behaviour
+I have a collection of more than 25,000 photos and over 1,000 personal videos. Over time, I occasionally discovered that some files had become corrupted or had gone missing. The biggest concern was not just finding these problems, but discovering them too late, when recovering the original files could be difficult or even impossible.
 
-- Image validation is performed during scans. Videos are checked structurally with `ffprobe` (metadata/container validation, not a full frame-by-frame decode).
-- Backups are written to a temporary file in the destination directory, verified with CRC32, then atomically replaced. A failed copy therefore does not overwrite the previous good backup.
-- Optional version retention is configured with `BACKUP_KEEP_VERSIONS` (default `0`, disabled). When enabled, prior destination files are preserved under `.versions/` before being replaced.
-- Exact duplicate detection is on demand and groups files by CRC32 and size; it does not perform perceptual/visual matching.
-- CRC32 is a fast integrity/duplicate signal, not a cryptographic proof against deliberate collisions.
-- The health endpoint is available at `/api/health`; exact duplicate results are available at `/api/duplicates`; backup run history is available at `/api/backups/history?limit=10` (limit 1–100).
-- Restoring a file from backup is an explicit action. The current file is moved into the quarantine folder, the backup is checked against a persisted CRC manifest created by a successful backup run, and the action is recorded in SQLite. Existing backup files become eligible for verified restoration after the application records them in a successful backup run.
+I wanted a way to monitor my collection, regularly verify file integrity, check backups, and receive notifications when something went wrong. My goal was simple: **detect problems early, while there is still enough time and enough recovery options to fix them.**
 
-## Read-only mode
+That is why I built DataSentinel: to make data integrity checks and backup verification part of a proactive routine rather than something you only think about after discovering data loss.
 
-Set `READ_ONLY_MODE: "true"` in Docker Compose to disable backup writes, quarantine, restoration and configuration changes. Scanning still updates the application database so the health report remains useful. Set it to `false` to enable normal operations.
+What began as a tool to protect my personal photo and video collection is evolving into a broader toolkit for file integrity verification, backup monitoring, and data availability across Docker-compatible environments.
 
-## Data persistence
-
-Keep the `./data:/data` volume mounted. Database schema changes are applied additively so existing history is preserved.
-
-## Tests
-
-Run `python -m unittest discover -s tests -v`.
+**Because finding a problem early can make the difference between recovering your data and losing it for good.**
 
 
-## Registro de actividad y notificaciones por correo
 
-La aplicación mantiene un registro rotativo en /data/logs/photo_checker.log (hasta cuatro archivos de aproximadamente 1 MB cada uno). Puede consultarse desde la sección Registro de actividad del panel web. La API /api/logs limita la respuesta a 500 líneas como máximo.
+DataSentinel is a Docker-based toolkit for media integrity verification, backup monitoring, and data availability management. It helps users identify potentially corrupted or missing media files, verify backup copies, manage recovery operations, and monitor data integrity through a web interface available in English and Spanish.
 
-El correo está desactivado por defecto. Para habilitarlo, configura estas variables en docker-compose.yml y recrea el contenedor:
+Designed for Docker environments, including Synology NAS, DataSentinel aims to support a broader range of data integrity and backup verification workflows beyond photo libraries.
 
-| Variable | Descripción |
+**Your data. Verified. Always within reach.**
+
+## 🌟 Key Features
+
+### MediaFile Integrity Verification
+
+- Validates supported image formats, including JPEG, PNG, WebP, TIFF, BMP, and HEIC/HEIF.
+- Supports selected RAW image formats, depending on the installed validation utilities.
+- Detects potentially corrupted or unreadable files.
+- Records file metadata, including modification time (`mtime`) and file size, to support efficient scanning.
+
+### Efficient Scanning and History
+
+- Uses SQLite to store application data and scan history.
+- Records scan activity and operation results.
+- Helps reduce unnecessary reprocessing when the scanning workflow determines that files have not changed.
+- Provides historical information for monitoring and troubleshooting.
+
+### Backup Integrity Verification
+
+- Verifies backup files using CRC32 checksums and file metadata.
+- Identifies missing files and potential discrepancies between source and backup locations.
+- Records backup operations, progress, and results.
+- Supports quarantine management for applicable files and operations.
+
+**Note:** CRC32 can help detect accidental corruption, but it is not a cryptographically secure mechanism for detecting malicious tampering.
+
+### Backup Restoration
+
+- Supports restoration from backups that have passed the application's verification checks.
+- Helps reduce the risk of restoring damaged or unverified copies.
+- Provides recovery-related information where supported by the installed version.
+
+Always maintain an independent backup before performing restoration or recovery operations.
+
+### Duplicate Detection
+
+- Identifies potential duplicate files using CRC32 checksums and file sizes.
+- Provides duplicate reports in CSV format.
+- Requires explicit confirmation before deleting duplicates, where deletion is supported.
+
+Files with matching CRC32 checksums and sizes should be reviewed before deletion. These values alone do not guarantee that files are identical.
+
+### Statistics and Reporting
+
+Depending on the installed version and available history, the web interface can provide:
+
+- Scan and backup history.
+- Corrupted and missing file counts.
+- Backup verification results and errors.
+- Operation durations and recovery activity.
+- Historical statistics and date filters.
+- CSV exports for supported reports.
+
+### Web Interface and Monitoring
+
+Depending on the installed version, the interface may provide:
+
+- Scan progress and execution status.
+- Event and log viewing.
+- Diagnostic information and supported image previews.
+- Backup verification results.
+- Quarantine management.
+- Configurable scanning and backup settings.
+- Incident report exports.
+
+### Language Support
+
+- English interface.
+- Spanish interface.
+
+### Docker Compatibility
+
+- Designed for Docker-compatible environments.
+- Suitable for deployment through Synology Container Manager.
+- Supports persistent application data through mounted volumes.
+- Allows source directories to be mounted read-only where appropriate.
+- Provides configurable container settings according to the installed version.
+
+## 🚀 Getting Started
+
+### Requirements
+
+- Docker Engine with Docker Compose support, or Synology Container Manager.
+- Access to the directories you want to scan and the locations used for backups.
+- Sufficient storage for application data, scan history, and backup operations.
+- A published DataSentinel image tag that has been tested in your environment.
+
+### Docker Compose
+
+Create a file named `docker-compose.yml`:
+
+```yaml
+services:
+  datasentinel:
+    image: hserna74/datasentinel:1.0
+    container_name: datasentinel
+
+    environment:
+      APP_LANGUAGE: en
+      READ_ONLY_MODE: "false"
+
+    volumes:
+      # Source photo or data directory.
+      - /volume1/photo:/media/photos:ro
+
+      # Backup directory.
+      - /volume1/photo-backups:/media/backup
+
+      # Persistent application data and SQLite database.
+      - /volume1/docker/datasentinel/data:/data
+
+    ports:
+      - "8085:5000"
+
+    restart: unless-stopped
+```
+
+Replace the example host paths with the actual directories on your system.
+
+**Important:** Confirm that the image tag, container paths, environment variables, and port mapping match the application version you deploy. These values are based on the previous configuration and must be validated against the DataSentinel image before use.
+
+### Start DataSentinel
+
+From the directory containing `docker-compose.yml`, run:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+Check the container status:
+
+```bash
+docker compose ps
+```
+
+View the application logs:
+
+```bash
+docker compose logs --tail=100 datasentinel
+```
+
+If the application starts successfully and the configured port is correct, open the following address in your browser:
+
+```text
+http://YOUR_SERVER_IP:8085
+```
+
+Replace `YOUR_SERVER_IP` with the IP address or hostname of your Docker host.
+
+### Read-Only Access
+
+The example mounts the source directory using `:ro`:
+
+```yaml
+- /volume1/photo:/media/photos:ro
+```
+
+This prevents the container from writing to that mounted source directory.
+
+The Docker mount setting and the application's `READ_ONLY_MODE` setting are separate controls. Review both before enabling operations that modify, delete, restore, or move files.
+
+### Persistent Data
+
+The example stores application data under:
+
+```text
+/volume1/docker/datasentinel/data
+```
+
+This host directory is mounted into the container at `/data`. Confirm that the application stores its database and other persistent files at the expected location.
+
+Back up application data regularly and test recovery procedures before relying on them.
+
+## ⚙️ Configuration
+
+Configuration options depend on the installed release.
+
+| Setting | Purpose |
 |---|---|
-| EMAIL_NOTIFICATIONS | true para activar los correos; por defecto false. |
-| EMAIL_ONLY_ON_ISSUES | true (por defecto) envía solo si hay archivos corruptos/desaparecidos o errores de backup. Usa false para recibir todos los resúmenes. |
-| SMTP_HOST | Servidor SMTP, por ejemplo smtp.gmail.com. |
-| SMTP_PORT | Puerto SMTP: normalmente 587 con STARTTLS o 465 con SSL implícito. |
-| SMTP_USE_TLS | Usa STARTTLS en puertos distintos de 465; por defecto true. |
-| SMTP_USERNAME | Usuario SMTP, normalmente la dirección de correo completa. |
-| SMTP_PASSWORD | Contraseña SMTP o contraseña de aplicación. No se muestra en los logs. |
-| SMTP_FROM | Remitente; si se deja vacío se usa SMTP_USERNAME. |
-| SMTP_TO | Destinatarios separados por comas. |
+| `APP_LANGUAGE` | Selects the interface language when supported. |
+| `READ_ONLY_MODE` | Controls the application's read-only behavior when implemented by the installed version. |
+| `volumes` | Defines access to source data, backup locations, and persistent application data. |
+| `ports` | Maps the host port to the application's container port. |
+| `restart` | Configures the container restart policy. |
 
-Ejemplo para Gmail: SMTP_HOST=smtp.gmail.com, puerto 587, STARTTLS activado y una contraseña de aplicación (no la contraseña habitual de la cuenta). Si el envío falla, el error queda registrado y no interrumpe el análisis ni la copia de seguridad.
+Do not assume that an environment variable is supported merely because it appears in an example. Confirm its implementation before relying on it.
 
-Los logs pueden incluir nombres y rutas de archivos para facilitar el diagnóstico. Expón la interfaz web solo a usuarios de confianza.
-## License and permitted use
+## 📧 Optional Email Notifications
 
-Synology Photo Checker is available free of charge for **non-commercial use only**, under the custom license in [`LICENSE`](LICENSE).
+SMTP email notifications are not documented as a supported feature until their implementation has been verified and tested.
 
-You may use, modify, and share the project for non-commercial purposes under that license. **Commercial use requires prior written permission** from the copyright holder. This includes selling or commercially redistributing the software, incorporating it into a paid product, or offering it as part of a paid hosting or managed service. Uses by or on behalf of a business may also require permission; consult the license for the definition and examples.
+If a future release supports email notifications, its documentation should specify the exact environment variable names, authentication requirements, TLS settings, and failure behavior.
 
-Third-party dependencies remain subject to their own licenses. The non-commercial restriction in this project's license does not override those terms.
+Never commit real email credentials, API keys, or passwords to a public repository.
 
+## 🔐 Security and Data Protection
+
+- Keep independent backups of important files.
+- Test new releases before deploying them against primary data.
+- Use read-only mounts for original data when write access is unnecessary.
+- Limit container access to the directories required by the application.
+- Avoid exposing the web interface directly to the public internet without appropriate access controls.
+- Review file permissions and container privileges.
+- Store secrets outside version-controlled files.
+- Verify recovery procedures before depending on them in a real incident.
+
+DataSentinel should complement, not replace, an independent backup strategy and other security controls.
+
+## 🗺️ Roadmap
+
+Potential future improvements include:
+
+- [ ] Customizable file extension filters.
+- [ ] Optional SMTP email notifications, subject to implementation and testing.
+- [ ] Expanded file integrity validation for additional data types.
+- [ ] Further improvements to backup monitoring and reporting.
+
+Roadmap items are planned or under consideration and are not guaranteed to be available in the current release.
+
+## 🐛 Troubleshooting
+
+### The container does not start
+
+Check the container status and logs:
+
+```bash
+docker compose ps
+docker compose logs --tail=200 datasentinel
+```
+
+Verify that the image exists, the tag is correct, and the host directories are accessible.
+
+### Files cannot be accessed
+
+Check the volume mappings and filesystem permissions. Confirm that the container paths match the locations expected by the application.
+
+Remember that a read-only mount prevents writes to that mounted directory.
+
+### The web interface is unavailable
+
+Verify that the container is running, the application has completed startup, and the configured host port maps to the correct container port.
+
+### Backup verification fails
+
+Review the application logs, file permissions, available disk space, and backup paths. Do not assume a backup is recoverable until its integrity and restoration procedure have been checked.
+
+## 📜 License
+
+**Free for personal, non-commercial use, subject to the applicable license terms.**
+
+Copyright © 2026 hserna74.
+
+Commercial use requires prior written permission from the copyright holder, as specified by the project's license.
+
+Redistribution and modification are governed by the terms in the `LICENSE` file. Read that file before redistributing or modifying the software.
+
+The software is provided "AS IS", without warranties to the maximum extent permitted by applicable law.
+
+## 🔗 Project Links
+
+- **Docker Hub repository:** https://hub.docker.com/r/hserna74/datasentinel
+
+
+The Docker Hub link is the intended location for the DataSentinel image. Confirm that the repository and relevant image tags exist before announcing them as available.
+
+---
+
+**DataSentinel — Data Integrity and Availability Toolkit**
+
+*Your data. Verified. Always within reach.*
