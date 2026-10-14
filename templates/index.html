@@ -457,6 +457,14 @@
                 <label>{% if ui_language == 'en' %}Backup destination path (Docker volume):{% else %}Ruta de destino de la copia de seguridad (volumen Docker):{% endif %}</label>
                 <input type="text" id="cfg-backup-dir" value="/media/backup">
             </div>
+            <h3>{% if ui_language == 'en' %}Scheduled backup integrity verification{% else %}Verificación programada de integridad de copias{% endif %}</h3>
+            <p style="color:var(--muted);">{% if ui_language == 'en' %}Runs a read-only CRC check against the backup manifest. Scheduled checks run only while backups are enabled.{% else %}Ejecuta una comprobación CRC de solo lectura contra el manifiesto. La tarea programada se ejecuta únicamente si las copias de seguridad están habilitadas.{% endif %}</p>
+            <div class="form-group">
+                <label for="cfg-verification-interval">{% if ui_language == 'en' %}Verification interval (hours):{% else %}Intervalo de verificación (horas):{% endif %}</label>
+                <input type="number" id="cfg-verification-interval" min="1" max="8760" value="168">
+            </div>
+            <button type="button" onclick="saveVerificationSchedule()">{% if ui_language == 'en' %}Save schedule{% else %}Guardar programación{% endif %}</button>
+            <span id="cfg-verification-message" role="status" style="margin-left:10px;color:var(--muted);"></span>
             <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
         </div>
 
@@ -1238,12 +1246,53 @@
                     if (cfg.scan_interval_hours) document.getElementById('cfg-interval').value = cfg.scan_interval_hours;
                     if (cfg.webhook_url) document.getElementById('cfg-webhook').value = cfg.webhook_url;
                     if (cfg.exclude_folders) document.getElementById('cfg-exclude').value = cfg.exclude_folders;
-                    
-                    // La configuración del backup pertenece a Configuración, no a su pantalla de ejecución.
                     document.getElementById('cfg-backup-enabled').checked = (cfg.backup_enabled === 'true');
                     document.getElementById('cfg-backup-after-scan').checked = (cfg.backup_after_scan || 'true') === 'true';
                     if (cfg.backup_destination_dir) document.getElementById('cfg-backup-dir').value = cfg.backup_destination_dir;
                 });
+            loadVerificationSchedule();
+        }
+
+        function loadVerificationSchedule() {
+            fetch('/api/backup-verification/config')
+                .then(r => r.json())
+                .then(cfg => {
+                    if (cfg.interval_hours) document.getElementById('cfg-verification-interval').value = cfg.interval_hours;
+                })
+                .catch(() => {
+                    document.getElementById('cfg-verification-message').textContent = UI_LANGUAGE === 'en'
+                        ? 'Could not load schedule.'
+                        : 'No se pudo cargar la programación.';
+                });
+        }
+
+        function saveVerificationSchedule() {
+            const input = document.getElementById('cfg-verification-interval');
+            const message = document.getElementById('cfg-verification-message');
+            const hours = Number(input.value);
+            if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
+                message.textContent = UI_LANGUAGE === 'en'
+                    ? 'Enter an interval between 1 and 8760 hours.'
+                    : 'Introduce un intervalo entre 1 y 8760 horas.';
+                return;
+            }
+            message.textContent = UI_LANGUAGE === 'en' ? 'Saving…' : 'Guardando…';
+            fetch('/api/backup-verification/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ interval_hours: hours })
+            })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ ok, data }) => {
+                message.textContent = ok
+                    ? (UI_LANGUAGE === 'en' ? 'Schedule saved.' : 'Programación guardada.')
+                    : (data.message || (UI_LANGUAGE === 'en' ? 'Could not save schedule.' : 'No se pudo guardar la programación.'));
+            })
+            .catch(() => {
+                message.textContent = UI_LANGUAGE === 'en'
+                    ? 'Communication error while saving.'
+                    : 'Error de comunicación al guardar.';
+            });
         }
 
         function saveConfig() {
@@ -1274,6 +1323,11 @@
                 loadConfig();
             })
             .catch(() => alert(T.serverCommunicationError));
+        }
+
+        const requestedSection = new URLSearchParams(window.location.search).get('section');
+        if (['integrity', 'duplicates', 'statistics', 'logs', 'backup', 'settings'].includes(requestedSection)) {
+            showSection(requestedSection);
         }
 
         setInterval(updateStatus, 2000);
