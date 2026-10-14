@@ -162,6 +162,23 @@
         .stats-kpi-label { color:var(--muted); font-size:.82rem; font-weight:650; }
         .stats-kpi-value { display:block; color:var(--ink); font-size:clamp(1.35rem,2.4vw,2rem); font-weight:780; letter-spacing:-.04em; margin-top:8px; overflow-wrap:anywhere; }
         .stats-kpi-note { color:var(--muted); font-size:.78rem; margin-top:5px; }
+        .stats-insights { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:0 0 20px; }
+        .stats-insight { min-width:0; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--surface-soft); }
+        .stats-insight-title { color:var(--muted); font-size:.82rem; font-weight:650; }
+        .stats-insight-value { display:block; margin-top:8px; font-size:1.5rem; font-weight:800; letter-spacing:-.03em; overflow-wrap:anywhere; }
+        .stats-insight-note { margin-top:5px; color:var(--muted); font-size:.8rem; line-height:1.45; }
+        .stats-health-track { height:8px; background:var(--line); border-radius:99px; overflow:hidden; margin-top:12px; }
+        .stats-health-fill { height:100%; width:0; border-radius:99px; background:var(--good); transition:width .25s ease; }
+        .stats-trend { display:grid; gap:10px; }
+        .stats-trend-row { display:grid; grid-template-columns:minmax(110px,150px) minmax(0,1fr) 70px; gap:10px; align-items:center; font-size:.85rem; }
+        .stats-trend-track { height:12px; background:var(--surface-soft); border-radius:99px; overflow:hidden; }
+        .stats-trend-fill { height:100%; border-radius:99px; background:var(--brand); }
+        .stats-trend-fill.good { background:var(--good); }
+        .stats-trend-fill.warn { background:#d97706; }
+        .stats-trend-fill.bad { background:var(--bad); }
+        .stats-trend-value { text-align:right; font-weight:750; font-variant-numeric:tabular-nums; }
+        .stats-summary-strip { display:flex; gap:10px; flex-wrap:wrap; margin:0 0 18px; color:var(--muted); font-size:.85rem; }
+        .stats-summary-strip span { padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
         .stats-columns { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(260px,1fr); gap:18px; }
         .stats-panel { min-width:0; border:1px solid var(--line); border-radius:13px; padding:18px; background:var(--surface); margin-bottom:18px; }
         .stats-panel h3 { margin:0 0 14px; font-size:1rem; }
@@ -187,6 +204,7 @@
         }
         @media (max-width: 560px) {
             .stats-kpis { grid-template-columns: 1fr; }
+            .stats-insights { grid-template-columns: 1fr; }
             .stats-kpi { padding: 15px; }
             .stats-bar-row { grid-template-columns: 76px minmax(0, 1fr) 42px; gap: 7px; }
         }
@@ -394,6 +412,8 @@
             </div>
             <div id="stats-message" aria-live="polite">{% if ui_language == 'en' %}Loading statistics…{% else %}Cargando estadísticas…{% endif %}</div>
             <div id="stats-kpis" class="stats-kpis"></div>
+            <div id="stats-summary-strip" class="stats-summary-strip" aria-live="polite"></div>
+            <div id="stats-insights" class="stats-insights"></div>
             <div class="stats-columns">
                 <section class="stats-panel">
                     <h3>{% if ui_language == 'en' %}Daily activity{% else %}Actividad diaria{% endif %}</h3>
@@ -546,6 +566,68 @@
                         const sub = document.createElement('div'); sub.className = 'stats-kpi-note'; sub.textContent = note;
                         card.append(title, number, sub); kpis.appendChild(card);
                     });
+
+                    const insightHost = document.getElementById('stats-insights');
+                    const strip = document.getElementById('stats-summary-strip');
+                    const scanned = Number(s.scanned || 0);
+                    const corrupt = Number(s.corrupt || 0);
+                    const missing = Number(s.missing || 0);
+                    const copied = Number(s.copied || 0);
+                    const backupErrors = Number(s.backup_errors || 0);
+                    const backupSkipped = Number(s.backup_skipped || 0);
+                    const totalLibrary = Number(l.total || 0);
+                    const healthyLibrary = Number(l.ok || 0);
+                    const issueTotal = corrupt + missing;
+                    const integrityScore = totalLibrary > 0 ? Math.max(0, Math.min(100, (healthyLibrary / totalLibrary) * 100)) : null;
+                    const backupAttempts = copied + backupSkipped + backupErrors;
+                    const backupSuccess = backupAttempts > 0 ? ((copied + backupSkipped) / backupAttempts) * 100 : null;
+                    const averagePerRun = Number(s.scan_runs || 0) > 0 ? scanned / Number(s.scan_runs) : 0;
+                    const latestDay = rows.length ? rows[rows.length - 1] : null;
+                    const peakDay = rows.reduce((best, row) => !best || Number(row.scanned || 0) > Number(best.scanned || 0) ? row : best, null);
+                    const fmt = value => Number(value || 0).toLocaleString();
+                    const insightCards = [
+                        {
+                            title: UI_LANGUAGE === 'en' ? 'Current integrity score' : 'Índice de integridad actual',
+                            value: integrityScore === null ? '—' : integrityScore.toFixed(1) + '%',
+                            note: totalLibrary ? fmt(healthyLibrary) + ' / ' + fmt(totalLibrary) + (UI_LANGUAGE === 'en' ? ' indexed files healthy' : ' archivos indexados correctos') : (UI_LANGUAGE === 'en' ? 'No indexed files yet' : 'Todavía no hay archivos indexados'),
+                            progress: integrityScore
+                        },
+                        {
+                            title: UI_LANGUAGE === 'en' ? 'Issue rate in selected period' : 'Tasa de incidencias del periodo',
+                            value: (scanned + issueTotal) > 0 ? ((issueTotal / (scanned + issueTotal)) * 100).toFixed(2) + '%' : '—',
+                            note: fmt(issueTotal) + (UI_LANGUAGE === 'en' ? ' corrupt or missing records' : ' registros corruptos o ausentes')
+                        },
+                        {
+                            title: UI_LANGUAGE === 'en' ? 'Backup completion ratio' : 'Éxito de las copias',
+                            value: backupSuccess === null ? '—' : backupSuccess.toFixed(1) + '%',
+                            note: backupAttempts ? fmt(copied) + (UI_LANGUAGE === 'en' ? ' copied · ' : ' copiados · ') + fmt(backupSkipped) + (UI_LANGUAGE === 'en' ? ' unchanged · ' : ' sin cambios · ') + fmt(backupErrors) + (UI_LANGUAGE === 'en' ? ' errors' : ' errores') : (UI_LANGUAGE === 'en' ? 'No backup activity in this period' : 'Sin actividad de backup en este periodo'),
+                            progress: backupSuccess
+                        }
+                    ];
+                    insightHost.innerHTML = '';
+                    insightCards.forEach(item => {
+                        const card = document.createElement('section');
+                        card.className = 'stats-insight';
+                        const title = document.createElement('div'); title.className = 'stats-insight-title'; title.textContent = item.title;
+                        const value = document.createElement('strong'); value.className = 'stats-insight-value'; value.textContent = item.value;
+                        const note = document.createElement('div'); note.className = 'stats-insight-note'; note.textContent = item.note;
+                        card.append(title, value, note);
+                        if (item.progress !== undefined && item.progress !== null) {
+                            const track = document.createElement('div'); track.className = 'stats-health-track';
+                            const fill = document.createElement('div'); fill.className = 'stats-health-fill';
+                            fill.style.width = Math.max(0, Math.min(100, item.progress)) + '%';
+                            if (item.progress < 90) fill.style.background = item.progress < 70 ? 'var(--bad)' : '#d97706';
+                            track.appendChild(fill); card.appendChild(track);
+                        }
+                        insightHost.appendChild(card);
+                    });
+                    strip.innerHTML = '';
+                    const stripItems = [
+                        (UI_LANGUAGE === 'en' ? 'Average per scan: ' : 'Media por escaneo: ') + fmt(averagePerRun),
+                        (UI_LANGUAGE === 'en' ? 'Latest recorded day: ' : 'Último día registrado: ') + (latestDay ? latestDay.day : '—'),
+                        (UI_LANGUAGE === 'en' ? 'Peak scan day: ' : 'Día con más archivos: ') + (peakDay ? peakDay.day + ' (' + fmt(peakDay.scanned) + ')' : '—')
+                    ];
+                    stripItems.forEach(label => { const pill = document.createElement('span'); pill.textContent = label; strip.appendChild(pill); });
 
                     const barMetrics = [
                         ['scanned', UI_LANGUAGE === 'en' ? 'Scanned' : 'Examinadas', ''],
