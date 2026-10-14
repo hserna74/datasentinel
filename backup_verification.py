@@ -14,6 +14,7 @@ verification_status = {
     "last_run": None, "run_id": None,
 }
 verification_lock = threading.Lock()
+verification_cancel_event = threading.Event()
 
 
 def ensure_verification_tables(db_path):
@@ -54,6 +55,8 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None):
         return {"result": "already_running"}
     started = datetime.now()
     run_id = None
+    verification_cancel_event.clear()
+    verification_status.update({"is_running": True, "step": "Preparando verificación", "processed": 0, "total": 0, "verified": 0, "missing": 0, "mismatched": 0, "errors": 0, "percent": 0})
     try:
         ensure_verification_tables(db_path)
         destination = get_config_func("backup_destination_dir") or "/media/backup"
@@ -79,12 +82,14 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None):
             "last_run": started.isoformat(timespec="seconds"), "run_id": run_id,
         }
         verification_status.update(status)
-        issues = []
+        cancelled = False
         for filepath, backup_path, expected_crc, expected_size in rows:
+            if verification_cancel_event.is_set():
+                cancelled = True
+                break
             actual_crc = None
             issue_status = None
             detail = None
-            # Treat a missing destination root separately from individual missing files.
             try:
                 if not os.path.isfile(backup_path):
                     issue_status = "MISSING"
@@ -109,30 +114,29 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None):
                     status["mismatched"] += 1
                 else:
                     status["errors"] += 1
-                if issue_status:
-                    issues.append((run_id, filepath, backup_path, issue_status,
-                                   expected_crc, actual_crc, detail))
             except OSError as exc:
                 status["errors"] += 1
-                issues.append((run_id, filepath, backup_path, "ERROR",
-                               expected_crc, actual_crc, str(exc)))
+                issue_status = "ERROR"
+                detail = str(exc)
             status["processed"] += 1
             status["percent"] = round(status["processed"] * 100 / len(rows)) if rows else 100
             status["step"] = os.path.basename(backup_path)
+            with connect_db(db_path) as conn:
+                if issue_status:
+                    conn.execute("INSERT INTO backup_verification_issues (run_id, filepath, backup_path, status, expected_crc32, actual_crc32, detail) VALUES (?, ?, ?, ?, ?, ?, ?)", (run_id, filepath, backup_path, issue_status, expected_crc, actual_crc, detail))
+                conn.execute("UPDATE backup_verification_runs SET verified_count = ?, missing_count = ?, mismatch_count = ?, error_count = ?, detail = ? WHERE id = ?", (status["verified"], status["missing"], status["mismatched"], status["errors"], "Verificación en curso", run_id))
             verification_status.update(status)
             if progress_callback:
                 progress_callback(dict(status))
-
+        if verification_cancel_event.is_set():
+            cancelled = True
         ended = datetime.now()
-        final_state = "COMPLETED_WITH_ISSUES" if (
-            status["missing"] or status["mismatched"] or status["errors"]
-        ) else "COMPLETED"
+        final_state = "CANCELLED" if cancelled else (
+            "COMPLETED_WITH_ISSUES" if (
+                status["missing"] or status["mismatched"] or status["errors"]
+            ) else "COMPLETED"
+        )
         with connect_db(db_path) as conn:
-            conn.executemany("""
-                INSERT INTO backup_verification_issues
-                    (run_id, filepath, backup_path, status, expected_crc32, actual_crc32, detail)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, issues)
             conn.execute("""
                 UPDATE backup_verification_runs
                 SET end_time = ?, status = ?, verified_count = ?, missing_count = ?,
@@ -140,7 +144,7 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None):
                 WHERE id = ?
             """, (ended, final_state, status["verified"], status["missing"],
                   status["mismatched"], status["errors"],
-                  "Verificación de solo lectura; no se han modificado copias ni manifiesto.", run_id))
+                  ("Verificación cancelada por el usuario." if cancelled else "Verificación de solo lectura; no se han modificado copias ni manifiesto."), run_id))
         status.update({"is_running": False, "step": final_state,
                        "last_run": ended.isoformat(timespec="seconds")})
         verification_status.update(status)
