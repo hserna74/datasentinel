@@ -10,6 +10,27 @@ def register_configuration_routes(app, core):
     scheduler = core.scheduler
     render_template = core.render_template
 
+
+    @app.route('/duplicates')
+    def duplicates_page():
+        return render_template('duplicates.html', active_page='duplicates')
+
+    @app.route('/statistics')
+    def statistics_page():
+        return render_template('statistics.html', active_page='statistics')
+
+    @app.route('/logs')
+    def logs_page():
+        return render_template('logs.html', active_page='logs')
+
+    @app.route('/backup')
+    def backup_page():
+        return render_template('backup.html', active_page='backup')
+
+    @app.route('/settings')
+    def settings_page():
+        return render_template('settings.html', active_page='settings')
+
     @app.route('/api/config', methods=['GET', 'POST'])
     def handle_config():
         conn = connect_db(DB_PATH)
@@ -63,4 +84,4 @@ def register_configuration_routes(app, core):
         c.execute("SELECT id, start_time, end_time, total_scanned, corrupt_count, missing_count, backup_count, duration_seconds, status FROM scans ORDER BY id DESC")
         scans = c.fetchall()
         conn.close()
-        return render_template('index.html', scans=scans)
+        return render_template('integrity.html', scans=scans, active_page='integrity')
