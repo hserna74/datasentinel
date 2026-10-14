@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}{% if ui_language == 'en' %}DataSentinel — Data Integrity{% else %}DataSentinel — Integridad de datos{% endif %}{% endblock %}
+{% block content %}
+<h1>DataSentinel — {% if ui_language == 'en' %}Data Integrity{% else %}Integridad de datos{% endif %}</h1><p class="page-intro">{% if ui_language == 'en' %}Verify file integrity, find exact duplicates and manage your settings.{% else %}Verifica la integridad de los archivos, encuentra duplicados exactos y gestiona la configuración.{% endif %}</p>
+<div class="card view-card" data-view="integrity" id="health-card">
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Data integrity status{% else %}Estado de integridad de los datos{% endif %}</h2>
+                    <div id="health-summary">{% if ui_language == 'en' %}Loading data integrity status...{% else %}Cargando el estado de integridad de los datos...{% endif %}</div>
+                    <div id="health-storage" style="font-size:0.9em;color:#666;margin-top:6px;"></div>
+                </div>
+            </div>
+        </div>
+<div class="card view-card" data-view="integrity">
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Current system status{% else %}Estado actual del sistema{% endif %}</h2>
+                    <div id="status-text">{% if ui_language == 'en' %}Loading status...{% else %}Cargando estado...{% endif %}</div>
+                    <div id="status-file" style="font-size: 0.85em; color: #666; margin-top: 4px;"></div>
+                </div>
+                <div>
+                    <span id="status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Idle{% else %}En reposo{% endif %}</span>
+                    <button id="btn-scan" onclick="triggerScan()" style="margin-left: 10px;">{% if ui_language == 'en' %}Scan now{% else %}Escanear ahora{% endif %}</button>
+                    <button id="btn-cancel" class="btn-cancel" onclick="cancelScan()">{% if ui_language == 'en' %}Cancel scan{% else %}Cancelar análisis{% endif %}</button>
+                </div>
+            </div>
+            <div class="progress-bar-bg">
+                <div id="progress-fill" class="progress-bar-fill"></div>
+            </div>
+        </div>
+<div class="card view-card" data-view="integrity">
+            <h2>{% if ui_language == 'en' %}Run history{% else %}Historial de ejecuciones{% endif %}</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>{% if ui_language == 'en' %}Started{% else %}Inicio{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Finished{% else %}Fin{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos scanned{% else %}Fotos examinadas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos with errors{% else %}Fotos con errores{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Missing photos{% else %}Fotos no encontradas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos copied to backup{% else %}Fotos copiadas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Total duration{% else %}Duración total{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for scan in scans %}
+                    <tr class="clickable-row" onclick="selectScan({{ scan[0] }}, this)">
+                        <td>#{{ scan[0] }}</td>
+                        <td>{{ scan[1] }}</td>
+                        <td>{{ scan[2] or ('In progress...' if ui_language == 'en' else 'En curso...') }}</td>
+                        <td>{{ scan[3] }}</td>
+                        <td class="{{ 'text-corrupt' if (scan[4] | default(0, true)) > 0 else '' }}">{{ scan[4] | default(0, true) }}</td>
+                        <td class="{{ 'text-missing' if (scan[5] | default(0, true)) > 0 else '' }}">{{ scan[5] | default(0, true) }}</td>
+                        <td>{{ scan[6] | default(0, true) }}</td>
+                        {% set duration = (scan[7] | default(0, true)) | int %}
+                        <td>{{ '%02d:%02d:%02d' | format(duration // 3600, (duration % 3600) // 60, duration % 60) }}</td>
+                        <td>{% if ui_language == 'en' %}{{ {'EN_PROCESO': 'In progress', 'COMPLETADO': 'Completed', 'OK': 'Completed', 'INTERRUMPIDO': 'Interrupted', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% else %}{{ {'EN_PROCESO': 'En curso', 'COMPLETADO': 'Finalizada', 'OK': 'Finalizada', 'INTERRUMPIDO': 'Interrumpida', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+<div class="card view-card" data-view="integrity" id="detail-card">
+            <div class="detail-header">
+                <div>
+                    <h2 id="detail-title">{% if ui_language == 'en' %}Issue details{% else %}Detalle de incidencias{% endif %}</h2>
+                    <p id="detail-subtitle" style="color: #666; margin: 0;">{% if ui_language == 'en' %}Select a history row to view damaged or missing photos.{% else %}Selecciona una fila del historial para ver las fotos dañadas o no encontradas.{% endif %}</p>
+                </div>
+                <button id="btn-export" class="btn-secondary" style="display: none;" onclick="exportCSV()">{% if ui_language == 'en' %}Download CSV{% else %}Descargar CSV{% endif %}</button>
+            </div>
+
+            <table id="detail-table" style="display: none;">
+                <thead>
+                    <tr>
+                        <th>{% if ui_language == 'en' %}Preview{% else %}Vista previa{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}File path{% else %}Ruta del archivo{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Type{% else %}Tipo{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Error details{% else %}Detalle del error{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Actions{% else %}Acciones{% endif %}</th>
+                    </tr>
+                </thead>
+                <tbody id="detail-tbody">
+                </tbody>
+            </table>
+        </div>
+{% endblock %}

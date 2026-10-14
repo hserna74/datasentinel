@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{% if ui_language == 'en' %}Settings{% else %}Configuración{% endif %} · DataSentinel{% endblock %}
+{% block content %}
+<h1>{% if ui_language == 'en' %}Settings{% else %}Configuración{% endif %} · DataSentinel</h1>
+<div class="card view-card" data-view="settings">
+            <h2>{% if ui_language == 'en' %}System settings{% else %}Configuración del sistema{% endif %}</h2>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Automatic scan interval (hours):{% else %}Intervalo de escaneo automático (horas):{% endif %}</label>
+                <input type="number" id="cfg-interval" value="24" min="1">
+            </div>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Notification webhook (Discord / Telegram / generic):{% else %}Webhook de notificación (Discord / Telegram / genérico):{% endif %}</label>
+                <input type="text" id="cfg-webhook" placeholder="https://discord.com/api/webhooks/...">
+            </div>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Excluded folders (comma-separated):{% else %}Carpetas excluidas (separadas por comas):{% endif %}</label>
+                <input type="text" id="cfg-exclude" value="@eaDir,#recycle,@tmp,_cuarentena">
+            </div>
+            <h3>{% if ui_language == 'en' %}Backup configuration{% else %}Configuración de copias de seguridad{% endif %}</h3>
+            <div class="form-group">
+                <label><input type="checkbox" id="cfg-backup-enabled"> {% if ui_language == 'en' %}Enable backups{% else %}Habilitar copias de seguridad{% endif %}</label>
+            </div>
+            <div class="form-group">
+                <label><input type="checkbox" id="cfg-backup-after-scan"> {% if ui_language == 'en' %}Run backup automatically after CRC integrity checks{% else %}Ejecutar automáticamente el backup después de comprobar los CRC{% endif %}</label>
+            </div>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Backup destination path (Docker volume):{% else %}Ruta de destino de la copia de seguridad (volumen Docker):{% endif %}</label>
+                <input type="text" id="cfg-backup-dir" value="/media/backup">
+            </div>
+            <h3>{% if ui_language == 'en' %}Scheduled backup integrity verification{% else %}Verificación programada de integridad de copias{% endif %}</h3>
+            <p style="color:var(--muted);">{% if ui_language == 'en' %}Runs a read-only CRC check against the backup manifest. Scheduled checks run only while backups are enabled.{% else %}Ejecuta una comprobación CRC de solo lectura contra el manifiesto. La tarea programada se ejecuta únicamente si las copias de seguridad están habilitadas.{% endif %}</p>
+            <div class="form-group">
+                <label for="cfg-verification-interval">{% if ui_language == 'en' %}Verification interval (hours):{% else %}Intervalo de verificación (horas):{% endif %}</label>
+                <input type="number" id="cfg-verification-interval" min="1" max="8760" value="168">
+            </div>
+            <button type="button" onclick="saveVerificationSchedule()">{% if ui_language == 'en' %}Save schedule{% else %}Guardar programación{% endif %}</button>
+            <span id="cfg-verification-message" role="status" style="margin-left:10px;color:var(--muted);"></span>
+            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
+        </div>
+{% endblock %}
