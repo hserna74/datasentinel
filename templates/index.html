@@ -1,329 +1,1287 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="{{ ui_language }}">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Synology Photo Checker Pro</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <title>{% if ui_language == 'en' %}Synology Photo Integrity Checker Pro{% else %}Verificador de integridad de fotos Synology Pro{% endif %}</title>
     <style>
+        body { font-family: system-ui, -apple-system, sans-serif; background: #f0f2f5; margin: 0; padding: 20px; color: #1c1e21; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        h1, h2 { margin-top: 0; color: #2c3e50; }
+        
+        .status-header, .detail-header { display: flex; justify-content: space-between; align-items: center; }
+        .badge { padding: 6px 12px; border-radius: 20px; font-weight: bold; font-size: 0.9em; }
+        .badge-running { background: #e3f2fd; color: #0d47a1; }
+        .badge-idle { background: #e8f5e9; color: #1b5e20; }
+        .progress-bar-bg { background: #eee; height: 10px; border-radius: 5px; overflow: hidden; margin-top: 10px; }
+        .progress-bar-fill { background: #2196f3; height: 100%; width: 0%; transition: width 0.3s; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 12px; border-bottom: 1px solid #e0e0e0; text-align: left; }
+        th { background: #f8f9fa; font-weight: 600; }
+        
+        .clickable-row { cursor: pointer; transition: background 0.15s; }
+        .clickable-row:hover { background: #f5f5f5; }
+        .clickable-row.selected { background: #e3f2fd !important; }
+        
+        .text-corrupt { color: #d32f2f; font-weight: bold; }
+        .text-missing { color: #f57c00; font-weight: bold; }
+        
+        button { background: #1976d2; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+        button:hover { background: #1565c0; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        
+        .btn-secondary { background: #388e3c; }
+        .btn-warning { background: #d32f2f; }
+        .btn-warning:hover { background: #b71c1c; }
+        .btn-cancel { background: #c62828; margin-left: 10px; display: none; }
+        .btn-cancel:hover { background: #b71c1c; }
+        
+        .img-preview { max-width: 120px; max-height: 80px; border-radius: 4px; object-fit: cover; }
+        
+        .form-group { margin-bottom: 12px; }
+        .form-group label { display: block; font-weight: bold; margin-bottom: 4px; }
+        .form-group input { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+    
+        /* Modern dashboard refresh: lightweight, dependency-free and responsive. */
         :root {
-            --bg-body: #f8fafc;
-            --bg-sidebar: #ffffff;
-            --bg-card: #ffffff;
-            --border-color: #e2e8f0;
-            --text-main: #1e293b;
-            --text-muted: #64748b;
-            --primary: #2563eb;
-            --primary-hover: #1d4ed8;
-            --success: #10b981;
-            --warning: #f59e0b;
-            --danger: #ef4444;
-            --sidebar-width: 260px;
+            color-scheme: light;
+            --page: #f4f7fb;
+            --surface: #ffffff;
+            --surface-soft: #f8faff;
+            --ink: #17243a;
+            --muted: #68778d;
+            --line: #e4eaf3;
+            --brand: #4169e1;
+            --brand-dark: #2f50bd;
+            --brand-soft: #edf2ff;
+            --good: #13795b;
+            --good-soft: #e7f7f0;
+            --warn: #a85c08;
+            --warn-soft: #fff4df;
+            --bad: #b42335;
+            --bad-soft: #fff0f1;
+            --radius: 16px;
+            --shadow: 0 8px 28px rgba(31, 49, 79, .055), 0 1px 3px rgba(31, 49, 79, .04);
         }
-
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-            font-family: 'Inter', sans-serif;
-        }
-
+        * { box-sizing: border-box; }
+        html { scroll-behavior: smooth; }
         body {
-            background-color: var(--bg-body);
-            color: var(--text-main);
-            display: flex;
-            height: 100vh;
-            overflow: hidden;
+            font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background: radial-gradient(ellipse at top left, rgba(65,105,225,.07), transparent 38%), var(--page);
+            margin: 0; padding: 30px 24px 48px; color: var(--ink); line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
         }
-
-        /* Sidebar */
-        aside {
-            width: var(--sidebar-width);
-            background-color: var(--bg-sidebar);
-            border-right: 1px solid var(--border-color);
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            padding: 1.5rem 1rem;
+        .container { max-width: 1600px; margin: 0 auto; }
+        .app-shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: 28px; align-items: start; }
+        .sidebar { position: sticky; top: 24px; padding: 20px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); min-height: calc(100vh - 48px); }
+        .sidebar-brand { padding: 4px 10px 22px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+        .sidebar-brand strong { display: block; font-size: 1rem; letter-spacing: -.02em; }
+        .sidebar-brand span { display: block; color: var(--muted); font-size: .78rem; margin-top: 4px; }
+        .sidebar-label { padding: 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; font-size: .68rem; font-weight: 800; margin: 16px 0 8px; }
+        .sidebar-nav { display: grid; gap: 6px; }
+        .nav-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 11px; border: 1px solid transparent; background: transparent; color: #52617a; box-shadow: none; text-align: left; font-weight: 650; border-radius: 11px; }
+        .nav-item:hover { background: var(--surface-soft); color: var(--ink); border-color: transparent; box-shadow: none; transform: none; }
+        .nav-item[aria-current="page"] { color: var(--brand-dark); background: var(--brand-soft); border-color: #dce5ff; box-shadow: none; }
+        .nav-icon { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 9px; background: #fff; border: 1px solid var(--line); font-size: 1rem; }
+        .main-content { min-width: 0; }
+        .view-card[hidden] { display: none !important; }
+        .page-intro { margin: -12px 0 22px; color: var(--muted); font-size: .94rem; }
+        .container > h1 {
+            font-size: clamp(1.65rem, 2.6vw, 2.25rem); letter-spacing: -.045em; line-height: 1.2;
+            font-weight: 760; color: var(--ink); margin: 0 0 26px; padding: 4px 0 4px 17px;
+            border-left: 5px solid var(--brand);
         }
-
-        .brand {
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-            padding: 0.5rem 0.75rem;
-            margin-bottom: 2rem;
-        }
-
-        .brand i {
-            font-size: 1.5rem;
-            color: var(--primary);
-        }
-
-        .brand h1 {
-            font-size: 0.95rem;
-            font-weight: 700;
-            letter-spacing: -0.025em;
-            color: var(--text-main);
-        }
-
-        .nav-menu {
-            list-style: none;
-            display: flex;
-            flex-direction: column;
-            gap: 0.35rem;
-            flex-grow: 1;
-        }
-
-        .nav-item a {
-            display: flex;
-            align-items: center;
-            gap: 0.85rem;
-            padding: 0.75rem 1rem;
-            color: var(--text-muted);
-            text-decoration: none;
-            font-weight: 500;
-            font-size: 0.875rem;
-            border-radius: 0.5rem;
-            transition: all 0.2s ease;
-        }
-
-        .nav-item a:hover, .nav-item.active a {
-            background-color: #eff6ff;
-            color: var(--primary);
-        }
-
-        .nav-item a i {
-            font-size: 1rem;
-            width: 1.25rem;
-            text-align: center;
-        }
-
-        /* Main Workspace */
-        main {
-            flex-grow: 1;
-            overflow-y: auto;
-            padding: 2.5rem;
-            display: flex;
-            flex-direction: column;
-            gap: 2rem;
-        }
-
-        .header-title h2 {
-            font-size: 1.5rem;
-            font-weight: 700;
-            letter-spacing: -0.025em;
-        }
-
-        .header-title p {
-            font-size: 0.875rem;
-            color: var(--text-muted);
-            margin-top: 0.25rem;
-        }
-
-        /* Cards & Components */
         .card {
-            background-color: var(--bg-card);
-            border: 1px solid var(--border-color);
-            border-radius: 0.75rem;
-            padding: 1.5rem;
-            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
+            background: var(--surface); padding: clamp(18px, 2.2vw, 28px); border: 1px solid rgba(220,228,240,.9);
+            border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 22px; min-width: 0;
+        }
+        h1, h2, h3 { color: var(--ink); }
+        h2 { font-size: 1.12rem; letter-spacing: -.02em; line-height: 1.35; font-weight: 720; margin: 0 0 14px; }
+        p { line-height: 1.6; }
+        .status-header, .detail-header { display: flex; justify-content: space-between; align-items: center; gap: 18px; }
+        .status-header > div:first-child, .detail-header > div:first-child { min-width: 0; }
+        #health-summary, #status-text { color: var(--ink); font-size: 1rem; font-weight: 600; }
+        #health-storage, #status-file { color: var(--muted) !important; font-size: .88rem !important; overflow-wrap: anywhere; }
+        .badge { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; font-weight: 700; font-size: .8rem; white-space: nowrap; }
+        .badge-running { background: var(--brand-soft); color: var(--brand-dark); }
+        .badge-idle { background: var(--good-soft); color: var(--good); }
+        .progress-bar-bg { background: #e9eef7; height: 9px; border-radius: 999px; overflow: hidden; margin-top: 22px; }
+        .progress-bar-fill { background: linear-gradient(90deg, #4169e1, #6e8df0); height: 100%; width: 0%; border-radius: inherit; transition: width .35s ease; }
+        #log-output { max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #111827; color: #e5e7eb; border-radius: 10px; padding: 14px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+        .log-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+        table { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 14px; font-size: .9rem; }
+        th, td { padding: 13px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+        th { background: var(--surface-soft); color: #58677f; font-size: .75rem; text-transform: uppercase; letter-spacing: .055em; font-weight: 750; white-space: nowrap; }
+        thead th:first-child { border-top-left-radius: 9px; }
+        thead th:last-child { border-top-right-radius: 9px; }
+        tbody tr:last-child td { border-bottom: 0; }
+        tbody tr:hover td { background: #fafbff; }
+        .clickable-row { cursor: pointer; transition: background .15s ease; }
+        .clickable-row:hover td { background: #f3f6ff; }
+        .clickable-row.selected td { background: var(--brand-soft) !important; }
+        .text-corrupt { color: var(--bad); font-weight: 750; }
+        .text-missing { color: var(--warn); font-weight: 750; }
+        button {
+            appearance: none; background: var(--brand); color: white; border: 1px solid var(--brand);
+            padding: 10px 16px; border-radius: 10px; cursor: pointer; font: inherit; font-size: .88rem;
+            font-weight: 700; line-height: 1.35; box-shadow: 0 2px 5px rgba(65,105,225,.14);
+            transition: background .15s ease, border-color .15s ease, transform .15s ease, box-shadow .15s ease;
+        }
+        button:hover { background: var(--brand-dark); border-color: var(--brand-dark); box-shadow: 0 4px 12px rgba(65,105,225,.2); transform: translateY(-1px); }
+        button:active { transform: translateY(0); }
+        button:focus-visible, input:focus-visible { outline: 3px solid rgba(65,105,225,.25); outline-offset: 2px; }
+        button:disabled { background: #d9e0eb; border-color: #d9e0eb; color: #77849a; cursor: not-allowed; box-shadow: none; transform: none; }
+        .btn-secondary { background: var(--good); border-color: var(--good); box-shadow: none; }
+        .btn-secondary:hover { background: #0e6249; border-color: #0e6249; }
+        .btn-warning { background: var(--bad); border-color: var(--bad); }
+        .btn-warning:hover { background: #8f1d2b; border-color: #8f1d2b; }
+        .btn-cancel { background: #fff; color: var(--bad); border-color: #f0c5cb; margin-left: 10px; display: none; box-shadow: none; }
+        .btn-cancel:hover { background: var(--bad-soft); color: var(--bad); border-color: #e6a5ad; }
+        .img-preview { max-width: 120px; max-height: 80px; border-radius: 9px; object-fit: cover; box-shadow: 0 2px 8px rgba(23,36,58,.12); }
+        .form-group { margin-bottom: 18px; }
+        .form-group label { display: block; color: #34445d; font-weight: 650; font-size: .88rem; margin-bottom: 7px; }
+        .form-group input:not([type="checkbox"]), .form-group select, .form-group textarea {
+            width: 100%; padding: 11px 13px; border: 1px solid #d7e0ed; border-radius: 10px;
+            background: #fbfcff; color: var(--ink); font: inherit; font-size: .92rem; transition: border-color .15s, box-shadow .15s;
+        }
+        .form-group input:not([type="checkbox"]):focus, .form-group select:focus, .form-group textarea:focus {
+            outline: none; border-color: #829bf0; box-shadow: 0 0 0 4px rgba(65,105,225,.1); background: #fff;
+        }
+        input[type="checkbox"] { accent-color: var(--brand); width: 16px; height: 16px; vertical-align: middle; }
+        hr { border-top-color: var(--line) !important; }
+        #health-card { border-top: 3px solid #7a96f0; }
+        #detail-subtitle { color: var(--muted) !important; }
+        #duplicates-summary { color: var(--muted); }
+        #detail-table, #duplicates-table { overflow: hidden; }
+        .stats-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:18px; }
+        .stats-toolbar label { font-size:.9rem; font-weight:650; color:var(--muted); }
+        .stats-toolbar select { margin-left:8px; padding:9px 12px; border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--ink); font:inherit; }
+        .stats-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-bottom:22px; }
+        .stats-kpi { min-width:0; padding:18px; border:1px solid var(--line); border-radius:13px; background:var(--surface); }
+        .stats-kpi-label { color:var(--muted); font-size:.82rem; font-weight:650; }
+        .stats-kpi-value { display:block; color:var(--ink); font-size:clamp(1.35rem,2.4vw,2rem); font-weight:780; letter-spacing:-.04em; margin-top:8px; overflow-wrap:anywhere; }
+        .stats-kpi-note { color:var(--muted); font-size:.78rem; margin-top:5px; }
+        .stats-insights { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:0 0 20px; }
+        .stats-insight { min-width:0; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--surface-soft); }
+        .stats-insight-title { color:var(--muted); font-size:.82rem; font-weight:650; }
+        .stats-insight-value { display:block; margin-top:8px; font-size:1.5rem; font-weight:800; letter-spacing:-.03em; overflow-wrap:anywhere; }
+        .stats-insight-note { margin-top:5px; color:var(--muted); font-size:.8rem; line-height:1.45; }
+        .stats-health-track { height:8px; background:var(--line); border-radius:99px; overflow:hidden; margin-top:12px; }
+        .stats-health-fill { height:100%; width:0; border-radius:99px; background:var(--good); transition:width .25s ease; }
+        .stats-trend { display:grid; gap:10px; }
+        .stats-trend-row { display:grid; grid-template-columns:minmax(110px,150px) minmax(0,1fr) 70px; gap:10px; align-items:center; font-size:.85rem; }
+        .stats-trend-track { height:12px; background:var(--surface-soft); border-radius:99px; overflow:hidden; }
+        .stats-trend-fill { height:100%; border-radius:99px; background:var(--brand); }
+        .stats-trend-fill.good { background:var(--good); }
+        .stats-trend-fill.warn { background:#d97706; }
+        .stats-trend-fill.bad { background:var(--bad); }
+        .stats-trend-value { text-align:right; font-weight:750; font-variant-numeric:tabular-nums; }
+        .stats-summary-strip { display:flex; gap:10px; flex-wrap:wrap; margin:0 0 18px; color:var(--muted); font-size:.85rem; }
+        .stats-summary-strip span { padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+        .stats-columns { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(260px,1fr); gap:18px; }
+        .stats-panel { min-width:0; border:1px solid var(--line); border-radius:13px; padding:18px; background:var(--surface); margin-bottom:18px; }
+        .stats-panel h3 { margin:0 0 14px; font-size:1rem; }
+        .stats-bars { display:grid; gap:12px; }
+        .stats-bar-row { display:grid; grid-template-columns:minmax(78px,100px) minmax(0,1fr) 48px; align-items:center; gap:10px; font-size:.82rem; }
+        .stats-bar-label { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .stats-bar-track { height:10px; border-radius:99px; background:var(--surface-soft); overflow:hidden; }
+        .stats-bar-fill { height:100%; border-radius:99px; background:var(--brand); min-width:0; }
+        .stats-bar-fill.copied { background:var(--good); }
+        .stats-bar-fill.corrupt { background:var(--bad); }
+        .stats-bar-fill.missing { background:#d97706; }
+        .stats-bar-value { text-align:right; font-variant-numeric:tabular-nums; font-weight:700; }
+        .stats-library-list { display:grid; gap:12px; }
+        .stats-library-item { display:flex; justify-content:space-between; gap:12px; padding-bottom:10px; border-bottom:1px solid var(--line); }
+        .stats-library-item:last-child { border-bottom:0; padding-bottom:0; }
+        .stats-library-item span { color:var(--muted); }
+        .stats-empty { color:var(--muted); padding:18px 0; font-size:.9rem; }
+        .stats-table-wrap { overflow-x:auto; }
+        .stats-table-wrap table { margin-top:0; }
+        @media (max-width: 900px) {
+            .stats-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .stats-columns { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 560px) {
+            .stats-kpis { grid-template-columns: 1fr; }
+            .stats-insights { grid-template-columns: 1fr; }
+            .stats-kpi { padding: 15px; }
+            .stats-bar-row { grid-template-columns: 76px minmax(0, 1fr) 42px; gap: 7px; }
+        }
+        #stats-message { color:var(--muted); font-size:.9rem; margin-bottom:12px; }
+        @media (max-width: 1050px) {
+            .app-shell { grid-template-columns: 210px minmax(0, 1fr); gap: 18px; }
+            .sidebar { padding: 16px 10px; }
+        }
+        @media (max-width: 760px) {
+            .app-shell { grid-template-columns: 1fr; gap: 14px; }
+            .sidebar { position: static; min-height: 0; padding: 12px; }
+            .sidebar-brand { padding: 2px 6px 12px; margin-bottom: 10px; }
+            .sidebar-label { margin: 10px 6px 6px; }
+            .sidebar-nav { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+            .nav-item { flex-direction: column; justify-content: center; gap: 5px; padding: 9px 5px; text-align: center; font-size: .78rem; }
+            .nav-icon { width: 28px; height: 28px; flex-basis: 28px; }
+        }
+        @media (max-width: 900px) {
+            body { padding: 22px 16px 36px; }
+            .status-header, .detail-header { align-items: flex-start; flex-direction: column; }
+            .status-header > div:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+            .status-header > div:last-child button { margin-left: 0 !important; }
+            .card { padding: 20px; }
+            table { display: block; overflow-x: auto; white-space: nowrap; }
+        }
+        @media (max-width: 560px) {
+            body { padding: 16px 10px 28px; }
+            .container > h1 { font-size: 1.45rem; margin-bottom: 18px; padding-left: 12px; }
+            .card { padding: 16px; border-radius: 13px; margin-bottom: 15px; }
+            h2 { font-size: 1.03rem; }
+            button { max-width: 100%; }
+            .status-header > div:last-child { width: 100%; }
+            .status-header > div:last-child button { flex: 1 1 auto; }
+            th, td { padding: 10px 11px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
         }
 
-        .health-banner {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            background: linear-gradient(to right, #ecfdf5, #f0fdf4);
-            border: 1px solid #a7f3d0;
-            border-left: 4px solid var(--success);
-        }
-
-        .health-info h3 {
-            font-size: 0.95rem;
-            font-weight: 600;
-            color: #065f46;
-            margin-bottom: 0.25rem;
-        }
-
-        .health-info p {
-            font-size: 0.825rem;
-            color: #047857;
-        }
-
-        /* Statistics Grid */
-        .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 1.25rem;
-        }
-
-        .stat-card {
-            background: var(--bg-card);
-            border: 1px solid var(--border-color);
-            border-radius: 0.75rem;
-            padding: 1.25rem;
-            display: flex;
-            flex-direction: column;
-            gap: 0.5rem;
-        }
-
-        .stat-card span.label {
-            font-size: 0.75rem;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: var(--text-muted);
-        }
-
-        .stat-card span.value {
-            font-size: 1.75rem;
-            font-weight: 700;
-            letter-spacing: -0.025em;
-            color: var(--text-main);
-        }
-
-        .stat-card span.subtext {
-            font-size: 0.75rem;
-            color: var(--text-muted);
-        }
-
-        /* Buttons & Controls */
-        .btn {
-            background-color: var(--primary);
-            color: white;
-            border: none;
-            padding: 0.6rem 1.25rem;
-            font-size: 0.875rem;
-            font-weight: 600;
-            border-radius: 0.5rem;
-            cursor: pointer;
-            transition: background-color 0.2s;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.5rem;
-            text-decoration: none;
-        }
-
-        .btn:hover {
-            background-color: var(--primary-hover);
-        }
-
-        /* Tables */
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 1rem;
-            font-size: 0.875rem;
-        }
-
-        th {
-            text-align: left;
-            padding: 0.75rem 1rem;
-            font-weight: 600;
-            color: var(--text-muted);
-            border-bottom: 1px solid var(--border-color);
-            background-color: #f8fafc;
-        }
-
-        td {
-            padding: 0.85rem 1rem;
-            border-bottom: 1px solid var(--border-color);
-            color: var(--text-main);
-        }
-
-        tr:last-child td {
-            border-bottom: none;
-        }
     </style>
 </head>
 <body>
-
-    <aside>
-        <div>
-            <div class="brand">
-                <i class="fa-solid fa-shield-halved"></i>
-                <h1>Synology Photo Checker</h1>
-            </div>
-            <ul class="nav-menu">
-                <li class="nav-item active"><a href="/"><i class="fa-solid fa-chart-pie"></i> Panel General</a></li>
-                <li class="nav-item"><a href="#"><i class="fa-solid fa-magnifying-glass"></i> Integridad</a></li>
-                <li class="nav-item"><a href="#"><i class="fa-solid fa-clone"></i> Duplicados</a></li>
-                <li class="nav-item"><a href="#"><i class="fa-solid fa-chart-line"></i> Estadísticas</a></li>
-                <li class="nav-item"><a href="#"><i class="fa-solid fa-clock-rotate-left"></i> Registros</a></li>
-                <li class="nav-item"><a href="/backup-verification"><i class="fa-solid fa-database"></i> Copias de Seguridad</a></li>
-                <li class="nav-item"><a href="#"><i class="fa-solid fa-gear"></i> Configuración</a></li>
-            </ul>
-        </div>
-        <div style="font-size: 0.75rem; color: var(--text-muted); text-align: center;">Pro Edition v2.4</div>
-    </aside>
-
-    <main>
-        <div class="header-title" style="display: flex; justify-content: space-between; align-items: center;">
-            <div>
-                <h2>Panel de Control</h2>
-                <p>Monitoreo avanzado de integridad y estado de la fototeca Synology.</p>
-            </div>
-            <button class="btn"><i class="fa-solid fa-play"></i> Escanear Ahora</button>
-        </div>
-
-        <div class="card health-banner">
-            <div class="health-info">
-                <h3>Salud del Sistema Óptima</h3>
-                <p>No hay incidencias pendientes. <strong>24,894 archivos analizados</strong> correctamente.</p>
-            </div>
-            <span style="font-size: 1.25rem; color: var(--success); font-weight: bold;"><i class="fa-solid fa-circle-check"></i> OK</span>
-        </div>
-
-        <div class="stats-grid">
-            <div class="stat-card">
-                <span class="label">Archivos Analizados</span>
-                <span class="value">24,894</span>
-                <span class="subtext">100.0% completado</span>
-            </div>
-            <div class="stat-card">
-                <span class="label">Archivos Íntegros</span>
-                <span class="value" style="color: var(--success);">24,894</span>
-                <span class="subtext">Cero anomalías</span>
-            </div>
-            <div class="stat-card">
-                <span class="label">Archivos Dañados</span>
-                <span class="value">0</span>
-                <span class="subtext">Sin errores críticos</span>
-            </div>
-            <div class="stat-card">
-                <span class="label">Espacio Libre NAS</span>
-                <span class="value">7.5 TB</span>
-                <span class="subtext">Modo solo lectura</span>
+    <div class="container">
+        <div class="app-shell">
+            <aside class="sidebar" aria-label="{% if ui_language == 'en' %}Main navigation{% else %}Navegación principal{% endif %}">
+                <div class="sidebar-brand">
+                    <strong>Synology Photo Checker</strong>
+                    <span>{% if ui_language == 'en' %}Photo library tools{% else %}Herramientas de fototeca{% endif %}</span>
+                </div>
+                <div class="sidebar-label">{% if ui_language == 'en' %}Workspace{% else %}Espacio de trabajo{% endif %}</div>
+                <nav class="sidebar-nav">
+                    <button type="button" class="nav-item" data-section="integrity" aria-current="page" onclick="showSection('integrity', this)">
+                        <span class="nav-icon" aria-hidden="true">✓</span><span>{% if ui_language == 'en' %}Integrity check{% else %}Comprobar integridad{% endif %}</span>
+                    </button>
+                    <button type="button" class="nav-item" data-section="duplicates" onclick="showSection('duplicates', this)">
+                        <span class="nav-icon" aria-hidden="true">⧉</span><span>{% if ui_language == 'en' %}Duplicate check{% else %}Comprobar duplicados{% endif %}</span>
+                    </button>
+                    <button type="button" class="nav-item" data-section="statistics" onclick="showSection('statistics', this)">
+                        <span class="nav-icon" aria-hidden="true">▥</span><span>{% if ui_language == 'en' %}Statistics{% else %}Estadísticas{% endif %}</span>
+                    </button>
+                    <button type="button" class="nav-item" data-section="logs" onclick="showSection('logs', this)">
+                        <span class="nav-icon" aria-hidden="true">≡</span><span>{% if ui_language == 'en' %}Activity log{% else %}Registro de actividad{% endif %}</span>
+                    </button>
+                    <button type="button" class="nav-item" data-section="backup" onclick="showSection('backup', this)">
+                        <span class="nav-icon" aria-hidden="true">↻</span><span>{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %}</span>
+                    </button>
+                    <a class="nav-item" href="/backup-verification" style="text-decoration:none;padding-left:42px;font-size:.92em;"><span class="nav-icon" aria-hidden="true">✓</span><span>{% if ui_language == 'en' %}Verify backups{% else %}Verificar integridad{% endif %}</span></a>
+                    <button type="button" class="nav-item" data-section="settings" onclick="showSection('settings', this)">
+                        <span class="nav-icon" aria-hidden="true">⚙</span><span>{% if ui_language == 'en' %}Settings{% else %}Configuración{% endif %}</span>
+                    </button>
+                </nav>
+            </aside>
+            <main class="main-content">
+        <h1>{% if ui_language == 'en' %}Synology Photo Library Checker (Pro){% else %}Verificador de la fototeca Synology (Pro){% endif %}</h1>
+        <p class="page-intro">{% if ui_language == 'en' %}Monitor library integrity, find exact duplicates and manage your settings.{% else %}Comprueba la integridad de la fototeca, encuentra duplicados exactos y gestiona la configuración.{% endif %}</p>
+        <div class="card view-card" data-view="integrity" id="health-card">
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Photo library health{% else %}Salud de la fototeca{% endif %}</h2>
+                    <div id="health-summary">{% if ui_language == 'en' %}Loading library health...{% else %}Cargando estado de la fototeca...{% endif %}</div>
+                    <div id="health-storage" style="font-size:0.9em;color:#666;margin-top:6px;"></div>
+                </div>
             </div>
         </div>
 
-        <div class="card">
-            <h3 style="font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem;">Historial de Tareas Recientes</h3>
+        <div class="card view-card" data-view="duplicates" id="duplicates-card" hidden>
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Exact duplicate files{% else %}Archivos duplicados exactos{% endif %}</h2>
+                    <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Preview exact matches, review proposed deletions and keep at least one copy per group.{% else %}Previsualiza coincidencias exactas, revisa los borrados propuestos y conserva al menos una copia por grupo.{% endif %}</p>
+                </div>
+                <button id="duplicates-find" onclick="findDuplicates()">{% if ui_language == 'en' %}Find duplicates{% else %}Buscar duplicados{% endif %}</button>
+                <button id="duplicates-cancel" class="btn-cancel" style="display:none;margin-left:0;" onclick="cancelDuplicateSearch()">{% if ui_language == 'en' %}Cancel search{% else %}Cancelar búsqueda{% endif %}</button>
+            </div>
+            <div id="duplicates-summary" style="margin-top:12px;"></div>
+            <div id="duplicates-actions" style="display:none;gap:10px;flex-wrap:wrap;margin:14px 0;">
+                <button id="duplicates-export" class="btn-secondary" onclick="window.location.href='/api/duplicates/export.csv'">{% if ui_language == 'en' %}Export candidates CSV{% else %}Exportar candidatas CSV{% endif %}</button>
+                <button id="duplicates-delete" class="btn-warning" onclick="deleteSelectedDuplicates()">{% if ui_language == 'en' %}Delete selected files{% else %}Borrar archivos seleccionados{% endif %}</button>
+            </div>
+            <div id="duplicates-results"></div>
+        </div>
+
+                <!-- BLOQUE 1: ESTADO ACTUAL -->
+        <div class="card view-card" data-view="integrity">
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Current system status{% else %}Estado actual del sistema{% endif %}</h2>
+                    <div id="status-text">{% if ui_language == 'en' %}Loading status...{% else %}Cargando estado...{% endif %}</div>
+                    <div id="status-file" style="font-size: 0.85em; color: #666; margin-top: 4px;"></div>
+                </div>
+                <div>
+                    <span id="status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Idle{% else %}En reposo{% endif %}</span>
+                    <button id="btn-scan" onclick="triggerScan()" style="margin-left: 10px;">{% if ui_language == 'en' %}Scan now{% else %}Escanear ahora{% endif %}</button>
+                    <button id="btn-cancel" class="btn-cancel" onclick="cancelScan()">{% if ui_language == 'en' %}Cancel scan{% else %}Cancelar análisis{% endif %}</button>
+                </div>
+            </div>
+            <div class="progress-bar-bg">
+                <div id="progress-fill" class="progress-bar-fill"></div>
+            </div>
+        </div>
+
+        <!-- BLOQUE 2: HISTORIAL -->
+        <div class="card view-card" data-view="integrity">
+            <h2>{% if ui_language == 'en' %}Run history{% else %}Historial de ejecuciones{% endif %}</h2>
             <table>
                 <thead>
                     <tr>
                         <th>ID</th>
-                        <th>Inicio</th>
-                        <th>Fin</th>
-                        <th>Examinados</th>
-                        <th>Errores</th>
-                        <th>Estado</th>
+                        <th>{% if ui_language == 'en' %}Started{% else %}Inicio{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Finished{% else %}Fin{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos scanned{% else %}Fotos examinadas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos with errors{% else %}Fotos con errores{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Missing photos{% else %}Fotos no encontradas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Photos copied to backup{% else %}Fotos copiadas{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Total duration{% else %}Duración total{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th>
                     </tr>
                 </thead>
                 <tbody>
-                    <tr>
-                        <td>#1</td>
-                        <td>2026-10-13 19:39:05</td>
-                        <td>2026-10-13 23:57:01</td>
-                        <td>24,894</td>
-                        <td>0</td>
-                        <td><span style="color: var(--success); font-weight: 600;"><i class="fa-solid fa-check"></i> Finalizado</span></td>
+                    {% for scan in scans %}
+                    <tr class="clickable-row" onclick="selectScan({{ scan[0] }}, this)">
+                        <td>#{{ scan[0] }}</td>
+                        <td>{{ scan[1] }}</td>
+                        <td>{{ scan[2] or ('In progress...' if ui_language == 'en' else 'En curso...') }}</td>
+                        <td>{{ scan[3] }}</td>
+                        <td class="{{ 'text-corrupt' if (scan[4] | default(0, true)) > 0 else '' }}">{{ scan[4] | default(0, true) }}</td>
+                        <td class="{{ 'text-missing' if (scan[5] | default(0, true)) > 0 else '' }}">{{ scan[5] | default(0, true) }}</td>
+                        <td>{{ scan[6] | default(0, true) }}</td>
+                        {% set duration = (scan[7] | default(0, true)) | int %}
+                        <td>{{ '%02d:%02d:%02d' | format(duration // 3600, (duration % 3600) // 60, duration % 60) }}</td>
+                        <td>{% if ui_language == 'en' %}{{ {'EN_PROCESO': 'In progress', 'COMPLETADO': 'Completed', 'OK': 'Completed', 'INTERRUMPIDO': 'Interrupted', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% else %}{{ {'EN_PROCESO': 'En curso', 'COMPLETADO': 'Finalizada', 'OK': 'Finalizada', 'INTERRUMPIDO': 'Interrumpida', 'ERROR': 'Error'}.get(scan[8], scan[8]) }}{% endif %}</td>
                     </tr>
+                    {% endfor %}
                 </tbody>
             </table>
         </div>
-    </main>
+
+        <!-- BLOQUE 3: DETALLE Y ACCIONES DE CUARENTENA -->
+        <div class="card view-card" data-view="integrity" id="detail-card">
+            <div class="detail-header">
+                <div>
+                    <h2 id="detail-title">{% if ui_language == 'en' %}Issue details{% else %}Detalle de incidencias{% endif %}</h2>
+                    <p id="detail-subtitle" style="color: #666; margin: 0;">{% if ui_language == 'en' %}Select a history row to view damaged or missing photos.{% else %}Selecciona una fila del historial para ver las fotos dañadas o no encontradas.{% endif %}</p>
+                </div>
+                <button id="btn-export" class="btn-secondary" style="display: none;" onclick="exportCSV()">{% if ui_language == 'en' %}Download CSV{% else %}Descargar CSV{% endif %}</button>
+            </div>
+
+            <table id="detail-table" style="display: none;">
+                <thead>
+                    <tr>
+                        <th>{% if ui_language == 'en' %}Preview{% else %}Vista previa{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}File path{% else %}Ruta del archivo{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Type{% else %}Tipo{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Error details{% else %}Detalle del error{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Actions{% else %}Acciones{% endif %}</th>
+                    </tr>
+                </thead>
+                <tbody id="detail-tbody">
+                </tbody>
+            </table>
+        </div>
+
+        <div class="card view-card" data-view="statistics" id="statistics-card" hidden>
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Photo library statistics{% else %}Estadísticas de la fototeca{% endif %}</h2>
+                    <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Historical scan, backup and integrity metrics. Issue totals reflect records saved for each scan.{% else %}Métricas históricas de escaneos, copias e integridad. Las incidencias se calculan a partir del registro de cada ejecución.{% endif %}</p>
+                </div>
+            </div>
+            <div class="stats-toolbar" style="margin-top:18px;">
+                <div>
+                    <label for="stats-period">{% if ui_language == 'en' %}Period{% else %}Periodo{% endif %}
+                        <select id="stats-period" onchange="loadStatistics()">
+                            <option value="7">{% if ui_language == 'en' %}Last 7 days{% else %}Últimos 7 días{% endif %}</option>
+                            <option value="30" selected>{% if ui_language == 'en' %}Last 30 days{% else %}Últimos 30 días{% endif %}</option>
+                            <option value="90">{% if ui_language == 'en' %}Last 90 days{% else %}Últimos 90 días{% endif %}</option>
+                            <option value="365">{% if ui_language == 'en' %}Last 365 days{% else %}Últimos 365 días{% endif %}</option>
+                            <option value="0">{% if ui_language == 'en' %}All history{% else %}Todo el histórico{% endif %}</option>
+                        </select>
+                    </label>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn-secondary" onclick="exportStatistics()">{% if ui_language == 'en' %}Export CSV{% else %}Exportar CSV{% endif %}</button>
+                    <button type="button" onclick="loadStatistics()">{% if ui_language == 'en' %}Refresh{% else %}Actualizar{% endif %}</button>
+                </div>
+            </div>
+            <div id="stats-message" aria-live="polite">{% if ui_language == 'en' %}Loading statistics…{% else %}Cargando estadísticas…{% endif %}</div>
+            <div id="stats-kpis" class="stats-kpis"></div>
+            <div id="stats-summary-strip" class="stats-summary-strip" aria-live="polite"></div>
+            <div id="stats-insights" class="stats-insights"></div>
+            <div class="stats-columns">
+                <section class="stats-panel">
+                    <h3>{% if ui_language == 'en' %}Daily activity{% else %}Actividad diaria{% endif %}</h3>
+                    <div id="stats-daily" class="stats-bars"></div>
+                </section>
+                <section class="stats-panel">
+                    <h3>{% if ui_language == 'en' %}Current library health{% else %}Estado actual de la fototeca{% endif %}</h3>
+                    <div id="stats-library" class="stats-library-list"></div>
+                </section>
+            </div>
+            <section class="stats-panel">
+                <h3>{% if ui_language == 'en' %}Daily detail{% else %}Detalle diario{% endif %}</h3>
+                <div id="stats-daily-table" class="stats-table-wrap"></div>
+            </section>
+        </div>
+
+        <!-- BLOQUE 4: CONFIGURACIÓN Y BACKUPS -->
+        <div class="card view-card" data-view="settings" hidden>
+            <h2>{% if ui_language == 'en' %}System settings{% else %}Configuración del sistema{% endif %}</h2>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Automatic scan interval (hours):{% else %}Intervalo de escaneo automático (horas):{% endif %}</label>
+                <input type="number" id="cfg-interval" value="24" min="1">
+            </div>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Notification webhook (Discord / Telegram / generic):{% else %}Webhook de notificación (Discord / Telegram / genérico):{% endif %}</label>
+                <input type="text" id="cfg-webhook" placeholder="https://discord.com/api/webhooks/...">
+            </div>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Excluded folders (comma-separated):{% else %}Carpetas excluidas (separadas por comas):{% endif %}</label>
+                <input type="text" id="cfg-exclude" value="@eaDir,#recycle,@tmp,_cuarentena">
+            </div>
+            <h3>{% if ui_language == 'en' %}Backup configuration{% else %}Configuración de copias de seguridad{% endif %}</h3>
+            <div class="form-group">
+                <label><input type="checkbox" id="cfg-backup-enabled"> {% if ui_language == 'en' %}Enable backups{% else %}Habilitar copias de seguridad{% endif %}</label>
+            </div>
+            <div class="form-group">
+                <label><input type="checkbox" id="cfg-backup-after-scan"> {% if ui_language == 'en' %}Run backup automatically after CRC integrity checks{% else %}Ejecutar automáticamente el backup después de comprobar los CRC{% endif %}</label>
+            </div>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Backup destination path (Docker volume):{% else %}Ruta de destino de la copia de seguridad (volumen Docker):{% endif %}</label>
+                <input type="text" id="cfg-backup-dir" value="/media/backup">
+            </div>
+            <button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button>
+        </div>
+
+        <div class="card view-card" data-view="backup" hidden>
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Backup execution{% else %}Ejecución de copias de seguridad{% endif %}</h2>
+                    <p style="color:var(--muted);margin-top:4px;">{% if ui_language == 'en' %}Start a backup and monitor real file-by-file progress.{% else %}Lanza una copia manual y consulta el progreso real archivo a archivo.{% endif %}</p>
+                </div>
+                <span id="backup-status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Ready{% else %}Preparado{% endif %}</span>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;">
+                <button type="button" id="btn-backup-start" onclick="startBackup()">{% if ui_language == 'en' %}Start backup{% else %}Iniciar backup{% endif %}</button>
+                <button type="button" id="btn-backup-cancel" class="btn-cancel" style="display:none;" onclick="cancelBackup()">{% if ui_language == 'en' %}Cancel backup{% else %}Cancelar backup{% endif %}</button>
+            </div>
+            <p id="backup-status-text" aria-live="polite">{% if ui_language == 'en' %}Waiting for status…{% else %}Esperando estado…{% endif %}</p>
+            <div class="progress-bar-bg" role="progressbar" aria-label="{% if ui_language == 'en' %}Backup progress{% else %}Progreso del backup{% endif %}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="backup-progress">
+                <div class="progress-bar-fill" id="backup-progress-fill"></div>
+            </div>
+            <p id="backup-progress-caption" style="color:var(--muted);font-size:.9em;">0%</p>
+            <p id="backup-current-file" style="overflow-wrap:anywhere;color:var(--muted);"></p>
+            <div class="stats-grid" style="margin-top:16px;">
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Copied: {% else %}Copiados: {% endif %}</span><strong id="backup-copied">0</strong></div>
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Unchanged / skipped: {% else %}Sin cambios / omitidos: {% endif %}</span><strong id="backup-skipped">0</strong></div>
+                <div class="stat-card"><span>{% if ui_language == 'en' %}Errors: {% else %}Errores: {% endif %}</span><strong id="backup-errors">0</strong></div>
+            </div>
+        </div>
+
+        <div class="card view-card" data-view="logs" id="logs-card" hidden>
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Application logs{% else %}Registro de actividad{% endif %}</h2>
+                    <p style="color:var(--muted);margin-top:4px;">{% if ui_language == 'en' %}Recent application events and errors{% else %}Eventos recientes y errores de la aplicación{% endif %}</p>
+                </div>
+                <button type="button" onclick="loadLogs()">{% if ui_language == 'en' %}Refresh logs{% else %}Actualizar registros{% endif %}</button>
+            </div>
+            <div class="log-controls">
+                <label for="logs-level">{% if ui_language == 'en' %}Level{% else %}Nivel{% endif %}</label>
+                <select id="logs-level" onchange="loadLogs()">
+                    <option value="ALL">{% if ui_language == 'en' %}All levels{% else %}Todos los niveles{% endif %}</option>
+                    <option value="DEBUG">DEBUG</option>
+                    <option value="INFO">INFO</option>
+                    <option value="WARNING">WARNING</option>
+                    <option value="ERROR">ERROR</option>
+                    <option value="CRITICAL">CRITICAL</option>
+                </select>
+                <span id="logs-count" style="color:var(--muted);font-size:.9em;"></span>
+            </div>
+            <pre id="log-output" aria-live="polite">{% if ui_language == 'en' %}Loading logs…{% else %}Cargando registros…{% endif %}</pre>
+        </div>
+            </main>
+        </div>
+    </div>
+
+    <script>
+        function showSection(section, button) {
+            if (section === 'statistics') loadStatistics();
+            document.querySelectorAll('[data-view]').forEach(function (panel) {
+                panel.hidden = panel.dataset.view !== section;
+            });
+            document.querySelectorAll('.nav-item[data-section]').forEach(function (item) {
+                if (item.dataset.section === section) {
+                    item.setAttribute('aria-current', 'page');
+                } else {
+                    item.removeAttribute('aria-current');
+                }
+            });
+        }
+
+        function exportStatistics() {
+            const days = document.getElementById('stats-period').value;
+            window.location.href = '/api/statistics/export.csv?days=' + encodeURIComponent(days);
+        }
+
+        function loadStatistics() {
+            const message = document.getElementById('stats-message');
+            const kpis = document.getElementById('stats-kpis');
+            const daily = document.getElementById('stats-daily');
+            const library = document.getElementById('stats-library');
+            const table = document.getElementById('stats-daily-table');
+            if (!message || !kpis || !daily || !library || !table) return;
+            message.textContent = UI_LANGUAGE === 'en' ? 'Loading statistics…' : 'Cargando estadísticas…';
+            const days = document.getElementById('stats-period').value;
+            fetch('/api/statistics?days=' + encodeURIComponent(days))
+                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+                .then(data => {
+                    const s = data.summary || {};
+                    const l = data.library || {};
+                    const rows = data.daily || [];
+                    const duration = Math.round(s.duration_seconds || 0);
+                    const durationLabel = Math.floor(duration / 3600) + ' h ' + Math.floor((duration % 3600) / 60) + ' min';
+                    const cards = [
+                        [UI_LANGUAGE === 'en' ? 'Photos scanned' : 'Fotos examinadas', s.scanned || 0, (s.scan_runs || 0) + (UI_LANGUAGE === 'en' ? ' runs' : ' ejecuciones')],
+                        [UI_LANGUAGE === 'en' ? 'Files copied' : 'Archivos copiados', s.copied || 0, (s.backup_runs || 0) + (UI_LANGUAGE === 'en' ? ' backup runs' : ' ejecuciones de backup')],
+                        [UI_LANGUAGE === 'en' ? 'Damaged records' : 'Registros corruptos', s.corrupt || 0, UI_LANGUAGE === 'en' ? 'Across selected period' : 'En el periodo seleccionado'],
+                        [UI_LANGUAGE === 'en' ? 'Missing records' : 'Registros faltantes', s.missing || 0, UI_LANGUAGE === 'en' ? 'Across selected period' : 'En el periodo seleccionado'],
+                        [UI_LANGUAGE === 'en' ? 'Total scan time' : 'Tiempo total', durationLabel, UI_LANGUAGE === 'en' ? 'Scan + backup duration' : 'Escaneo + copia de seguridad'],
+                        [UI_LANGUAGE === 'en' ? 'Backup errors' : 'Errores de backup', s.backup_errors || 0, (s.backup_skipped || 0) + (UI_LANGUAGE === 'en' ? ' skipped' : ' omitidos')],
+                        [UI_LANGUAGE === 'en' ? 'Verified backups' : 'Copias verificadas', l.verified_backups || s.verified_backups || 0, UI_LANGUAGE === 'en' ? 'Current manifest' : 'Manifiesto actual'],
+                        [UI_LANGUAGE === 'en' ? 'File actions' : 'Acciones sobre archivos', s.file_actions || 0, UI_LANGUAGE === 'en' ? 'Restore, quarantine, resolve…' : 'Restaurar, cuarentena, resolver…']
+                    ];
+                    kpis.innerHTML = '';
+                    cards.forEach(([label, value, note]) => {
+                        const card = document.createElement('div');
+                        card.className = 'stats-kpi';
+                        const title = document.createElement('div'); title.className = 'stats-kpi-label'; title.textContent = label;
+                        const number = document.createElement('strong'); number.className = 'stats-kpi-value'; number.textContent = Number.isFinite(value) ? Number(value).toLocaleString() : value;
+                        const sub = document.createElement('div'); sub.className = 'stats-kpi-note'; sub.textContent = note;
+                        card.append(title, number, sub); kpis.appendChild(card);
+                    });
+
+                    const insightHost = document.getElementById('stats-insights');
+                    const strip = document.getElementById('stats-summary-strip');
+                    const scanned = Number(s.scanned || 0);
+                    const corrupt = Number(s.corrupt || 0);
+                    const missing = Number(s.missing || 0);
+                    const copied = Number(s.copied || 0);
+                    const backupErrors = Number(s.backup_errors || 0);
+                    const backupSkipped = Number(s.backup_skipped || 0);
+                    const totalLibrary = Number(l.total || 0);
+                    const healthyLibrary = Number(l.ok || 0);
+                    const issueTotal = corrupt + missing;
+                    const integrityScore = totalLibrary > 0 ? Math.max(0, Math.min(100, (healthyLibrary / totalLibrary) * 100)) : null;
+                    const backupAttempts = copied + backupSkipped + backupErrors;
+                    const backupSuccess = backupAttempts > 0 ? ((copied + backupSkipped) / backupAttempts) * 100 : null;
+                    const averagePerRun = Number(s.scan_runs || 0) > 0 ? scanned / Number(s.scan_runs) : 0;
+                    const latestDay = rows.length ? rows[rows.length - 1] : null;
+                    const peakDay = rows.reduce((best, row) => !best || Number(row.scanned || 0) > Number(best.scanned || 0) ? row : best, null);
+                    const fmt = value => Number(value || 0).toLocaleString();
+                    const insightCards = [
+                        {
+                            title: UI_LANGUAGE === 'en' ? 'Current integrity score' : 'Índice de integridad actual',
+                            value: integrityScore === null ? '—' : integrityScore.toFixed(1) + '%',
+                            note: totalLibrary ? fmt(healthyLibrary) + ' / ' + fmt(totalLibrary) + (UI_LANGUAGE === 'en' ? ' indexed files healthy' : ' archivos indexados correctos') : (UI_LANGUAGE === 'en' ? 'No indexed files yet' : 'Todavía no hay archivos indexados'),
+                            progress: integrityScore
+                        },
+                        {
+                            title: UI_LANGUAGE === 'en' ? 'Issue rate in selected period' : 'Tasa de incidencias del periodo',
+                            value: (scanned + issueTotal) > 0 ? ((issueTotal / (scanned + issueTotal)) * 100).toFixed(2) + '%' : '—',
+                            note: fmt(issueTotal) + (UI_LANGUAGE === 'en' ? ' corrupt or missing records' : ' registros corruptos o ausentes')
+                        },
+                        {
+                            title: UI_LANGUAGE === 'en' ? 'Backup completion ratio' : 'Éxito de las copias',
+                            value: backupSuccess === null ? '—' : backupSuccess.toFixed(1) + '%',
+                            note: backupAttempts ? fmt(copied) + (UI_LANGUAGE === 'en' ? ' copied · ' : ' copiados · ') + fmt(backupSkipped) + (UI_LANGUAGE === 'en' ? ' unchanged · ' : ' sin cambios · ') + fmt(backupErrors) + (UI_LANGUAGE === 'en' ? ' errors' : ' errores') : (UI_LANGUAGE === 'en' ? 'No backup activity in this period' : 'Sin actividad de backup en este periodo'),
+                            progress: backupSuccess
+                        }
+                    ];
+                    insightHost.innerHTML = '';
+                    insightCards.forEach(item => {
+                        const card = document.createElement('section');
+                        card.className = 'stats-insight';
+                        const title = document.createElement('div'); title.className = 'stats-insight-title'; title.textContent = item.title;
+                        const value = document.createElement('strong'); value.className = 'stats-insight-value'; value.textContent = item.value;
+                        const note = document.createElement('div'); note.className = 'stats-insight-note'; note.textContent = item.note;
+                        card.append(title, value, note);
+                        if (item.progress !== undefined && item.progress !== null) {
+                            const track = document.createElement('div'); track.className = 'stats-health-track';
+                            const fill = document.createElement('div'); fill.className = 'stats-health-fill';
+                            fill.style.width = Math.max(0, Math.min(100, item.progress)) + '%';
+                            if (item.progress < 90) fill.style.background = item.progress < 70 ? 'var(--bad)' : '#d97706';
+                            track.appendChild(fill); card.appendChild(track);
+                        }
+                        insightHost.appendChild(card);
+                    });
+                    strip.innerHTML = '';
+                    const stripItems = [
+                        (UI_LANGUAGE === 'en' ? 'Average per scan: ' : 'Media por escaneo: ') + fmt(averagePerRun),
+                        (UI_LANGUAGE === 'en' ? 'Latest recorded day: ' : 'Último día registrado: ') + (latestDay ? latestDay.day : '—'),
+                        (UI_LANGUAGE === 'en' ? 'Peak scan day: ' : 'Día con más archivos: ') + (peakDay ? peakDay.day + ' (' + fmt(peakDay.scanned) + ')' : '—')
+                    ];
+                    stripItems.forEach(label => { const pill = document.createElement('span'); pill.textContent = label; strip.appendChild(pill); });
+
+                    const barMetrics = [
+                        ['scanned', UI_LANGUAGE === 'en' ? 'Scanned' : 'Examinadas', ''],
+                        ['copied', UI_LANGUAGE === 'en' ? 'Copied' : 'Copiadas', 'copied'],
+                        ['corrupt', UI_LANGUAGE === 'en' ? 'Damaged' : 'Corruptas', 'corrupt'],
+                        ['missing', UI_LANGUAGE === 'en' ? 'Missing' : 'Faltantes', 'missing']
+                    ];
+                    daily.innerHTML = '';
+                    if (!rows.length) {
+                        daily.innerHTML = '<div class="stats-empty">' + (UI_LANGUAGE === 'en' ? 'No scan history for this period yet.' : 'Todavía no hay historial de escaneos en este periodo.') + '</div>';
+                    } else {
+                        rows.slice(-14).forEach(row => {
+                            const heading = document.createElement('div');
+                            heading.style.cssText = 'font-size:.82rem;font-weight:750;margin-top:5px;';
+                            heading.textContent = row.day;
+                            daily.appendChild(heading);
+                            barMetrics.forEach(([key, label, cls]) => {
+                                const line = document.createElement('div'); line.className = 'stats-bar-row';
+                                const name = document.createElement('span'); name.className = 'stats-bar-label'; name.textContent = label;
+                                const track = document.createElement('div'); track.className = 'stats-bar-track';
+                                const fill = document.createElement('div'); fill.className = 'stats-bar-fill ' + cls;
+                                const seriesMax = Math.max(1, ...rows.map(item => Number(item[key] || 0)));
+                                fill.style.width = Math.min(100, (Number(row[key] || 0) / seriesMax) * 100) + '%';
+                                track.appendChild(fill);
+                                const val = document.createElement('strong'); val.className = 'stats-bar-value'; val.textContent = Number(row[key] || 0).toLocaleString();
+                                line.append(name, track, val); daily.appendChild(line);
+                            });
+                        });
+                    }
+
+                    const libraryRows = [
+                        [UI_LANGUAGE === 'en' ? 'Total indexed files' : 'Archivos indexados', l.total || 0],
+                        [UI_LANGUAGE === 'en' ? 'Healthy' : 'Correctos', l.ok || 0],
+                        [UI_LANGUAGE === 'en' ? 'Damaged' : 'Corruptos', l.corrupt || 0],
+                        [UI_LANGUAGE === 'en' ? 'Missing' : 'No encontrados', l.missing || 0],
+                        [UI_LANGUAGE === 'en' ? 'Quarantined' : 'En cuarentena', l.quarantined || 0],
+                        [UI_LANGUAGE === 'en' ? 'Other states' : 'Otros estados', l.other || 0],
+                        [UI_LANGUAGE === 'en' ? 'Verified backup copies' : 'Copias verificadas', s.verified_backups || 0]
+                    ];
+                    library.innerHTML = '';
+                    libraryRows.forEach(([label, value]) => {
+                        const item = document.createElement('div'); item.className = 'stats-library-item';
+                        const name = document.createElement('span'); name.textContent = label;
+                        const amount = document.createElement('strong'); amount.textContent = Number(value || 0).toLocaleString();
+                        item.append(name, amount); library.appendChild(item);
+                    });
+
+                    table.innerHTML = '';
+                    if (!rows.length) {
+                        table.textContent = UI_LANGUAGE === 'en' ? 'No daily records.' : 'No hay registros diarios.';
+                    } else {
+                        const tbl = document.createElement('table');
+                        const headings = UI_LANGUAGE === 'en'
+                            ? ['Date', 'Runs', 'Scanned', 'Copied', 'Damaged', 'Missing', 'Duration (s)']
+                            : ['Fecha', 'Ejecuciones', 'Examinadas', 'Copiadas', 'Corruptas', 'Faltantes', 'Duración (s)'];
+                        const thead = document.createElement('thead'); const trHead = document.createElement('tr');
+                        headings.forEach(label => { const th = document.createElement('th'); th.textContent = label; trHead.appendChild(th); });
+                        thead.appendChild(trHead); tbl.appendChild(thead);
+                        const tbody = document.createElement('tbody');
+                        rows.slice().reverse().forEach(row => {
+                            const tr = document.createElement('tr');
+                            [row.day, row.runs, row.scanned, row.copied, row.corrupt, row.missing, row.duration_seconds].forEach(value => {
+                                const td = document.createElement('td'); td.textContent = typeof value === 'number' ? value.toLocaleString() : value; tr.appendChild(td);
+                            });
+                            tbody.appendChild(tr);
+                        });
+                        tbl.appendChild(tbody); table.appendChild(tbl);
+                    }
+                    const periodLabel = days === '0'
+                        ? (UI_LANGUAGE === 'en' ? 'All available history' : 'Todo el histórico disponible')
+                        : (UI_LANGUAGE === 'en' ? 'Last ' + days + ' days' : 'Últimos ' + days + ' días');
+                    message.textContent = periodLabel + ' · ' + (s.completed_scans || 0) + (UI_LANGUAGE === 'en' ? ' completed scans' : ' escaneos completados');
+                })
+                .catch(() => {
+                    message.textContent = UI_LANGUAGE === 'en' ? 'Could not load statistics.' : 'No se pudieron cargar las estadísticas.';
+                });
+        }
+
+        const UI_LANGUAGE = {{ ui_language|tojson }};
+        const T = UI_LANGUAGE === 'en' ? {
+            idle: 'Idle', scanning: 'Scanning', copyingBackup: 'Backing up',
+            backupPrefix: 'Backup', file: 'File', copied: 'Copied', skipped: 'Skipped', errors: 'Errors',
+            backupDone: 'Backup completed', copiedCount: 'copied', skippedCount: 'skipped', errorCount: 'errors',
+            processing: 'Processing', cancelScan: 'Cancel scan', cancelProcess: 'Cancel operation',
+            cancelConfirm: 'Are you sure you want to cancel the current operation?',
+            cancelSent: 'Cancellation request sent.', corrupt: 'Damaged', missing: 'Missing',
+            preview: 'Preview', quarantine: 'Quarantine', confirmDelete: 'Confirm deletion', ignore: 'Ignore in future',
+            noIssues: 'This run found no damaged or missing files.', issueTitle: 'Issue details — run',
+            quarantineConfirm: 'Move this file to the quarantine folder?', movedToQuarantine: 'File moved to quarantine successfully.',
+            moveError: 'Error moving file', confirmDeleted: 'Do you confirm this file has been deleted and should no longer be listed?',
+            ignoreMissing: 'Stop reporting this missing file?', resolveError: 'Could not update the issue',
+            deletedConfirmed: 'Deletion confirmed. It will not be reported again.',
+            issueIgnored: 'Issue ignored. It will not be reported again.',
+            serverCommunicationError: 'Server communication error.', saved: 'Settings saved successfully.', notAvailable: 'N/A',
+            restore: 'Restore from verified backup', restoreConfirm: 'Restore this file from the verified backup? The current file will be preserved in quarantine.', restoreDone: 'File restored successfully. The previous file was moved to quarantine.', restoreError: 'Could not restore from backup',
+            healthHealthy: 'No pending corruption or missing-file incidents', healthCritical: 'There are corruption or missing-file incidents', healthCounts: 'Files: {total} total · {ok} healthy · {corrupt} damaged · {missing} missing', storageFree: 'Free space: {free}', lastBackup: 'Last backup: {status} · copied: {copied} · skipped: {skipped} · errors: {errors}', readOnly: 'Read-only mode is enabled', duplicateNone: 'No exact duplicates found.', duplicateGroups: 'Duplicate groups: {groups} · extra copies: {files}', duplicateError: 'Could not search for duplicates.', duplicateProcessing: 'Searching for duplicates…', duplicateCancelled: 'Duplicate search cancelled. No partial results or pending CRCs were saved.', duplicateCancelRequested: 'Cancellation requested; waiting for the current file to finish.', duplicateAlreadyRunning: 'A duplicate search is already running.',
+            steps: {'En reposo':'Idle','Backup en reposo':'Backup idle','Buscando archivos...':'Finding files...','Verificando imágenes...':'Checking images...','Verificando archivos desaparecidos...':'Checking for missing files...','Análisis interrumpido por el usuario':'Scan cancelled by user','En reposo (Última ejecución finalizada)':'Idle (last run completed)','Backup finalizado':'Backup completed','Backup cancelado por el usuario':'Backup cancelled by user'}
+        } : {
+            idle: 'En reposo', scanning: 'Escaneando', copyingBackup: 'Copiando archivos al respaldo',
+            backupPrefix: 'Copia de seguridad', file: 'Archivo', copied: 'Copiados', skipped: 'Omitidos', errors: 'Errores',
+            backupDone: 'Copia de seguridad finalizada', copiedCount: 'copiados', skippedCount: 'omitidos', errorCount: 'errores',
+            processing: 'Procesando', cancelScan: 'Cancelar análisis', cancelProcess: 'Cancelar proceso',
+            cancelConfirm: '¿Quieres cancelar el proceso actual?',
+            cancelSent: 'Se ha enviado la solicitud de cancelación.', corrupt: 'Dañada', missing: 'No encontrada',
+            preview: 'Vista previa', quarantine: 'Cuarentena', confirmDelete: 'Confirmar borrado', ignore: 'Ignorar en adelante',
+            noIssues: 'Esta ejecución no ha encontrado archivos dañados ni ausentes.', issueTitle: 'Detalle de incidencias — ejecución',
+            quarantineConfirm: '¿Mover este archivo a la carpeta de cuarentena?', movedToQuarantine: 'El archivo se ha movido a cuarentena correctamente.',
+            moveError: 'Error al mover el archivo', confirmDeleted: '¿Confirmas que el archivo se ha borrado y no debe seguir apareciendo?',
+            ignoreMissing: '¿Quieres dejar de avisar sobre este archivo no encontrado?', resolveError: 'No se pudo actualizar la incidencia',
+            deletedConfirmed: 'Borrado confirmado. No se volverá a avisar.', issueIgnored: 'Incidencia ignorada. No se volverá a avisar.',
+            serverCommunicationError: 'Error de comunicación con el servidor.', saved: 'Configuración guardada correctamente.', notAvailable: 'N/D',
+            restore: 'Restaurar desde copia verificada', restoreConfirm: '¿Restaurar este archivo desde la copia verificada? El archivo actual se conservará en cuarentena.', restoreDone: 'Archivo restaurado correctamente. El anterior se ha movido a cuarentena.', restoreError: 'No se pudo restaurar desde la copia',
+            healthHealthy: 'No hay incidencias pendientes de corrupción o archivos ausentes', healthCritical: 'Hay incidencias de corrupción o archivos no encontrados', healthCounts: 'Archivos: {total} total · {ok} correctos · {corrupt} dañados · {missing} ausentes', storageFree: 'Espacio libre: {free}', lastBackup: 'Última copia: {status} · copiadas: {copied} · omitidas: {skipped} · errores: {errors}', readOnly: 'El modo de solo lectura está activado', duplicateNone: 'No se encontraron duplicados exactos.', duplicateGroups: 'Grupos duplicados: {groups} · copias adicionales: {files}', duplicateError: 'No se pudieron buscar duplicados.', duplicateProcessing: 'Buscando duplicados…', duplicateCancelled: 'Búsqueda cancelada. No se han guardado resultados parciales ni CRC pendientes.', duplicateCancelRequested: 'Cancelación solicitada; esperando a que termine el archivo actual.', duplicateAlreadyRunning: 'Ya hay una búsqueda de duplicados en curso.',
+            steps: {'En reposo':'En reposo','Backup en reposo':'Copia de seguridad en reposo','Buscando archivos...':'Buscando archivos...','Verificando imágenes...':'Verificando imágenes...','Verificando archivos desaparecidos...':'Verificando archivos no encontrados...','Análisis interrumpido por el usuario':'Análisis cancelado por el usuario','En reposo (Última ejecución finalizada)':'En reposo (última ejecución finalizada)','Backup finalizado':'Copia de seguridad finalizada','Backup cancelado por el usuario':'Copia de seguridad cancelada por el usuario'}
+        };
+        function translateStep(step) { if (step === 'Backup automático desactivado') return UI_LANGUAGE === 'en' ? 'Automatic backup after CRC checks is disabled' : step; if (step && step.startsWith('Error en backup:')) return UI_LANGUAGE === 'en' ? step.replace('Error en backup:', 'Backup error:') : step.replace('Error en backup:', 'Error en la copia de seguridad:'); return T.steps[step] || step; }
+
+        let currentSelectedScanId = null;
+
+
+        function formatBytes(value) {
+            if (!value) return '0 B';
+            const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+            let n = value, i = 0;
+            while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+            return `${n.toFixed(i ? 1 : 0)} ${units[i]}`;
+        }
+
+        function loadLogs() {
+            const output = document.getElementById('log-output');
+            const count = document.getElementById('logs-count');
+            const level = document.getElementById('logs-level').value;
+            output.textContent = UI_LANGUAGE === 'en' ? 'Loading logs…' : 'Cargando registros…';
+            fetch('/api/logs?limit=300&level=' + encodeURIComponent(level))
+                .then(r => {
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    return r.json();
+                })
+                .then(data => {
+                    output.textContent = (data.lines || []).join('') ||
+                        (UI_LANGUAGE === 'en' ? 'No log entries available.' : 'No hay registros disponibles.');
+                    count.textContent = (data.count || 0) + (UI_LANGUAGE === 'en' ? ' entries' : ' registros');
+                    output.scrollTop = output.scrollHeight;
+                })
+                .catch(() => {
+                    output.textContent = UI_LANGUAGE === 'en' ? 'Unable to load logs.' : 'No se pudieron cargar los registros.';
+                    count.textContent = '';
+                });
+        }
+
+        function loadHealth() {
+            fetch('/api/health')
+                .then(r => r.json())
+                .then(data => {
+                    const c = data.counts || {};
+                    const summary = document.getElementById('health-summary');
+                    summary.textContent = (data.status === 'critical' ? T.healthCritical : T.healthHealthy)
+                        + ' — ' + T.healthCounts.replace('{total}', c.total || 0)
+                            .replace('{ok}', c.ok || 0).replace('{corrupt}', c.corrupt || 0)
+                            .replace('{missing}', c.missing || 0);
+                    summary.style.color = data.status === 'critical' ? '#b71c1c' : '#1b5e20';
+                    let storageText = T.storageFree.replace('{free}', formatBytes((data.storage || {}).free_bytes || 0));
+                    if (data.last_backup) {
+                        const backup = data.last_backup;
+                        storageText += ' · ' + T.lastBackup.replace('{status}', backup.status)
+                            .replace('{copied}', backup.copied).replace('{skipped}', backup.skipped)
+                            .replace('{errors}', backup.errors);
+                    }
+                    if (data.read_only) storageText += ' · ' + T.readOnly;
+                    document.getElementById('health-storage').textContent = storageText;
+                })
+                .catch(() => { document.getElementById('health-summary').textContent = T.serverCommunicationError; });
+        }
+
+        let duplicateReadOnly = true;
+        let duplicateScanInProgress = false;
+
+        function findDuplicates() {
+            if (duplicateScanInProgress) return;
+            duplicateScanInProgress = true;
+            const findButton = document.getElementById('duplicates-find');
+            const cancelButton = document.getElementById('duplicates-cancel');
+            findButton.disabled = true;
+            cancelButton.style.display = 'inline-block';
+            const summary = document.getElementById('duplicates-summary');
+            const results = document.getElementById('duplicates-results');
+            const actions = document.getElementById('duplicates-actions');
+            summary.textContent = T.duplicateProcessing;
+            results.innerHTML = '';
+            actions.style.display = 'none';
+            fetch('/api/duplicates')
+                .then(r => r.json().then(data => ({ok: r.ok, data})))
+                .then(({ok, data}) => {
+                    if (!ok && data.result !== 'already_running' && data.result !== 'cancelled') throw new Error('HTTP error');
+                    if (data.cancelled || data.result === 'cancelled') {
+                        summary.textContent = T.duplicateCancelled;
+                        return;
+                    }
+                    if (data.result === 'already_running') {
+                        summary.textContent = T.duplicateAlreadyRunning;
+                        return;
+                    }
+                    duplicateReadOnly = !!data.read_only;
+                    if (!data.group_count) {
+                        summary.textContent = T.duplicateNone;
+                        return;
+                    }
+                    summary.textContent = T.duplicateGroups.replace('{groups}', data.group_count).replace('{files}', data.duplicate_files)
+                        + (duplicateReadOnly
+                            ? (UI_LANGUAGE === 'en' ? ' — read-only: proposed candidates only; no files will be deleted.' : ' — modo lectura: solo candidatas propuestas; no se borrará ningún archivo.')
+                            : (UI_LANGUAGE === 'en' ? ' — select which copies to delete; one copy per group must remain.' : ' — selecciona qué copias borrar; debe quedar una por grupo.'));
+                    actions.style.display = 'flex';
+                    document.getElementById('duplicates-export').style.display = duplicateReadOnly ? 'inline-block' : 'none';
+                    document.getElementById('duplicates-delete').style.display = duplicateReadOnly ? 'none' : 'inline-block';
+                    (data.groups || []).forEach((group, groupIndex) => {
+                        const card = document.createElement('section');
+                        card.style.cssText = 'border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0;background:var(--surface-soft)';
+                        const heading = document.createElement('h3');
+                        heading.textContent = (UI_LANGUAGE === 'en' ? 'Duplicate group ' : 'Grupo de duplicados ') + (groupIndex + 1)
+                            + ' · ' + formatBytes(group.size) + ' · CRC32 ' + group.crc32;
+                        card.appendChild(heading);
+                        const grid = document.createElement('div');
+                        grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px';
+                        group.files.forEach(filepath => {
+                            const isCandidate = group.candidates.includes(filepath);
+                            const item = document.createElement('label');
+                            item.style.cssText = 'display:block;min-width:0;background:white;border:1px solid var(--line);border-radius:10px;padding:10px;overflow-wrap:anywhere';
+                            const ext = filepath.split('.').pop().toLowerCase();
+                            const media = document.createElement(['mp4','mov','mkv','avi','m4v','mts','m2ts','3gp','webm'].includes(ext) ? 'video' : 'img');
+                            media.src = '/api/photo/preview?path=' + encodeURIComponent(filepath);
+                            media.style.cssText = 'width:100%;height:150px;object-fit:contain;background:#edf0f5;border-radius:6px;margin-bottom:8px';
+                            if (media.tagName === 'VIDEO') { media.controls = true; media.preload = 'metadata'; }
+                            else { media.alt = UI_LANGUAGE === 'en' ? 'Duplicate preview' : 'Vista previa del duplicado'; }
+                            item.appendChild(media);
+                            const proposed = document.createElement('div');
+                            proposed.style.cssText = 'font-size:.8rem;font-weight:700;margin:4px 0 8px;color:' + (isCandidate ? 'var(--bad)' : 'var(--good)');
+                            proposed.textContent = isCandidate
+                                ? (UI_LANGUAGE === 'en' ? 'Proposed deletion' : 'Candidata a borrar')
+                                : (UI_LANGUAGE === 'en' ? 'Keep this copy' : 'Conservar esta copia');
+                            item.appendChild(proposed);
+                            if (!duplicateReadOnly) {
+                                const checkLabel = document.createElement('span');
+                                const checkbox = document.createElement('input');
+                                checkbox.type = 'checkbox';
+                                checkbox.className = 'duplicate-delete-checkbox';
+                                checkbox.value = filepath;
+                                checkbox.checked = isCandidate;
+                                checkLabel.appendChild(checkbox);
+                                checkLabel.append(' ' + (UI_LANGUAGE === 'en' ? 'Select for deletion' : 'Seleccionar para borrar'));
+                                item.appendChild(checkLabel);
+                            } else {
+                                const note = document.createElement('div');
+                                note.style.fontSize = '.82rem';
+                                note.textContent = isCandidate
+                                    ? (UI_LANGUAGE === 'en' ? 'Candidate only; delete manually after review.' : 'Solo propuesta; bórrala manualmente tras revisarla.')
+                                    : (UI_LANGUAGE === 'en' ? 'Suggested copy to keep.' : 'Copia propuesta para conservar.');
+                                item.appendChild(note);
+                            }
+                            const path = document.createElement('div');
+                            path.style.cssText = 'font-size:.78rem;color:var(--muted);margin-top:8px;overflow-wrap:anywhere';
+                            path.textContent = filepath;
+                            item.appendChild(path);
+                            grid.appendChild(item);
+                        });
+                        card.appendChild(grid);
+                        results.appendChild(card);
+                    });
+                })
+                .catch(() => { summary.textContent = T.duplicateError; })
+                .finally(() => {
+                    duplicateScanInProgress = false;
+                    findButton.disabled = false;
+                    cancelButton.style.display = 'none';
+                });
+        }
+
+        function cancelDuplicateSearch() {
+            if (!duplicateScanInProgress) return;
+            const summary = document.getElementById('duplicates-summary');
+            const cancelButton = document.getElementById('duplicates-cancel');
+            cancelButton.disabled = true;
+            summary.textContent = T.duplicateCancelRequested;
+            fetch('/api/duplicates/cancel', { method: 'POST' })
+                .then(r => r.json().then(data => ({ok: r.ok, data})))
+                .then(({ok, data}) => {
+                    if (!ok && data.result !== 'not_running') {
+                        summary.textContent = T.duplicateError;
+                    }
+                })
+                .catch(() => { summary.textContent = T.duplicateError; })
+                .finally(() => { cancelButton.disabled = false; });
+        }
+
+        function deleteSelectedDuplicates() {
+            const selected = Array.from(document.querySelectorAll('.duplicate-delete-checkbox:checked')).map(el => el.value);
+            if (!selected.length) {
+                alert(UI_LANGUAGE === 'en' ? 'Select at least one file to delete.' : 'Selecciona al menos un archivo para borrar.');
+                return;
+            }
+            const promptText = (UI_LANGUAGE === 'en'
+                ? 'Permanently delete ' + selected.length + ' selected file(s)? This cannot be undone. At least one copy per duplicate group must remain.'
+                : '¿Borrar definitivamente ' + selected.length + ' archivo(s) seleccionado(s)? Esta acción no se puede deshacer. Debe quedar al menos una copia por grupo.')
+                + '\n\n' + selected.join('\n');
+            if (!confirm(promptText)) return;
+            fetch('/api/duplicates/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paths: selected, confirmed: true })
+            })
+            .then(r => r.json().then(data => ({ok: r.ok, data})))
+            .then(({ok, data}) => {
+                if (!ok || !['success', 'partial'].includes(data.result)) {
+                    const messages = {
+                        must_keep_one_per_group: UI_LANGUAGE === 'en' ? 'You must keep at least one copy in every group.' : 'Debes conservar al menos una copia de cada grupo.',
+                        read_only_mode: UI_LANGUAGE === 'en' ? 'Deletion is disabled in read-only mode.' : 'El borrado está deshabilitado en modo lectura.',
+                        not_a_current_duplicate: UI_LANGUAGE === 'en' ? 'The duplicate list changed. Search again before deleting.' : 'La lista de duplicados ha cambiado. Vuelve a buscar antes de borrar.'
+                    };
+                    alert(messages[data.result] || ((UI_LANGUAGE === 'en' ? 'Deletion failed: ' : 'Error al borrar: ') + (data.result || 'error')));
+                    return;
+                }
+                let message = (UI_LANGUAGE === 'en' ? 'Deleted: ' : 'Borrados: ') + (data.deleted || []).length;
+                if ((data.failures || []).length) message += '\\n' + (UI_LANGUAGE === 'en' ? 'Failures: ' : 'Fallos: ') + data.failures.map(x => x.path + ' (' + x.reason + ')').join('\\n');
+                alert(message);
+                findDuplicates();
+                loadHealth();
+            })
+            .catch(() => alert(T.serverCommunicationError));
+        }
+
+        function restoreFromBackup(path) {
+            if (!confirm(T.restoreConfirm + '\\n' + path)) return;
+            fetch('/api/photo/restore', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path })
+            })
+            .then(r => r.json().then(data => ({ok: r.ok, data})))
+            .then(({ok, data}) => {
+                if (!ok || data.result !== 'success') {
+                    alert(T.restoreError + ': ' + (data.result || 'error'));
+                    return;
+                }
+                alert(T.restoreDone);
+                loadHealth();
+                if (currentSelectedScanId) {
+                    const selected = document.querySelector('.clickable-row.selected');
+                    if (selected) selectScan(currentSelectedScanId, selected);
+                }
+            })
+            .catch(() => alert(T.serverCommunicationError));
+        }
+
+        function updateStatus() {
+            fetch('/api/status')
+                .then(r => r.json())
+                .then(data => {
+                    const btn = document.getElementById('btn-scan');
+                    const btnCancel = document.getElementById('btn-cancel');
+                    const badge = document.getElementById('status-badge');
+                    const text = document.getElementById('status-text');
+                    const fileText = document.getElementById('status-file');
+                    const fill = document.getElementById('progress-fill');
+                    const backup = data.backup || {};
+                    const backupRunning = !!backup.is_running;
+                    const scanRunning = !!data.is_running;
+
+                    if (backupRunning) {
+                        btn.disabled = true;
+                        btnCancel.style.display = scanRunning ? 'inline-block' : 'none';
+                        btnCancel.textContent = T.cancelProcess;
+                        badge.className = "badge badge-running";
+                        badge.innerText = T.copyingBackup;
+                        text.innerText = `${T.backupPrefix}: ${translateStep(backup.step)} (${backup.processed} / ${backup.total}) — ${backup.percent}%`;
+                        fileText.innerText = backup.current_file ? `${T.file}: ${backup.current_file} | ${T.copied}: ${backup.copied} | ${T.skipped}: ${backup.skipped} | ${T.errors}: ${backup.errors}` : '';
+                        fill.style.width = `${backup.percent}%`;
+                    } else if (scanRunning) {
+                        btn.disabled = true;
+                        btnCancel.style.display = 'inline-block';
+                        btnCancel.textContent = T.cancelScan;
+                        badge.className = "badge badge-running";
+                        badge.innerText = T.scanning;
+                        text.innerText = `${translateStep(data.step)} (${data.scanned} / ${data.total_estimated})`;
+                        fileText.innerText = data.current_file ? `${T.processing}: ${data.current_file}` : '';
+                        const pct = data.total_estimated > 0 ? (data.scanned / data.total_estimated) * 100 : 0;
+                        fill.style.width = `${pct}%`;
+                    } else {
+                        btn.disabled = false;
+                        btnCancel.style.display = 'none';
+                        badge.className = "badge badge-idle";
+                        badge.innerText = T.idle;
+                        text.innerText = backup.step === "Backup finalizado"
+                            ? `${T.backupDone}: ${backup.copied} ${T.copiedCount}, ${backup.skipped} ${T.skippedCount}, ${backup.errors} ${T.errorCount}`
+                            : backup.step === "Backup cancelado por el usuario" ? translateStep(backup.step) : data.step;
+                        fileText.innerText = "";
+                        fill.style.width = ['Backup finalizado', 'Backup cancelado por el usuario'].includes(backup.step) ? `${backup.percent}%` : "0%";
+                    }
+
+                    const startButton = document.getElementById('btn-backup-start');
+                    const cancelButton = document.getElementById('btn-backup-cancel');
+                    const backupBadge = document.getElementById('backup-status-badge');
+                    const backupText = document.getElementById('backup-status-text');
+                    if (startButton && backupText) {
+                        startButton.disabled = scanRunning || backupRunning;
+                        cancelButton.style.display = backupRunning ? 'inline-block' : 'none';
+                        backupBadge.className = backupRunning ? 'badge badge-running' : 'badge badge-idle';
+                        backupBadge.textContent = backupRunning
+                            ? (UI_LANGUAGE === 'en' ? 'Running' : 'En ejecución')
+                            : (UI_LANGUAGE === 'en' ? 'Ready' : 'Preparado');
+                        backupText.textContent = translateStep(backup.step || (UI_LANGUAGE === 'en' ? 'Waiting for backup' : 'Esperando backup'));
+                        const percent = Math.max(0, Math.min(100, Number(backup.percent || 0)));
+                        document.getElementById('backup-progress-fill').style.width = percent + '%';
+                        document.getElementById('backup-progress').setAttribute('aria-valuenow', String(percent));
+                        document.getElementById('backup-progress-caption').textContent = percent + '% — ' + (backup.processed || 0) + ' / ' + (backup.total || 0);
+                        document.getElementById('backup-current-file').textContent = backup.current_file
+                            ? (UI_LANGUAGE === 'en' ? 'Current file: ' : 'Archivo actual: ') + backup.current_file : '';
+                        document.getElementById('backup-copied').textContent = backup.copied || 0;
+                        document.getElementById('backup-skipped').textContent = backup.skipped || 0;
+                        document.getElementById('backup-errors').textContent = backup.errors || 0;
+                    }
+                })
+                .catch(() => {});
+        }
+
+        function startBackup() {
+            fetch('/api/backup/start', { method: 'POST' })
+                .then(r => r.json().then(data => ({ok: r.ok, data})))
+                .then(({ok, data}) => {
+                    if (!ok) {
+                        const messages = {
+                            read_only_mode: UI_LANGUAGE === 'en' ? 'Backup is disabled in read-only mode.' : 'El backup está deshabilitado en modo de solo lectura.',
+                            backup_disabled: UI_LANGUAGE === 'en' ? 'Enable backups first in Settings.' : 'Activa las copias de seguridad en Configuración antes de iniciar.'
+                        };
+                        if (data.result !== 'already_running') alert(messages[data.result] || (UI_LANGUAGE === 'en' ? 'Could not start backup.' : 'No se pudo iniciar el backup.'));
+                    }
+                    updateStatus();
+                })
+                .catch(() => alert(T.serverCommunicationError));
+        }
+
+        function cancelBackup() {
+            if (!confirm(UI_LANGUAGE === 'en' ? 'Cancel the current backup?' : '¿Cancelar la copia de seguridad en curso?')) return;
+            fetch('/api/backup/cancel', { method: 'POST' })
+                .then(() => updateStatus())
+                .catch(() => alert(T.serverCommunicationError));
+        }
+
+        function triggerScan() {
+            fetch('/api/scan/start', { method: 'POST' }).then(() => updateStatus());
+        }
+
+        function cancelScan() {
+            if (confirm(T.cancelConfirm)) {
+                fetch('/api/scan/cancel', { method: 'POST' })
+                    .then(r => r.json())
+                    .then(() => {
+                        alert(T.cancelSent);
+                        updateStatus();
+                    });
+            }
+        }
+
+        function selectScan(scanId, rowElement) {
+            currentSelectedScanId = scanId;
+            document.querySelectorAll('.clickable-row').forEach(r => r.classList.remove('selected'));
+            rowElement.classList.add('selected');
+
+            fetch(`/api/scans/${scanId}/details`)
+                .then(r => r.json())
+                .then(data => {
+                    const title = document.getElementById('detail-title');
+                    const subtitle = document.getElementById('detail-subtitle');
+                    const table = document.getElementById('detail-table');
+                    const tbody = document.getElementById('detail-tbody');
+                    const exportBtn = document.getElementById('btn-export');
+
+                    title.innerText = `${T.issueTitle} #${scanId}`;
+                    tbody.innerHTML = '';
+
+                    if (data.length === 0) {
+                        subtitle.innerText = T.noIssues;
+                        subtitle.style.display = "block";
+                        table.style.display = "none";
+                        exportBtn.style.display = "none";
+                    } else {
+                        subtitle.style.display = "none";
+                        table.style.display = "table";
+                        exportBtn.style.display = "inline-block";
+
+                        data.forEach(item => {
+                            const tr = document.createElement('tr');
+                            const statusClass = item.status === 'CORRUPT' ? 'text-corrupt' : 'text-missing';
+                            const statusLabel = item.status === 'CORRUPT' ? T.corrupt : T.missing;
+                            
+                            const previewCell = document.createElement('td');
+                            if (item.status === 'CORRUPT') {
+                                const img = document.createElement('img');
+                                img.src = `/api/photo/preview?path=${encodeURIComponent(item.filepath)}`;
+                                img.className = 'img-preview';
+                                img.alt = T.preview;
+                                previewCell.appendChild(img);
+                            } else {
+                                previewCell.textContent = T.notAvailable;
+                            }
+
+                            const pathCell = document.createElement('td');
+                            pathCell.textContent = item.filepath || '';
+                            const statusCell = document.createElement('td');
+                            statusCell.className = statusClass;
+                            statusCell.textContent = statusLabel;
+                            const errorCell = document.createElement('td');
+                            errorCell.textContent = item.error || '';
+                            const actionCell = document.createElement('td');
+                            if (item.status === 'CORRUPT') {
+                                const quarantineBtn = document.createElement('button');
+                                quarantineBtn.className = 'btn-warning';
+                                quarantineBtn.textContent = T.quarantine;
+                                quarantineBtn.addEventListener('click', () => moveToQuarantine(encodeURIComponent(item.filepath)));
+                                actionCell.appendChild(quarantineBtn);
+                            }
+                            if (['CORRUPT', 'MISSING'].includes(item.status) && item.restore_available === true) {
+                                const restoreBtn = document.createElement('button');
+                                restoreBtn.className = 'btn-secondary';
+                                restoreBtn.style.marginLeft = '6px';
+                                restoreBtn.textContent = T.restore;
+                                restoreBtn.addEventListener('click', () => restoreFromBackup(item.filepath));
+                                actionCell.appendChild(restoreBtn);
+                            }
+                            if (item.status === 'MISSING') {
+                                const deletedBtn = document.createElement('button');
+                                deletedBtn.textContent = T.confirmDelete;
+                                deletedBtn.className = 'btn-warning';
+                                deletedBtn.addEventListener('click', () => resolveMissing(item.filepath, 'confirm_deleted'));
+                                const ignoreBtn = document.createElement('button');
+                                ignoreBtn.textContent = T.ignore;
+                                ignoreBtn.className = 'btn-secondary';
+                                ignoreBtn.style.marginLeft = '6px';
+                                ignoreBtn.addEventListener('click', () => resolveMissing(item.filepath, 'ignore'));
+                                actionCell.append(deletedBtn, ignoreBtn);
+                            } else if (item.status !== 'CORRUPT') {
+                                actionCell.textContent = T.notAvailable;
+                            }
+
+                            tr.append(previewCell, pathCell, statusCell, errorCell, actionCell);
+                            tbody.appendChild(tr);
+                        });
+                    }
+                });
+        }
+
+        function moveToQuarantine(encodedPath) {
+            const path = decodeURIComponent(encodedPath);
+            if (confirm(`${T.quarantineConfirm}\n${path}`)) {
+                fetch('/api/photo/quarantine', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path: path })
+                })
+                .then(r => r.json())
+                .then(res => {
+                    if (res.result === 'success') {
+                        alert(T.movedToQuarantine);
+                        if (currentSelectedScanId) selectScan(currentSelectedScanId, document.querySelector('.clickable-row.selected'));
+                    } else {
+                        alert(`${T.moveError}: ${res.message || res.result}`);
+                    }
+                });
+            }
+        }
+
+        function resolveMissing(path, action) {
+            const message = action === 'confirm_deleted'
+                ? `${T.confirmDeleted}\n${path}`
+                : `${T.ignoreMissing}\n${path}`;
+            if (!confirm(message)) return;
+            fetch('/api/photo/missing/resolve', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path, action })
+            })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ok, data}) => {
+                if (!ok || data.result !== 'success') {
+                    alert(`${T.resolveError}: ${data.result || 'error'}`);
+                    return;
+                }
+                alert(action === 'confirm_deleted'
+                    ? T.deletedConfirmed
+                    : T.issueIgnored);
+                if (currentSelectedScanId) {
+                    const selected = document.querySelector('.clickable-row.selected');
+                    if (selected) selectScan(currentSelectedScanId, selected);
+                }
+            })
+           .catch(() => alert(T.serverCommunicationError));
+        }
+
+        function exportCSV() {
+            if (currentSelectedScanId) {
+                window.location.href = `/api/scans/${currentSelectedScanId}/export/csv`;
+            }
+        }
+
+        function loadConfig() {
+            fetch('/api/config')
+                .then(r => r.json())
+                .then(cfg => {
+                    if (cfg.scan_interval_hours) document.getElementById('cfg-interval').value = cfg.scan_interval_hours;
+                    if (cfg.webhook_url) document.getElementById('cfg-webhook').value = cfg.webhook_url;
+                    if (cfg.exclude_folders) document.getElementById('cfg-exclude').value = cfg.exclude_folders;
+                    
+                    // La configuración del backup pertenece a Configuración, no a su pantalla de ejecución.
+                    document.getElementById('cfg-backup-enabled').checked = (cfg.backup_enabled === 'true');
+                    document.getElementById('cfg-backup-after-scan').checked = (cfg.backup_after_scan || 'true') === 'true';
+                    if (cfg.backup_destination_dir) document.getElementById('cfg-backup-dir').value = cfg.backup_destination_dir;
+                });
+        }
+
+        function saveConfig() {
+            const payload = {
+                scan_interval_hours: document.getElementById('cfg-interval').value,
+                webhook_url: document.getElementById('cfg-webhook').value,
+                exclude_folders: document.getElementById('cfg-exclude').value,
+                backup_enabled: document.getElementById('cfg-backup-enabled').checked ? 'true' : 'false',
+                backup_after_scan: document.getElementById('cfg-backup-after-scan').checked ? 'true' : 'false',
+                backup_destination_dir: document.getElementById('cfg-backup-dir').value
+            };
+
+            fetch('/api/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ ok, data }) => {
+                if (!ok || data.result !== 'saved') {
+                    const message = data.message || (UI_LANGUAGE === 'en'
+                        ? 'Could not save settings.'
+                        : 'No se pudo guardar la configuración.');
+                    alert(message);
+                    return;
+                }
+                alert(T.saved);
+                loadConfig();
+            })
+            .catch(() => alert(T.serverCommunicationError));
+        }
+
+        setInterval(updateStatus, 2000);
+        setInterval(loadHealth, 30000);
+        updateStatus();
+        loadHealth();
+        loadConfig();
+        loadLogs();
+    </script>
 </body>
 </html>
