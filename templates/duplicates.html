@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{% if ui_language == 'en' %}Duplicate check{% else %}Comprobar duplicados{% endif %} · DataSentinel{% endblock %}
+{% block content %}
+<h1>{% if ui_language == 'en' %}Duplicate check{% else %}Comprobar duplicados{% endif %} · DataSentinel</h1>
+<div class="card view-card" data-view="duplicates" id="duplicates-card">
+            <div class="status-header">
+                <div>
+                    <h2>{% if ui_language == 'en' %}Exact duplicate files{% else %}Archivos duplicados exactos{% endif %}</h2>
+                    <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Preview exact matches, review proposed deletions and keep at least one copy per group.{% else %}Previsualiza coincidencias exactas, revisa los borrados propuestos y conserva al menos una copia por grupo.{% endif %}</p>
+                </div>
+                <button id="duplicates-find" onclick="findDuplicates()">{% if ui_language == 'en' %}Find duplicates{% else %}Buscar duplicados{% endif %}</button>
+                <button id="duplicates-cancel" class="btn-cancel" style="display:none;margin-left:0;" onclick="cancelDuplicateSearch()">{% if ui_language == 'en' %}Cancel search{% else %}Cancelar búsqueda{% endif %}</button>
+            </div>
+            <div id="duplicates-summary" style="margin-top:12px;"></div>
+            <div id="duplicates-actions" style="display:none;gap:10px;flex-wrap:wrap;margin:14px 0;">
+                <button id="duplicates-export" class="btn-secondary" onclick="window.location.href='/api/duplicates/export.csv'">{% if ui_language == 'en' %}Export candidates CSV{% else %}Exportar candidatas CSV{% endif %}</button>
+                <button id="duplicates-delete" class="btn-warning" onclick="deleteSelectedDuplicates()">{% if ui_language == 'en' %}Delete selected files{% else %}Borrar archivos seleccionados{% endif %}</button>
+            </div>
+            <div id="duplicates-results"></div>
+        </div>
+{% endblock %}
