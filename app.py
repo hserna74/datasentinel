@@ -22,7 +22,6 @@ from database import connect_db, configure_database
 configure_logging()
 logger = logging.getLogger(__name__)
 
-
 app = Flask(__name__)
 
 @app.context_processor
