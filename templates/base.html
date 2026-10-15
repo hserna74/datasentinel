@@ -7,19 +7,28 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body data-page="{{ active_page|default('integrity') }}">
+<header class="topbar">
+  <a class="topbar-brand" href="/" aria-label="DataSentinel — inicio">
+    <span class="brand-mark" aria-hidden="true">✦</span>
+    <span><strong>DataSentinel</strong><small>{% if ui_language == 'en' %}Data integrity and availability{% else %}Integridad y disponibilidad de datos{% endif %}</small></span>
+  </a>
+  <div class="topbar-status"><span class="live-dot" aria-hidden="true"></span><span>{% if ui_language == 'en' %}System active{% else %}Sistema activo{% endif %}</span></div>
+</header>
 <div class="container"><div class="app-shell">
 <aside class="sidebar" aria-label="{% if ui_language == 'en' %}Main navigation{% else %}Navegación principal{% endif %}">
-<div class="sidebar-brand"><strong>DataSentinel</strong><span>{% if ui_language == 'en' %}Data integrity and availability{% else %}Integridad y disponibilidad de datos{% endif %}</span></div>
 <div class="sidebar-label">{% if ui_language == 'en' %}Workspace{% else %}Espacio de trabajo{% endif %}</div>
 <nav class="sidebar-nav">
-<a class="nav-item" href="/" {% if active_page == 'integrity' %}aria-current="page"{% endif %} style="text-decoration:none"><span class="nav-icon" aria-hidden="true">✓</span><span>{% if ui_language == 'en' %}Integrity check{% else %}Comprobar integridad{% endif %}</span></a>
-<a class="nav-item" href="/duplicates" {% if active_page == 'duplicates' %}aria-current="page"{% endif %} style="text-decoration:none"><span class="nav-icon" aria-hidden="true">⧉</span><span>{% if ui_language == 'en' %}Duplicate check{% else %}Comprobar duplicados{% endif %}</span></a>
-<a class="nav-item" href="/statistics" {% if active_page == 'statistics' %}aria-current="page"{% endif %} style="text-decoration:none"><span class="nav-icon" aria-hidden="true">▥</span><span>{% if ui_language == 'en' %}Statistics{% else %}Estadísticas{% endif %}</span></a>
-<a class="nav-item" href="/logs" {% if active_page == 'logs' %}aria-current="page"{% endif %} style="text-decoration:none"><span class="nav-icon" aria-hidden="true">≡</span><span>{% if ui_language == 'en' %}Activity log{% else %}Registro de actividad{% endif %}</span></a>
-<a class="nav-item" href="/backup" {% if active_page == 'backup' %}aria-current="page"{% endif %} style="text-decoration:none"><span class="nav-icon" aria-hidden="true">↻</span><span>{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %}</span></a>
-<a class="nav-item" href="/backup-verification" {% if active_page == 'backup-verification' %}aria-current="page"{% endif %} style="text-decoration:none"><span class="nav-icon" aria-hidden="true">✓</span><span>{% if ui_language == 'en' %}Verify backups{% else %}Verificar integridad{% endif %}</span></a>
-<a class="nav-item" href="/settings" {% if active_page == 'settings' %}aria-current="page"{% endif %} style="text-decoration:none"><span class="nav-icon" aria-hidden="true">⚙</span><span>{% if ui_language == 'en' %}Settings{% else %}Configuración{% endif %}</span></a>
-</nav></aside>
+<a class="nav-item" href="/" {% if active_page == 'integrity' %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">⌂</span><span>{% if ui_language == 'en' %}Integrity check{% else %}Comprobación de integridad{% endif %}</span></a>
+<a class="nav-item" href="/duplicates" {% if active_page == 'duplicates' %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">▢</span><span>{% if ui_language == 'en' %}Duplicate check{% else %}Comprobación de duplicados{% endif %}</span></a>
+<a class="nav-item" href="/statistics" {% if active_page == 'statistics' %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">▥</span><span>{% if ui_language == 'en' %}Statistics{% else %}Estadísticas{% endif %}</span></a>
+<a class="nav-item" href="/logs" {% if active_page == 'logs' %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">≡</span><span>{% if ui_language == 'en' %}Activity log{% else %}Registro de actividad{% endif %}</span></a>
+<a class="nav-item" href="/integrity-crc" {% if active_page == 'integrity-crc' %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">◉</span><span>{% if ui_language == 'en' %}CRC verification{% else %}Verificación CRC{% endif %}</span></a>
+<a class="nav-item" href="/backup" {% if active_page == 'backup' %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">↻</span><span>{% if ui_language == 'en' %}Create backup{% else %}Generar copia de seguridad{% endif %}</span></a>
+<a class="nav-item" href="/backup-verification" {% if active_page == 'backup-verification' %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">✓</span><span>{% if ui_language == 'en' %}Backup verification{% else %}Verificación de copias{% endif %}</span></a>
+<a class="nav-item" href="/settings" {% if active_page == 'settings' %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">⚙</span><span>{% if ui_language == 'en' %}Settings{% else %}Configuración{% endif %}</span></a>
+</nav>
+<div class="sidebar-about"><span class="nav-icon" aria-hidden="true">ⓘ</span><span>{% if ui_language == 'en' %}About DataSentinel{% else %}Acerca de DataSentinel{% endif %}</span></div>
+</aside>
 <main class="main-content">{% block content %}{% endblock %}</main>
 </div></div>
 <script src="/static/app.js" defer></script>
