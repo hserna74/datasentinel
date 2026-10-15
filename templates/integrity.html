@@ -20,6 +20,12 @@
                 </div>
                 <div>
                     <span id="status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Idle{% else %}En reposo{% endif %}</span>
+                    <label for="scan-library" style="display:inline-block;margin-right:8px;">{% if ui_language == 'en' %}Library{% else %}Biblioteca{% endif %}</label>
+                    <select id="scan-library" aria-label="{% if ui_language == 'en' %}Library to scan{% else %}Biblioteca que analizar{% endif %}" style="margin-right:8px;">
+                        <option value="all">{% if ui_language == 'en' %}Photos and videos{% else %}Fotos y vídeos{% endif %}</option>
+                        <option value="photos">{% if ui_language == 'en' %}Photos only{% else %}Solo fotos{% endif %}</option>
+                        <option value="videos">{% if ui_language == 'en' %}Videos only{% else %}Solo vídeos{% endif %}</option>
+                    </select>
                     <button id="btn-scan" onclick="triggerScan()" style="margin-left: 10px;">{% if ui_language == 'en' %}Scan now{% else %}Escanear ahora{% endif %}</button>
                     <button id="btn-cancel" class="btn-cancel" onclick="cancelScan()">{% if ui_language == 'en' %}Cancel scan{% else %}Cancelar análisis{% endif %}</button>
                 </div>
