@@ -67,10 +67,20 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     c = conn.cursor()
     # Seleccionar únicamente archivos marcados estrictamente como 'OK' tras la comprobación
     c.execute("SELECT filepath FROM photos WHERE status = 'OK'")
-    healthy_photos = [row[0] for row in c.fetchall()]
+    healthy_files = [row[0] for row in c.fetchall()]
     conn.close()
-    
+
+    # This backup worker is intentionally scoped to the configured photo root.
+    # Video records share the integrity database but must never be mapped to
+    # photo-backup paths via relative paths such as ../videos/...
     media_root = os.path.realpath(media_dir)
+    healthy_photos = []
+    for filepath in healthy_files:
+        try:
+            if os.path.commonpath([media_root, os.path.realpath(filepath)]) == media_root:
+                healthy_photos.append(filepath)
+        except ValueError:
+            continue
     copied_count = 0
     skipped_count = 0
     error_count = 0
