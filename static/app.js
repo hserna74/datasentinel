@@ -564,7 +564,17 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
         }
 
         function triggerScan() {
-            fetch('/api/scan/start', { method: 'POST' }).then(() => updateStatus());
+            const library = document.getElementById('scan-library')?.value || 'all';
+            fetch('/api/scan/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ library })
+            }).then(response => response.json())
+              .then(data => {
+                  if (data.result === 'started') updateStatus();
+                  else if (data.message) alert(data.message);
+              })
+              .catch(() => alert(T.serverCommunicationError));
         }
 
         function cancelScan() {
