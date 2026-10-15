@@ -311,3 +311,134 @@ body { padding: 24px; background: #f6f8fc; color: var(--ink); }
   th, td { padding: 7px; }
 }
 
+
+
+/* DataSentinel HMI — visual language based on the supplied reference panel. */
+:root {
+  --page: #f4f7fc;
+  --surface: #ffffff;
+  --surface-soft: #f1f5fb;
+  --ink: #17233f;
+  --muted: #65748d;
+  --line: #dce5f2;
+  --brand: #1478f8;
+  --brand-dark: #0e5fce;
+  --brand-soft: #e7f1ff;
+  --good: #079447;
+  --good-soft: #ddfbe8;
+  --warn: #d88a00;
+  --warn-soft: #fff1cb;
+  --bad: #d92d36;
+  --bad-soft: #ffe0e3;
+  --radius: 9px;
+  --shadow: 0 2px 8px rgba(31, 55, 93, .045);
+}
+body { padding: 0 0 30px; background: var(--page); color: var(--ink); }
+.topbar {
+  min-height: 68px; display:flex; align-items:center; justify-content:space-between; gap:20px;
+  padding: 12px 28px; background:#263b5b; color:#fff; box-shadow:0 2px 8px #13213b1c;
+}
+.topbar-brand { display:flex; align-items:center; gap:13px; color:inherit; text-decoration:none; min-width:0; }
+.brand-mark { display:grid; place-items:center; width:40px; height:40px; flex:0 0 40px; border-radius:10px; background:#e9f2ff; color:#1677f8; font-size:25px; font-weight:800; }
+.topbar-brand strong { display:block; font-size:1.08rem; letter-spacing:-.02em; line-height:1.2; }
+.topbar-brand small { display:block; color:#d4deee; font-size:.74rem; margin-top:3px; }
+.topbar-status { display:flex; align-items:center; gap:9px; color:#f0f5ff; font-size:.85rem; white-space:nowrap; }
+.live-dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:#55e58c; box-shadow:0 0 0 4px #55e58c20; }
+.container { max-width:none; margin:0; padding:0; }
+.app-shell { display:grid; grid-template-columns:258px minmax(0,1fr); gap:0; align-items:stretch; min-height:calc(100vh - 68px); }
+.sidebar { position:sticky; top:0; align-self:start; min-height:calc(100vh - 68px); padding:22px 13px 18px; border:0; border-radius:0; background:linear-gradient(180deg,#263b5b 0%,#202f49 100%); color:#fff; box-shadow:none; display:flex; flex-direction:column; }
+.sidebar-label { margin:2px 10px 14px; color:#9fb1cd; font-size:.68rem; letter-spacing:.1em; }
+.sidebar-nav { display:grid; gap:7px; }
+.nav-item { position:relative; display:flex; align-items:center; gap:13px; padding:13px 12px; color:#d6e0f0; border:1px solid transparent; border-radius:7px; font-size:.9rem; font-weight:550; line-height:1.35; }
+.nav-item:hover { color:#fff; background:#ffffff12; }
+.nav-item[aria-current="page"] { color:#fff; background:#3169bd; border-color:#477ed0; box-shadow:inset 3px 0 #fff; }
+.nav-icon { display:inline-grid; place-items:center; width:28px; height:28px; flex:0 0 28px; background:transparent; border:0; color:inherit; font-size:1.35rem; }
+.sidebar-about { display:flex; align-items:center; gap:13px; margin-top:auto; padding:18px 12px 0; border-top:1px solid #ffffff28; color:#aebdd3; font-size:.85rem; }
+.main-content { min-width:0; padding:18px 18px 30px; }
+.container > h1, .main-content > h1 { font-size:1.7rem; line-height:1.2; letter-spacing:-.035em; font-weight:760; margin:0 0 9px; padding:0; border:0; }
+.page-intro { margin:0 0 20px; color:var(--muted); font-size:.92rem; }
+.card { background:var(--surface); padding:22px; border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); margin-bottom:15px; }
+h1,h2,h3 { color:var(--ink); }
+h2 { font-size:1.12rem; margin:0 0 12px; }
+.status-header,.detail-header { gap:16px; }
+.badge { padding:6px 12px; font-size:.8rem; }
+.progress-bar-bg { background:#e9eff8; height:9px; margin-top:16px; }
+.progress-bar-fill { background:var(--brand); }
+button { border-radius:7px; padding:10px 15px; }
+.btn-secondary { background:#fff; color:#314665; border-color:#cbd8eb; }
+.btn-secondary:hover { background:#f2f6fc; color:#17233f; border-color:#9cb3d8; }
+.btn-cancel { background:#fff; }
+table { font-size:.87rem; border-spacing:0; }
+th,td { padding:12px 13px; border-bottom:1px solid var(--line); }
+th { color:#40516d; background:#f2f5fa; font-size:.78rem; text-transform:none; letter-spacing:0; }
+tbody tr:hover td { background:#f8faff; }
+#health-card { border-top:1px solid var(--line); }
+.stats-kpi,.stats-insight { border-radius:9px; box-shadow:none; }
+@media (max-width: 900px) {
+  body { padding:0 0 20px; }
+  .topbar { padding:12px 16px; min-height:62px; }
+  .app-shell { grid-template-columns:1fr; gap:0; }
+  .sidebar { position:relative; top:auto; min-height:0; padding:10px; }
+  .sidebar-label,.sidebar-about { display:none; }
+  .sidebar-nav { grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; }
+  .nav-item { flex-direction:column; justify-content:center; gap:4px; text-align:center; padding:8px 4px; font-size:.72rem; }
+  .nav-icon { height:24px; }
+  .main-content { padding:16px 14px 24px; }
+}
+@media (max-width: 560px) {
+  .topbar-brand small { display:none; }
+  .topbar-status { font-size:.76rem; }
+  .sidebar-nav { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .main-content { padding:14px 10px 20px; }
+  .main-content > h1 { font-size:1.45rem; }
+  .card { padding:15px; }
+  .stats-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
+
+/* Reference dashboard components */
+.integrity-hero { display:flex; align-items:center; gap:20px; padding:22px 24px; margin-bottom:15px; }
+.hero-icon { display:grid; place-items:center; flex:0 0 76px; width:76px; height:76px; border-radius:50%; background:#e4efff; color:#1478f8; font-size:2.6rem; font-weight:800; }
+.hero-copy h1 { margin:0 0 6px; font-size:1.65rem; }
+.hero-copy .page-intro { max-width:760px; margin:0; }
+.integrity-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-bottom:16px; }
+.integrity-kpi { display:flex; align-items:center; gap:15px; min-width:0; padding:18px 16px; border:1px solid var(--line); border-radius:9px; background:#fff; box-shadow:var(--shadow); }
+.kpi-icon { display:grid; place-items:center; width:62px; height:62px; flex:0 0 62px; border-radius:50%; font-size:1.8rem; font-weight:800; }
+.kpi-blue { color:#1677f8; background:#e2efff; }
+.kpi-green { color:#079447; background:#dffbe9; }
+.kpi-amber { color:#d88a00; background:#fff0c8; }
+.kpi-purple { color:#6d43dc; background:#eee5ff; }
+.integrity-kpi > div { min-width:0; display:flex; flex-direction:column; gap:3px; }
+.kpi-label { color:#435573; font-size:.83rem; }
+.integrity-kpi strong { font-size:1.55rem; line-height:1.2; letter-spacing:-.035em; overflow-wrap:anywhere; }
+.integrity-kpi .kpi-date { font-size:1rem; letter-spacing:-.015em; }
+.integrity-kpi small { color:var(--muted); font-size:.76rem; }
+.integrity-kpi .kpi-status { display:inline-flex; align-self:flex-start; margin-top:3px; padding:4px 10px; border-radius:99px; color:#07813d; background:#dcfce7; font-weight:700; }
+.integrity-actions { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 16px; }
+.integrity-actions button { display:inline-flex; align-items:center; gap:8px; padding:11px 17px; }
+.action-link { display:inline-flex; align-items:center; gap:8px; padding:10px 15px; border:1px solid #cbd8eb; border-radius:7px; color:#314665; background:#fff; text-decoration:none; font-size:.88rem; font-weight:700; }
+.action-link:hover { background:#f2f6fc; border-color:#9cb3d8; }
+.scan-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.scan-controls .btn-cancel { margin-left:0; }
+.section-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.section-heading h2 { margin:0; }
+.section-heading a { color:var(--brand); text-decoration:none; font-weight:650; font-size:.88rem; white-space:nowrap; }
+.table-scroll { width:100%; overflow-x:auto; }
+.table-scroll table { min-width:760px; }
+#health-storage { margin-top:6px; }
+#detail-subtitle { color:var(--muted) !important; margin:0; }
+@media (max-width:1200px) {
+ .integrity-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:560px) {
+ .integrity-hero { align-items:flex-start; gap:12px; padding:16px; }
+ .hero-icon { width:48px; height:48px; flex-basis:48px; font-size:1.8rem; }
+ .hero-copy h1 { font-size:1.25rem; }
+ .integrity-kpis { grid-template-columns:1fr; gap:9px; }
+ .integrity-kpi { padding:13px; }
+ .kpi-icon { width:48px; height:48px; flex-basis:48px; font-size:1.4rem; }
+ .integrity-kpi strong { font-size:1.3rem; }
+ .integrity-actions > * { flex:1 1 auto; justify-content:center; }
+ .scan-controls { width:100%; }
+ .scan-controls button { flex:1 1 auto; }
+}
