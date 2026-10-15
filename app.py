@@ -29,6 +29,7 @@ def inject_ui_language():
     return {"ui_language": get_ui_language()}
 
 MEDIA_DIR = "/media/photos"
+VIDEO_DIR = os.getenv("VIDEO_DIR", "/media/videos")
 DB_PATH = "/data/photo_checker.db"
 QUARANTINE_DIR = "/media/photos/_cuarentena"
 
@@ -179,8 +180,9 @@ def get_config(key):
     conn.close()
     return row[0] if row else ""
 
-def scan_photos():
+def scan_photos(library="all"):
     global current_status, backup_status
+    library = library if library in ("photos", "videos", "all") else "all"
     if current_status["is_running"] or backup_status.get("is_running"):
         logger.warning("Scan request ignored because a scan is already running")
         return
@@ -211,17 +213,25 @@ def scan_photos():
     exclude_list = [f.strip() for f in get_config('exclude_folders').split(',') if f.strip()]
     image_extensions = ('.jpg', '.jpeg', '.png', '.webp', '.tiff', '.bmp', '.cr2', '.nef', '.arw', '.dng', '.heic', '.heif')
     video_extensions = ('.mp4', '.mov', '.mkv', '.avi', '.m4v', '.mts', '.m2ts', '.3gp', '.webm')
-    valid_extensions = image_extensions + video_extensions
+    scan_roots = []
+    if library in ("photos", "all"):
+        scan_roots.append((MEDIA_DIR, image_extensions))
+    if library in ("videos", "all"):
+        scan_roots.append((VIDEO_DIR, video_extensions))
     files_to_scan = []
 
-    for root, dirs, files in os.walk(MEDIA_DIR):
-        if cancel_scan_flag.is_set():            break
-        # Filtrar carpetas excluidas
-        dirs[:] = [d for d in dirs if d not in exclude_list and not any(ex in os.path.join(root, d) for ex in exclude_list)]
-        
-        for file in files:
-            if file.lower().endswith(valid_extensions):
-                files_to_scan.append(os.path.join(root, file))
+    for scan_root, valid_extensions in scan_roots:
+        if not os.path.isdir(scan_root):
+            logger.warning("Directorio de %s no accesible: %s", library, scan_root)
+            continue
+        for root, dirs, files in os.walk(scan_root):
+            if cancel_scan_flag.is_set():
+                break
+            # Filtrar carpetas excluidas
+            dirs[:] = [d for d in dirs if d not in exclude_list and not any(ex in os.path.join(root, d) for ex in exclude_list)]
+            for file in files:
+                if file.lower().endswith(valid_extensions):
+                    files_to_scan.append(os.path.join(root, file))
 
     if cancel_scan_flag.is_set():
         end_time = datetime.now()
@@ -322,6 +332,14 @@ def scan_photos():
     placeholders = ','.join('?' for _ in resolved_statuses)
     c.execute(f"SELECT filepath FROM photos WHERE status NOT IN ({placeholders})", resolved_statuses)
     db_paths = [r[0] for r in c.fetchall()]
+    scan_root_paths = [os.path.realpath(root) for root, _ in scan_roots]
+    db_paths = [
+        path for path in db_paths
+        if any(
+            os.path.commonpath([root, os.path.realpath(path)]) == root
+            for root in scan_root_paths
+        )
+    ]
 
     for db_path in db_paths:
         if cancel_scan_flag.is_set():
@@ -418,7 +436,14 @@ def scan_photos():
     backup_conn.close()
 
     try:
-            run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, backup_cancel_flag)
+            if library == "videos":
+                backup_status = {
+                    "is_running": False, "step": "Backup omitido: el backup de vídeos aún no está configurado",
+                    "current_file": "", "processed": 0, "total": 0,
+                    "copied": 0, "skipped": 0, "errors": 0, "percent": 100
+                }
+            else:
+                run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, backup_cancel_flag)
     except Exception as e:
         logger.exception("Unexpected backup error for scan #%s", scan_id)
         backup_status = {
@@ -658,9 +683,13 @@ def api_cancel_backup():
 
 @app.route('/api/scan/start', methods=['POST'])
 def api_start_scan():
+    data = request.get_json(silent=True) or {}
+    library = data.get("library", "all")
+    if library not in ("photos", "videos", "all"):
+        return jsonify({"result": "error", "message": "Biblioteca no válida"}), 400
     if not current_status["is_running"] and not backup_status.get("is_running"):
-        threading.Thread(target=scan_photos, daemon=True).start()
-        return jsonify({"result": "started"})
+        threading.Thread(target=scan_photos, kwargs={"library": library}, daemon=True).start()
+        return jsonify({"result": "started", "library": library})
     return jsonify({"result": "already_running"})
 
 @app.route('/api/scan/cancel', methods=['POST'])
