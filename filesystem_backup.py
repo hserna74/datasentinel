@@ -139,6 +139,12 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             logger.warning("Origen no disponible para la relación %s: %s", relation["id"], source)
             totals["errors"] += 1
             continue
+        if not os.path.isdir(destination):
+            # Do not silently create a destination in the container layer when a
+            # configured Docker volume is absent or has not been mounted.
+            logger.warning("Destino no disponible para la relación %s: %s", relation["id"], destination)
+            totals["errors"] += 1
+            continue
         # Never let a recursive copy traverse into its own destination or back up its own backup.
         src_real, dst_real = os.path.realpath(source), os.path.realpath(destination)
         if os.path.commonpath([src_real, dst_real]) in (src_real, dst_real):
