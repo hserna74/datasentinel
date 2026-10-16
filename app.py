@@ -442,7 +442,11 @@ def scan_photos(library="photos"):
                     "copied": 0, "skipped": 0, "errors": 0, "percent": 100
                 }
             else:
-                run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, backup_cancel_flag)
+                from filesystem_backup import list_filesystem_backup_relations, run_configured_filesystem_backups
+                if list_filesystem_backup_relations(DB_PATH):
+                    run_configured_filesystem_backups(DB_PATH, update_backup_progress, backup_cancel_flag)
+                else:
+                    run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, backup_cancel_flag)
     except Exception as e:
         logger.exception("Unexpected backup error for scan #%s", scan_id)
         backup_status = {
