@@ -45,6 +45,21 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertTrue(delete_filesystem_backup_relation(db, relation_id))
             self.assertEqual(list_filesystem_backup_relations(db), [])
 
+    def test_source_only_catalog_is_valid_and_never_selected_for_backup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "analysis-only")
+            os.mkdir(source)
+            relation_id = add_filesystem_backup_relation(db, "Solo análisis", source, "")
+            relation = next(item for item in list_filesystem_backup_relations(db)
+                            if item["id"] == relation_id)
+            self.assertEqual(relation["name"], "Solo análisis")
+            self.assertEqual(relation["source_path"], source)
+            self.assertIsNone(relation["destination_path"])
+            result = run_configured_filesystem_backups(db)
+            self.assertEqual(result["copied"], 0)
+            self.assertEqual(result["errors"], 0)
+
     def test_generic_audio_is_copied_and_crc_recorded_without_semantic_validator(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
