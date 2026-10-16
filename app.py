@@ -667,29 +667,26 @@ def api_status():
 
 @app.route('/api/backup/start', methods=['POST'])
 def api_start_backup():
-    global backup_status
-    # La copia de seguridad solo lee los originales y escribe en el destino;
-    # el modo de solo lectura no debe impedirla.
+    # El backup se encola incluso si hay otro trabajo activo.
     if get_config('backup_enabled') != 'true':
         return jsonify({"result": "backup_disabled"}), 409
-    with backup_lock:
-        if current_status.get("is_running") or backup_status.get("is_running"):
-            return jsonify({"result": "already_running"}), 409
-        backup_cancel_flag.clear()
-        backup_status = {
-            "is_running": True, "step": "Preparando copia de seguridad",
-            "current_file": "", "processed": 0, "total": 0,
-            "copied": 0, "skipped": 0, "errors": 0, "percent": 0
-        }
-        threading.Thread(target=run_manual_backup, daemon=True).start()
-    return jsonify({"result": "started"})
+    task = task_manager.submit("backup", "Copia de seguridad")
+    return jsonify({"result": "queued", "task": task})
 
 
 @app.route('/api/backup/cancel', methods=['POST'])
 def api_cancel_backup():
-    if backup_status.get("is_running"):
-        backup_cancel_flag.set()
-        return jsonify({"result": "cancel_signaled"})
+    data = request.get_json(silent=True) or {}
+    task_id = data.get("task_id")
+    if task_id:
+        try:
+            return jsonify({"result": "cancellation_requested", "task": task_manager.cancel(str(task_id))})
+        except TaskNotFound:
+            return jsonify({"result": "not_found"}), 404
+    active = next((t for t in task_manager.list_tasks(active_only=True)
+                   if t["task_type"] == "backup" and t["status"] == "running"), None)
+    if active:
+        return jsonify({"result": "cancellation_requested", "task": task_manager.cancel(active["id"])})
     return jsonify({"result": "not_running"})
 
 
@@ -703,17 +700,24 @@ def api_start_scan():
         return jsonify({"result": "error", "message": f"No se encuentra la biblioteca de fotos: {MEDIA_DIR}"}), 400
     if library in ("videos", "all") and not os.path.isdir(VIDEO_DIR):
         return jsonify({"result": "error", "message": f"No se encuentra la biblioteca de grabaciones: {VIDEO_DIR}"}), 400
-    if not current_status["is_running"] and not backup_status.get("is_running"):
-        threading.Thread(target=scan_photos, kwargs={"library": library}, daemon=True).start()
-        return jsonify({"result": "started", "library": library})
-    return jsonify({"result": "already_running"})
+    task = task_manager.submit("scan", "Escaneo de integridad", catalog_name=library,
+                               payload={"library": library})
+    return jsonify({"result": "queued", "library": library, "task": task})
+
 
 @app.route('/api/scan/cancel', methods=['POST'])
 def api_cancel_scan():
-    if current_status["is_running"]:
-        cancel_scan_flag.set()
-        backup_cancel_flag.set()
-        return jsonify({"result": "cancel_signaled"})
+    data = request.get_json(silent=True) or {}
+    task_id = data.get("task_id")
+    if task_id:
+        try:
+            return jsonify({"result": "cancellation_requested", "task": task_manager.cancel(str(task_id))})
+        except TaskNotFound:
+            return jsonify({"result": "not_found"}), 404
+    active = next((t for t in task_manager.list_tasks(active_only=True)
+                   if t["task_type"] == "scan" and t["status"] == "running"), None)
+    if active:
+        return jsonify({"result": "cancellation_requested", "task": task_manager.cancel(active["id"])})
     return jsonify({"result": "not_running"})
 
 def is_path_in_media(filepath):
@@ -724,6 +728,57 @@ def is_path_in_media(filepath):
         return os.path.commonpath([media_root, candidate]) == media_root
     except (OSError, ValueError):
         return False
+
+# Cola central persistente. Los ejecutores se registran antes de arrancar el worker
+# para evitar que una tarea pendiente se marque como fallida durante el arranque.
+from task_manager import TaskManager, TaskNotFound
+
+task_manager = TaskManager(DB_PATH, auto_start=False)
+
+
+def _run_queued_scan(payload, cancel_event):
+    library = payload.get("library", "photos")
+    cancel_scan_flag.clear()
+    backup_cancel_flag.clear()
+    worker = threading.Thread(target=scan_photos, kwargs={"library": library}, daemon=True)
+    worker.start()
+    while worker.is_alive():
+        if cancel_event.wait(0.1):
+            # scan_photos inicializa su bandera al comenzar; esperar a que entre
+            # en ejecución evita perder una cancelación solicitada muy pronto.
+            deadline = time.monotonic() + 2
+            while worker.is_alive() and not current_status.get("is_running") and time.monotonic() < deadline:
+                time.sleep(0.02)
+            cancel_scan_flag.set()
+            backup_cancel_flag.set()
+        worker.join(0.1)
+    return {"library": library, "scanned": current_status.get("scanned", 0),
+            "step": current_status.get("step", "")}
+
+
+def _run_queued_backup(payload, cancel_event):
+    stop_monitor = threading.Event()
+    def monitor_cancel():
+        while not stop_monitor.wait(0.1):
+            if cancel_event.is_set():
+                backup_cancel_flag.set()
+                return
+    monitor = threading.Thread(target=monitor_cancel, daemon=True)
+    monitor.start()
+    try:
+        run_manual_backup()
+        return {"copied": backup_status.get("copied", 0),
+                "skipped": backup_status.get("skipped", 0),
+                "errors": backup_status.get("errors", 0),
+                "step": backup_status.get("step", "")}
+    finally:
+        stop_monitor.set()
+        monitor.join(timeout=1)
+
+
+task_manager.register_handler("scan", _run_queued_scan)
+task_manager.register_handler("backup", _run_queued_backup)
+task_manager.start()
 
 from routes import register_routes
 
