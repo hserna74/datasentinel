@@ -307,7 +307,35 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
             results.innerHTML = '';
             actions.style.display = 'none';
             fetch('/api/duplicates')
-                .then(r => r.json().then(data => ({ok: r.ok, data})))
+                .then(r => r.json().then(data => ({httpOk: r.ok, data})))
+                .then(({httpOk, data}) => {
+                    if (data.result !== 'queued') return {ok: httpOk, data};
+                    const taskId = data.task.id;
+                    return new Promise((resolve, reject) => {
+                        let attempts = 0;
+                        const poll = () => {
+                            fetch('/api/tasks?limit=1000')
+                                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+                                .then(tasks => {
+                                    const task = [...(tasks.active || []), ...(tasks.history || [])].find(item => item.id === taskId);
+                                    if (!task) throw new Error('Task disappeared from queue');
+                                    if (['completed', 'completed_with_errors'].includes(task.status)) {
+                                        resolve({ok: true, data: task.result || {result: 'success', groups: [], group_count: 0, duplicate_files: 0, read_only: true}});
+                                    } else if (task.status === 'cancelled' || task.status === 'interrupted') {
+                                        resolve({ok: true, data: {result: 'cancelled', cancelled: true}});
+                                    } else if (task.status === 'failed') {
+                                        reject(new Error(task.error || task.message || 'Duplicate task failed'));
+                                    } else if (++attempts > 7200) {
+                                        reject(new Error('Timed out waiting for duplicate task'));
+                                    } else {
+                                        window.setTimeout(poll, 500);
+                                    }
+                                })
+                                .catch(reject);
+                        };
+                        poll();
+                    });
+                })
                 .then(({ok, data}) => {
                     if (!ok && data.result !== 'already_running' && data.result !== 'cancelled') throw new Error('HTTP error');
                     if (data.cancelled || data.result === 'cancelled') {
