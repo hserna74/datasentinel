@@ -529,9 +529,18 @@ with connect_db(DB_PATH) as conn:
 cleanup_orphaned_scans()
 
 # Programador
+def enqueue_scheduled_scan():
+    """Route scheduled scans through the same FIFO queue as manual work."""
+    # task_manager is initialized below during module startup, before the first
+    # interval trigger can fire.
+    task_manager.submit("scan", "Escaneo programado", catalog_name="photos",
+                        payload={"library": "photos", "scheduled": True})
+
+
 scheduler = BackgroundScheduler(daemon=True)
 interval = int(get_config('scan_interval_hours') or '24')
-scheduler.add_job(scan_photos, 'interval', hours=interval, id='photo_scan_job')
+scheduler.add_job(enqueue_scheduled_scan, 'interval', hours=interval,
+                  id='photo_scan_job', max_instances=1, coalesce=True)
 scheduler.start()
 
 # ENDPOINTS API Y FUNCIONALIDADES
@@ -754,6 +763,35 @@ def _run_queued_scan(payload, cancel_event):
         worker.join(0.1)
     return {"library": library, "scanned": current_status.get("scanned", 0),
             "step": current_status.get("step", "")}
+
+
+def _run_queued_verification(payload, cancel_event):
+    """Run backup verification inside the shared queue and bridge cancellation."""
+    from backup_verification import (
+        run_backup_verification, verification_cancel_event, verification_status,
+    )
+    stop_monitor = threading.Event()
+
+    def monitor_cancel():
+        while not stop_monitor.wait(0.1):
+            if cancel_event.is_set():
+                verification_cancel_event.set()
+                return
+
+    monitor = threading.Thread(target=monitor_cancel, daemon=True)
+    monitor.start()
+    try:
+        run_backup_verification(DB_PATH, get_config)
+        return {
+            "verified": verification_status.get("verified", 0),
+            "missing": verification_status.get("missing", 0),
+            "mismatched": verification_status.get("mismatched", 0),
+            "errors": verification_status.get("errors", 0),
+            "step": verification_status.get("step", ""),
+        }
+    finally:
+        stop_monitor.set()
+        monitor.join(timeout=1)
 
 
 def _run_queued_backup(payload, cancel_event):
