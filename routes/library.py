@@ -207,98 +207,88 @@ def register_library_routes(app, core):
         )
     
     
-    @app.route('/api/duplicates')
-    def api_duplicates():
-        """Busca duplicados exactos por CRC32 y tamaño, con cancelación cooperativa."""
-        if not _duplicate_scan_lock.acquire(blocking=False):
-            return jsonify({"result": "already_running", "cancelled": False}), 409
+    task_manager = core.task_manager
 
-        _duplicate_scan_cancel.clear()
+    def run_duplicate_scan(payload, cancel_event):
+        """Calcula duplicados dentro del worker central, con cancelación cooperativa."""
+        conn = connect_db(DB_PATH)
         try:
+            rows = conn.execute("SELECT filepath, mtime, size, crc32 FROM photos WHERE status = 'OK' ORDER BY filepath").fetchall()
+        finally:
+            conn.close()
+        grouped, errors, crc_updates = {}, 0, []
+        total = len(rows)
+        for index, (filepath, saved_mtime, saved_size, cached_crc) in enumerate(rows, 1):
+            if cancel_event.is_set():
+                return {"result": "cancelled", "cancelled": True, "processed": index - 1, "total": total}
+            if not is_path_in_media(filepath) or not os.path.isfile(filepath):
+                continue
+            try:
+                stat = os.stat(filepath)
+                if stat.st_mtime != saved_mtime or stat.st_size != saved_size:
+                    continue
+                crc = cached_crc or calculate_crc32(filepath)
+                if not crc:
+                    errors += 1
+                    continue
+                if not cached_crc:
+                    crc_updates.append((crc, filepath, saved_mtime, saved_size))
+                grouped.setdefault((crc, saved_size), []).append(filepath)
+            except OSError:
+                errors += 1
+        if cancel_event.is_set():
+            return {"result": "cancelled", "cancelled": True, "processed": total, "total": total}
+        if crc_updates and not is_read_only_mode():
             conn = connect_db(DB_PATH)
             try:
-                rows = conn.execute(
-                    "SELECT filepath, mtime, size, crc32 FROM photos WHERE status = 'OK' ORDER BY filepath"
-                ).fetchall()
+                conn.executemany("UPDATE photos SET crc32 = ? WHERE filepath = ? AND mtime = ? AND size = ?", crc_updates)
+                conn.commit()
             finally:
                 conn.close()
+        groups = []
+        for (crc, size), paths in grouped.items():
+            if len(paths) > 1:
+                paths = sorted(paths)
+                groups.append({"crc32": crc, "size": size, "count": len(paths), "files": paths, "keep": paths[0], "candidates": paths[1:]})
+        groups.sort(key=lambda item: (-item["count"], -item["size"]))
+        return {"result": "success", "cancelled": False, "groups": groups, "group_count": len(groups),
+                "duplicate_files": sum(g["count"] - 1 for g in groups), "errors": errors,
+                "method": "CRC32+size", "read_only": is_read_only_mode()}
 
-            grouped, errors = {}, 0
-            crc_updates = []
-            processed = 0
-            total = len(rows)
-            for filepath, saved_mtime, saved_size, cached_crc in rows:
-                if _duplicate_scan_cancel.is_set():
-                    return jsonify({
-                        "result": "cancelled", "cancelled": True,
-                        "processed": processed, "total": total,
-                        "read_only": is_read_only_mode()
-                    })
-                processed += 1
-                if not is_path_in_media(filepath) or not os.path.isfile(filepath):
-                    continue
-                try:
-                    stat = os.stat(filepath)
-                    if stat.st_mtime != saved_mtime or stat.st_size != saved_size:
-                        continue
-                    crc = cached_crc or calculate_crc32(filepath)
-                    if not crc:
-                        errors += 1
-                        continue
-                    if not cached_crc:
-                        crc_updates.append((crc, filepath, saved_mtime, saved_size))
-                    grouped.setdefault((crc, saved_size), []).append(filepath)
-                except OSError:
-                    errors += 1
+    task_manager.register_handler("duplicates", run_duplicate_scan)
 
-            # If cancellation arrived while the last CRC was being calculated,
-            # do not persist pending CRC cache entries or return partial results.
-            if _duplicate_scan_cancel.is_set():
-                return jsonify({
-                    "result": "cancelled", "cancelled": True,
-                    "processed": processed, "total": total,
-                    "read_only": is_read_only_mode()
-                })
+    def latest_duplicate_result():
+        for task in task_manager.list_tasks(active_only=False, limit=1000):
+            if task.get("task_type") == "duplicates" and task.get("status") in ("completed", "completed_with_errors"):
+                result = task.get("result")
+                if isinstance(result, dict) and result.get("result") == "success":
+                    return result
+        return None
 
-            # Persist CRCs only after filesystem I/O has finished, in one short transaction.
-            if crc_updates:
-                conn = connect_db(DB_PATH)
-                try:
-                    conn.executemany(
-                        "UPDATE photos SET crc32 = ? WHERE filepath = ? AND mtime = ? AND size = ?",
-                        crc_updates,
-                    )
-                    conn.commit()
-                finally:
-                    conn.close()
-
-            groups = []
-            for (crc, size), paths in grouped.items():
-                if len(paths) > 1:
-                    paths = sorted(paths)
-                    groups.append({"crc32": crc, "size": size, "count": len(paths),
-                                   "files": paths, "keep": paths[0], "candidates": paths[1:]})
-            groups.sort(key=lambda item: (-item["count"], -item["size"]))
-            return jsonify({"result": "success", "cancelled": False,
-                            "groups": groups, "group_count": len(groups),
-                            "duplicate_files": sum(g["count"] - 1 for g in groups),
-                            "errors": errors, "method": "CRC32+size",
-                            "read_only": is_read_only_mode()})
-        finally:
-            _duplicate_scan_lock.release()
+    @app.route('/api/duplicates')
+    def api_duplicates():
+        """Encola la búsqueda de duplicados en la cola FIFO central."""
+        active = next((task for task in task_manager.list_tasks(active_only=True, limit=1000) if task.get("task_type") == "duplicates"), None)
+        if active:
+            return jsonify({"result": "already_running", "task": active}), 409
+        task = task_manager.submit("duplicates", "Comprobación de duplicados")
+        return jsonify({"result": "queued", "task": task}), 202
 
     @app.route('/api/duplicates/cancel', methods=['POST'])
     def cancel_duplicate_scan():
-        """Solicita detener la búsqueda de duplicados en el siguiente punto seguro."""
-        if not _duplicate_scan_lock.locked():
+        """Solicita la cancelación de la tarea central de duplicados."""
+        active = next((task for task in task_manager.list_tasks(active_only=True, limit=1000) if task.get("task_type") == "duplicates"), None)
+        if not active:
             return jsonify({"result": "not_running", "cancelled": False}), 409
-        _duplicate_scan_cancel.set()
-        return jsonify({"result": "cancellation_requested", "cancelled": True})
+        task = task_manager.cancel(active["id"])
+        return jsonify({"result": "cancellation_requested", "cancelled": True, "task": task})
 
     @app.route('/api/duplicates/export.csv')
     def export_duplicate_candidates_csv():
         """Exporta candidatas a eliminación sin modificar ningún archivo."""
-        data = api_duplicates().get_json()
+        data = latest_duplicate_result()
+        if data is None:
+            return jsonify({"result": "no_completed_duplicate_scan"}), 409
         output = io.StringIO()
         writer = csv.writer(output, delimiter=';')
         writer.writerow(['CRC32', 'Tamaño (bytes)', 'Ruta', 'Acción propuesta'])
@@ -328,7 +318,9 @@ def register_library_routes(app, core):
         if len(set(selected)) != len(selected):
             return jsonify({"result": "duplicate_selection"}), 400
     
-        duplicate_data = api_duplicates().get_json()
+        duplicate_data = latest_duplicate_result()
+        if duplicate_data is None:
+            return jsonify({"result": "no_completed_duplicate_scan"}), 409
         group_by_path = {}
         for group in duplicate_data.get('groups', []):
             for path in group['files']:
