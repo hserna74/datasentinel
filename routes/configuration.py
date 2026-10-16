@@ -9,6 +9,7 @@ def register_configuration_routes(app, core):
     get_config = core.get_config
     scheduler = core.scheduler
     render_template = core.render_template
+    task_manager = core.task_manager
 
 
     @app.route('/duplicates')
@@ -124,6 +125,60 @@ def register_configuration_routes(app, core):
             return jsonify({"result": "deleted"})
         return jsonify({"result": "not_found"}), 404
 
+
+    @app.route('/api/catalog-operations/catalogs')
+    def catalog_operation_catalogs():
+        from filesystem_backup import ensure_filesystem_backup_table, list_filesystem_backup_relations
+        operation = (request.args.get('operation') or '').strip()
+        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates'):
+            return jsonify({"result": "error", "message": "Operación no válida."}), 400
+        ensure_filesystem_backup_table(DB_PATH)
+        relations = list_filesystem_backup_relations(DB_PATH, enabled_only=True)
+        if operation in ('backup', 'backup_verification'):
+            relations = [item for item in relations if item.get('destination_path')]
+        return jsonify({"operation": operation, "catalogs": [
+            {"id": item["id"], "name": item["name"], "has_destination": bool(item.get("destination_path"))}
+            for item in relations
+        ]})
+
+    @app.route('/api/catalog-operations/enqueue', methods=['POST'])
+    def enqueue_catalog_operation():
+        from filesystem_backup import ensure_filesystem_backup_table, list_filesystem_backup_relations
+        data = request.get_json(silent=True) or {}
+        operation = str(data.get('operation') or '').strip()
+        raw_ids = data.get('catalog_ids')
+        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates'):
+            return jsonify({"result": "error", "message": "Operación no válida."}), 400
+        if not isinstance(raw_ids, list) or not raw_ids:
+            return jsonify({"result": "error", "message": "Selecciona al menos un catálogo."}), 400
+        try:
+            catalog_ids = list(dict.fromkeys(int(value) for value in raw_ids))
+        except (TypeError, ValueError):
+            return jsonify({"result": "error", "message": "Selección de catálogos no válida."}), 400
+        ensure_filesystem_backup_table(DB_PATH)
+        relations = list_filesystem_backup_relations(DB_PATH, enabled_only=True)
+        by_id = {item["id"]: item for item in relations}
+        if any(catalog_id not in by_id for catalog_id in catalog_ids):
+            return jsonify({"result": "error", "message": "Un catálogo seleccionado ya no existe o está desactivado. Vuelve a seleccionar."}), 409
+        selected = [by_id[catalog_id] for catalog_id in catalog_ids]
+        if operation in ('backup', 'backup_verification') and any(not item.get('destination_path') for item in selected):
+            return jsonify({"result": "error", "message": "La operación requiere destino en todos los catálogos seleccionados."}), 400
+        labels = [item["name"] for item in selected]
+        titles = {
+            "backup": "Backup de catálogos",
+            "backup_verification": "Verificación de backups por catálogo",
+            "crc": "Comprobación CRC de catálogos",
+            "duplicates": "Búsqueda de duplicados en catálogos",
+        }
+        try:
+            task = task_manager.submit(
+                "catalog_operation", titles[operation],
+                catalog_name=", ".join(labels),
+                payload={"operation": operation, "catalog_ids": catalog_ids, "catalog_names": labels},
+            )
+            return jsonify({"result": "queued", "task": task}), 202
+        except ValueError as exc:
+            return jsonify({"result": "error", "message": str(exc)}), 400
 
     @app.route('/api/filesystem-file-types', methods=['GET', 'POST'])
     def filesystem_file_types_api():
