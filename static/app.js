@@ -195,7 +195,6 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                 });
         }
 
-        const UI_LANGUAGE = document.documentElement.lang || 'es';
         const T = UI_LANGUAGE === 'en' ? {
             idle: 'Idle', scanning: 'Scanning', copyingBackup: 'Backing up',
             backupPrefix: 'Backup', file: 'File', copied: 'Copied', skipped: 'Skipped', errors: 'Errors',
