@@ -816,6 +816,7 @@ def _run_queued_backup(payload, cancel_event):
 
 task_manager.register_handler("scan", _run_queued_scan)
 task_manager.register_handler("backup", _run_queued_backup)
+task_manager.register_handler("backup_verification", _run_queued_verification)
 task_manager.start()
 
 from routes import register_routes
