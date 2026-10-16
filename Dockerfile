@@ -26,6 +26,7 @@ COPY backup.py .
 COPY events.py .
 COPY settings.py .
 COPY photo_validation.py .
+COPY filesystem_backup.py .
 COPY notifications.py .
 COPY logging_setup.py .
 COPY email_notifications.py .
