@@ -49,8 +49,8 @@ def ensure_verification_tables(db_path):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backup_verification_issues_run ON backup_verification_issues(run_id)")
 
 
-def run_backup_verification(db_path, get_config_func, progress_callback=None):
-    """Compare existing backup files to manifest CRCs without changing either file."""
+def run_backup_verification(db_path, get_config_func, progress_callback=None, relation_ids=None):
+    """Compare manifest CRCs read-only, optionally limited to enabled filesystem relations."""
     if not verification_lock.acquire(blocking=False):
         return {"result": "already_running"}
     started = datetime.now()
@@ -65,13 +65,49 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None):
             raise FileNotFoundError(
                 "No se puede acceder al destino del backup; comprueba que el volumen está montado."
             )
+        selected_relations = None
+        if relation_ids is not None:
+            from filesystem_backup import list_filesystem_backup_relations
+            if not isinstance(relation_ids, (list, tuple)) or not relation_ids:
+                raise ValueError("Selecciona al menos una relación habilitada.")
+            try:
+                selected_ids = {int(value) for value in relation_ids}
+            except (TypeError, ValueError):
+                raise ValueError("La selección de relaciones no es válida.")
+            selected_relations = [
+                relation for relation in list_filesystem_backup_relations(db_path, enabled_only=True)
+                if relation["id"] in selected_ids
+            ]
+            if len(selected_relations) != len(selected_ids):
+                raise ValueError("La selección contiene relaciones desconocidas o deshabilitadas.")
         with connect_db(db_path) as conn:
             rows = conn.execute(
                 "SELECT filepath, backup_path, crc32, size FROM backup_manifest ORDER BY filepath"
             ).fetchall()
+            if selected_relations is not None:
+                def belongs_to_relation(row, relation):
+                    try:
+                        source_root = os.path.realpath(relation["source_path"])
+                        destination_root = os.path.realpath(relation["destination_path"])
+                        source_file = os.path.realpath(row[0])
+                        backup_file = os.path.realpath(row[1])
+                        return (
+                            os.path.commonpath([source_root, source_file]) == source_root
+                            and os.path.commonpath([destination_root, backup_file]) == destination_root
+                        )
+                    except (OSError, ValueError, TypeError):
+                        return False
+                rows = [
+                    row for row in rows
+                    if any(belongs_to_relation(row, relation) for relation in selected_relations)
+                ]
+            selection_detail = (
+                "Relaciones: " + ", ".join(relation["name"] for relation in selected_relations)
+                if selected_relations is not None else "Todas las entradas del manifiesto (modo heredado)."
+            )
             cursor = conn.execute(
-                "INSERT INTO backup_verification_runs (start_time, status, total_count, detail) VALUES (?, 'RUNNING', ?, '')",
-                (started, len(rows)),
+                "INSERT INTO backup_verification_runs (start_time, status, total_count, detail) VALUES (?, 'RUNNING', ?, ?)",
+                (started, len(rows), selection_detail),
             )
             run_id = cursor.lastrowid
 
