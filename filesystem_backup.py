@@ -38,6 +38,95 @@ def ensure_filesystem_backup_table(db_path):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_fs_backup_enabled ON filesystem_backup_relations(enabled)")
 
 
+DEFAULT_FILE_TYPE_EXTENSIONS = {
+    "Fotos": sorted(IMAGE_EXTENSIONS),
+    "Vídeos": sorted(VIDEO_EXTENSIONS),
+    "Otros": [".aac", ".flac", ".mp3", ".ogg", ".wav", ".pdf", ".doc", ".docx",
+              ".odt", ".ods", ".odp", ".pptx", ".xlsx", ".txt", ".zip", ".7z"],
+}
+
+
+def ensure_file_type_table(db_path):
+    """Persist editable extension groups, seeding defaults only on first use."""
+    with connect_db(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS filesystem_file_types (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL UNIQUE,
+                extensions TEXT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        for category, extensions in DEFAULT_FILE_TYPE_EXTENSIONS.items():
+            conn.execute(
+                "INSERT OR IGNORE INTO filesystem_file_types (category, extensions) VALUES (?, ?)",
+                (category, ",".join(extensions)),
+            )
+
+
+def list_file_type_extensions(db_path):
+    ensure_file_type_table(db_path)
+    with connect_db(db_path) as conn:
+        rows = conn.execute("SELECT category, extensions FROM filesystem_file_types ORDER BY id").fetchall()
+    result = {row[0]: [ext for ext in row[1].split(",") if ext] for row in rows}
+    # Unknown extensions always fall back to Otros, even if not listed there.
+    for category in ("Fotos", "Vídeos", "Otros"):
+        result.setdefault(category, list(DEFAULT_FILE_TYPE_EXTENSIONS[category]))
+    return result
+
+
+def save_file_type_extensions(db_path, categories):
+    """Save editable categories; normalize extensions and prevent cross-category ambiguity."""
+    if not isinstance(categories, dict):
+        raise ValueError("Se esperaba un listado de extensiones por categoría.")
+    normalized = {}
+    for category in ("Fotos", "Vídeos", "Otros"):
+        raw = categories.get(category, [])
+        if isinstance(raw, str):
+            raw = raw.replace(";", ",").replace("\n", ",").split(",")
+        if not isinstance(raw, (list, tuple)):
+            raise ValueError("Formato de extensiones no válido para " + category)
+        extensions = []
+        for value in raw:
+            ext = str(value or "").strip().lower()
+            if not ext:
+                continue
+            if not ext.startswith("."):
+                ext = "." + ext
+            if not ext[1:] or any(ch in ext for ch in ("/", chr(92), "*", " ")):
+                raise ValueError("Extensión no válida: " + ext)
+            if ext not in extensions:
+                extensions.append(ext)
+        normalized[category] = extensions
+    owners = {}
+    for category, extensions in normalized.items():
+        for ext in extensions:
+            if ext in owners:
+                raise ValueError(f"La extensión {ext} aparece en {owners[ext]} y {category}.")
+            owners[ext] = category
+    ensure_file_type_table(db_path)
+    with connect_db(db_path) as conn:
+        for category, extensions in normalized.items():
+            conn.execute(
+                """INSERT INTO filesystem_file_types (category, extensions, updated_at)
+                   VALUES (?, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(category) DO UPDATE SET
+                     extensions=excluded.extensions, updated_at=CURRENT_TIMESTAMP""",
+                (category, ",".join(extensions)),
+            )
+    return normalized
+
+
+def classify_file_type(path, db_path, configured=None):
+    ext = os.path.splitext(path)[1].lower()
+    if configured is None:
+        configured = list_file_type_extensions(db_path)
+    for category in ("Fotos", "Vídeos", "Otros"):
+        if ext in configured.get(category, []):
+            return category
+    return "Otros"
+
+
 def list_filesystem_backup_relations(db_path, enabled_only=False):
     ensure_filesystem_backup_table(db_path)
     query = "SELECT id, name, source_path, destination_path, source_read_only, enabled FROM filesystem_backup_relations"
@@ -94,18 +183,21 @@ def delete_filesystem_backup_relation(db_path, relation_id):
         return cursor.rowcount > 0
 
 
-def _semantic_validation(path):
-    """Return (state, detail); unknown extensions are copied with CRC only."""
+def _semantic_validation(path, db_path=None, configured_extensions=None):
+    """Choose optional semantic validation from the configured extension groups."""
     ext = os.path.splitext(path)[1].lower()
+    category = classify_file_type(path, db_path, configured_extensions) if db_path else (
+        "Fotos" if ext in IMAGE_EXTENSIONS else "Vídeos" if ext in VIDEO_EXTENSIONS else "Otros"
+    )
     try:
-        if ext in IMAGE_EXTENSIONS:
+        if category == "Fotos":
             from photo_validation import is_image_corrupt
             corrupt, detail = is_image_corrupt(path)
             if corrupt and detail and any(token in detail.lower() for token in
                                           ("no se encuentra exiftool", "no se encuentra ffprobe", "no está instalado")):
                 return "UNVALIDATED", detail
             return ("INVALID" if corrupt else "VALIDATED", detail or "")
-        if ext in VIDEO_EXTENSIONS:
+        if category == "Vídeos":
             from photo_validation import is_video_corrupt
             corrupt, detail = is_video_corrupt(path)
             if corrupt and detail and any(token in detail.lower() for token in
@@ -126,36 +218,50 @@ def _semantic_validation(path):
                 return "INVALID", str(exc)
         if ext in DOCUMENT_EXTENSIONS:
             return "UNVALIDATED", "No hay validador semántico instalado para este formato; se ha comprobado el CRC."
-        return "UNVALIDATED", "No hay validador semántico para esta extensión; se ha comprobado el CRC."
+        return "UNVALIDATED", "Categoría Otros: comprobación CRC sin validador semántico disponible."
     except Exception as exc:
-        # A missing optional validator must not block a generic file from being backed up.
         logger.warning("No se pudo validar semánticamente %s: %s", path, exc)
         return "UNVALIDATED", str(exc)
-
 
 def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None):
     """Copy files for each enabled relation, validating CRC and supported formats."""
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
+    from events import emit_event
+    configured_extensions = list_file_type_extensions(db_path)
     totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0}
+    relation_stats = {
+        relation["id"]: {"name": relation["name"], "total": 0, "processed": 0,
+                         "copied": 0, "skipped": 0, "errors": 0, "invalid": 0,
+                         "unvalidated": 0}
+        for relation in relations
+    }
     all_files = []
     for relation in relations:
         source = relation["source_path"]
         destination = relation["destination_path"]
+        stats = relation_stats[relation["id"]]
         if not os.path.isdir(source):
-            logger.warning("Origen no disponible para la relación %s: %s", relation["id"], source)
+            detail = f"Relación «{relation['name']}»: el origen no está disponible: {source}"
+            logger.warning(detail)
             totals["errors"] += 1
+            stats["errors"] += 1
+            emit_event(db_path, "ERROR", "backup", detail, details={"relation_id": relation["id"], "relation_name": relation["name"], "source_path": source, "destination_path": destination})
             continue
         if not os.path.isdir(destination):
-            # Do not silently create a destination in the container layer when a
-            # configured Docker volume is absent or has not been mounted.
-            logger.warning("Destino no disponible para la relación %s: %s", relation["id"], destination)
+            detail = f"Relación «{relation['name']}»: el destino no está montado o no está disponible: {destination}"
+            logger.warning(detail)
             totals["errors"] += 1
+            stats["errors"] += 1
+            emit_event(db_path, "ERROR", "backup", detail, details={"relation_id": relation["id"], "relation_name": relation["name"], "source_path": source, "destination_path": destination})
             continue
         # Never let a recursive copy traverse into its own destination or back up its own backup.
         src_real, dst_real = os.path.realpath(source), os.path.realpath(destination)
         if os.path.commonpath([src_real, dst_real]) in (src_real, dst_real):
-            logger.error("Relación insegura %s: origen y destino se contienen", relation["id"])
+            detail = f"Relación «{relation['name']}»: origen y destino se contienen; se omite por seguridad."
+            logger.error(detail)
             totals["errors"] += 1
+            stats["errors"] += 1
+            emit_event(db_path, "ERROR", "backup", detail, details={"relation_id": relation["id"], "relation_name": relation["name"], "source_path": source, "destination_path": destination})
             continue
         for root, dirs, files in os.walk(source):
             dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(root, d)))
@@ -165,17 +271,23 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                     continue
                 rel_path = os.path.relpath(src_path, source)
                 all_files.append((relation, src_path, os.path.join(destination, rel_path)))
+                stats["total"] += 1
     total = len(all_files)
+    current_relation = ""
     def report(running, step, current_file=""):
         state = {"is_running": running, "step": step, "current_file": current_file,
                  "processed": totals["processed"], "total": total, "copied": totals["copied"],
                  "skipped": totals["skipped"], "errors": totals["errors"], "invalid": totals["invalid"],
                  "unvalidated": totals["unvalidated"],
+                 "current_relation": current_relation,
+                 "relation_stats": {str(k): dict(v) for k, v in relation_stats.items()},
                  "percent": round(totals["processed"] * 100 / total) if total else 100}
         if progress_callback:
             progress_callback(state)
     report(True, "Preparando copia de seguridad")
     for relation, src_path, dest_path in all_files:
+        stats = relation_stats[relation["id"]]
+        current_relation = relation["name"]
         if cancel_event is not None and cancel_event.is_set():
             report(False, "Backup cancelado por el usuario", os.path.basename(src_path))
             return totals
@@ -183,15 +295,17 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             src_crc = calculate_crc32(src_path)
             if src_crc is None:
                 raise IOError("No se pudo calcular el CRC32 del origen.")
-            validation, detail = _semantic_validation(src_path)
+            validation, detail = _semantic_validation(src_path, db_path, configured_extensions)
             if validation == "INVALID":
                 totals["invalid"] += 1
                 raise IOError("El archivo no supera la validación de formato: " + detail)
             if validation == "UNVALIDATED":
                 totals["unvalidated"] += 1
+                stats["unvalidated"] += 1
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
             if os.path.isfile(dest_path) and calculate_crc32(dest_path) == src_crc:
                 totals["skipped"] += 1
+                stats["skipped"] += 1
             else:
                 fd, temp_path = tempfile.mkstemp(prefix=".datasentinel-", suffix=".tmp", dir=os.path.dirname(dest_path))
                 os.close(fd)
@@ -202,6 +316,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                         raise IOError("El CRC32 de la copia no coincide con el origen.")
                     os.replace(temp_path, dest_path)
                     totals["copied"] += 1
+                    stats["copied"] += 1
                 finally:
                     if os.path.exists(temp_path):
                         os.remove(temp_path)
@@ -214,9 +329,29 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 )
         except Exception as exc:
             totals["errors"] += 1
-            logger.error("Error en relación %s al procesar %s: %s", relation["id"], src_path, exc)
+            stats["errors"] += 1
+            if "no supera la validación de formato" in str(exc):
+                stats["invalid"] += 1
+            detail = f"Relación «{relation['name']}» (ID {relation['id']}), archivo {src_path}: {exc}"
+            logger.error(detail)
+            emit_event(db_path, "ERROR", "backup", detail, details={
+                "relation_id": relation["id"], "relation_name": relation["name"],
+                "source_path": src_path, "destination_path": dest_path, "error": str(exc)
+            })
         finally:
             totals["processed"] += 1
+            stats["processed"] += 1
             report(True, "Copiando y verificando", os.path.basename(src_path))
+    for relation in relations:
+        stats = relation_stats[relation["id"]]
+        message = (
+            f"Relación «{stats['name']}»: {stats['processed']} archivos comprobados (de {stats['total']} detectados), "
+            f"{stats['copied']} copiados, {stats['skipped']} ya estaban actualizados, "
+            f"{stats['errors']} errores."
+        )
+        emit_event(db_path, "WARNING" if stats["errors"] else "INFO", "backup", message,
+                   details={"relation_id": relation["id"], "relation_name": stats["name"],
+                            "source_path": relation["source_path"], "destination_path": relation["destination_path"],
+                            **stats})
     report(False, "Backup finalizado")
     return totals

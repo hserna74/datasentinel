@@ -870,6 +870,48 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                 .catch(() => { document.getElementById('fs-backup-message').textContent = UI_LANGUAGE === 'en' ? 'Communication error.' : 'Error de comunicación.'; });
         }
 
+        function loadFilesystemFileTypes() {
+            fetch('/api/filesystem-file-types')
+                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+                .then(data => {
+                    const categories = data.categories || {};
+                    const fields = { Fotos: 'fs-ext-photos', 'Vídeos': 'fs-ext-videos', Otros: 'fs-ext-others' };
+                    Object.entries(fields).forEach(([category, id]) => {
+                        const field = document.getElementById(id);
+                        if (field) field.value = (categories[category] || []).join(', ');
+                    });
+                })
+                .catch(() => {
+                    const message = document.getElementById('fs-ext-message');
+                    if (message) message.textContent = UI_LANGUAGE === 'en' ? 'Could not load file extensions.' : 'No se pudieron cargar las extensiones.';
+                });
+        }
+
+        function saveFilesystemFileTypes() {
+            const message = document.getElementById('fs-ext-message');
+            const categories = {
+                Fotos: document.getElementById('fs-ext-photos').value,
+                'Vídeos': document.getElementById('fs-ext-videos').value,
+                Otros: document.getElementById('fs-ext-others').value
+            };
+            message.textContent = UI_LANGUAGE === 'en' ? 'Saving…' : 'Guardando…';
+            fetch('/api/filesystem-file-types', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ categories })
+            })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ ok, data }) => {
+                if (!ok) {
+                    message.textContent = data.message || (UI_LANGUAGE === 'en' ? 'Could not save extensions.' : 'No se pudieron guardar las extensiones.');
+                    return;
+                }
+                message.textContent = UI_LANGUAGE === 'en' ? 'File types saved.' : 'Tipos de archivo guardados.';
+                loadFilesystemFileTypes();
+            })
+            .catch(() => { message.textContent = UI_LANGUAGE === 'en' ? 'Communication error.' : 'Error de comunicación.'; });
+        }
+
         function saveConfig() {
             const payload = {
                 scan_interval_hours: document.getElementById('cfg-interval').value,
@@ -939,6 +981,6 @@ document.addEventListener('DOMContentLoaded', function () {
     if (page === 'integrity') { setInterval(updateStatus, 2000); setInterval(loadHealth, 30000); updateStatus(); loadHealth(); }
     if (page === 'statistics') loadStatistics();
     if (page === 'logs') loadLogs();
-    if (page === 'settings') { loadConfig(); loadVerificationSchedule(); loadFilesystemBackupRelations(); }
+    if (page === 'settings') { loadConfig(); loadVerificationSchedule(); loadFilesystemBackupRelations(); loadFilesystemFileTypes(); }
     if (page === 'backup') { setInterval(refreshBackupPage, 2000); refreshBackupPage(); }
 });

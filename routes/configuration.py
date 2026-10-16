@@ -123,3 +123,16 @@ def register_configuration_routes(app, core):
         if delete_filesystem_backup_relation(DB_PATH, relation_id):
             return jsonify({"result": "deleted"})
         return jsonify({"result": "not_found"}), 404
+
+
+    @app.route('/api/filesystem-file-types', methods=['GET', 'POST'])
+    def filesystem_file_types_api():
+        from filesystem_backup import list_file_type_extensions, save_file_type_extensions
+        if request.method == 'GET':
+            return jsonify({"categories": list_file_type_extensions(DB_PATH)})
+        data = request.get_json(silent=True) or {}
+        try:
+            categories = save_file_type_extensions(DB_PATH, data.get('categories', {}))
+            return jsonify({"result": "saved", "categories": categories})
+        except ValueError as exc:
+            return jsonify({"result": "error", "message": str(exc)}), 400

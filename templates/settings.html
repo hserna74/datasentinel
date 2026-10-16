@@ -59,6 +59,22 @@
             </div>
             <button type="button" onclick="addFilesystemBackupRelation()">{% if ui_language == 'en' %}Add relation{% else %}Añadir relación{% endif %}</button>
             <span id="fs-backup-message" role="status" style="margin-left:10px;color:var(--muted);"></span>
+            <h3>{% if ui_language == 'en' %}File types and extensions{% else %}Tipos de archivo y extensiones{% endif %}</h3>
+            <p style="color:var(--muted);">{% if ui_language == 'en' %}Edit comma-separated extensions (with or without the dot). An extension can belong to only one category. Files not listed in Photos or Videos are classified as Other by default.{% else %}Edita las extensiones separadas por comas (con punto o sin él). Una extensión solo puede pertenecer a una categoría. Los archivos que no estén en Fotos o Vídeos se clasifican como Otros por defecto.{% endif %}</p>
+            <div class="form-group">
+                <label for="fs-ext-photos">{% if ui_language == 'en' %}Photos extensions{% else %}Extensiones de Fotos{% endif %}</label>
+                <textarea id="fs-ext-photos" rows="3" style="width:100%;"></textarea>
+            </div>
+            <div class="form-group">
+                <label for="fs-ext-videos">{% if ui_language == 'en' %}Videos extensions{% else %}Extensiones de Vídeos{% endif %}</label>
+                <textarea id="fs-ext-videos" rows="3" style="width:100%;"></textarea>
+            </div>
+            <div class="form-group">
+                <label for="fs-ext-others">{% if ui_language == 'en' %}Other extensions{% else %}Extensiones de Otros{% endif %}</label>
+                <textarea id="fs-ext-others" rows="3" style="width:100%;"></textarea>
+            </div>
+            <button type="button" onclick="saveFilesystemFileTypes()">{% if ui_language == 'en' %}Save file types{% else %}Guardar tipos de archivo{% endif %}</button>
+            <span id="fs-ext-message" role="status" style="margin-left:10px;color:var(--muted);"></span>
             <h3>{% if ui_language == 'en' %}Scheduled backup integrity verification{% else %}Verificación programada de integridad de copias{% endif %}</h3>
             <p style="color:var(--muted);">{% if ui_language == 'en' %}Runs a read-only CRC check against the backup manifest. Scheduled checks run only while backups are enabled.{% else %}Ejecuta una comprobación CRC de solo lectura contra el manifiesto. La tarea programada se ejecuta únicamente si las copias de seguridad están habilitadas.{% endif %}</p>
             <div class="form-group">

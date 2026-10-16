@@ -9,6 +9,9 @@ from filesystem_backup import (
     add_filesystem_backup_relation,
     delete_filesystem_backup_relation,
     list_filesystem_backup_relations,
+    list_file_type_extensions,
+    save_file_type_extensions,
+    classify_file_type,
     run_configured_filesystem_backups,
 )
 
@@ -93,10 +96,55 @@ class FilesystemBackupTests(unittest.TestCase):
             add_filesystem_backup_relation(db, "Recordings", source, destination)
             with patch("filesystem_backup._semantic_validation", return_value=("VALIDATED", "")) as validator:
                 result = run_configured_filesystem_backups(db)
-            validator.assert_called_once_with(source_file)
+            validator.assert_called_once_with(source_file, db, unittest.mock.ANY)
             self.assertEqual(result["skipped"], 1)
             self.assertEqual(result["copied"], 0)
             self.assertEqual(result["errors"], 0)
+
+
+    def test_configurable_extensions_classify_photos_videos_and_other_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            saved = save_file_type_extensions(db, {
+                "Fotos": "jpg, jpeg, bmp, c2r",
+                "Vídeos": "avi, mp4, mpeg",
+                "Otros": "flac, pdf, txt",
+            })
+            self.assertIn(".c2r", saved["Fotos"])
+            self.assertEqual(classify_file_type("image.c2r", db), "Fotos")
+            self.assertEqual(classify_file_type("movie.avi", db), "Vídeos")
+            self.assertEqual(classify_file_type("music.flac", db), "Otros")
+            self.assertEqual(classify_file_type("unknown.xyz", db), "Otros")
+            self.assertEqual(list_file_type_extensions(db)["Vídeos"], [".avi", ".mp4", ".mpeg"])
+
+    def test_extension_cannot_belong_to_two_categories(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            with self.assertRaises(ValueError):
+                save_file_type_extensions(db, {
+                    "Fotos": "jpg, mp4",
+                    "Vídeos": "mp4, avi",
+                    "Otros": "flac",
+                })
+
+    def test_relation_summary_and_failure_events_include_relation_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "videos")
+            destination = os.path.join(temp, "backup")
+            os.mkdir(source)
+            os.mkdir(destination)
+            with open(os.path.join(source, "clip.avi"), "wb") as stream:
+                stream.write(b"video")
+            add_filesystem_backup_relation(db, "Biblioteca de vídeos", source, destination)
+            with patch("filesystem_backup._semantic_validation", return_value=("INVALID", "corrupt")):
+                result = run_configured_filesystem_backups(db)
+            self.assertEqual(result["errors"], 1)
+            from events import query_events
+            events = query_events(db, limit=20)["events"]
+            messages = [event["message"] for event in events]
+            self.assertTrue(any("Biblioteca de vídeos" in message and "clip.avi" in message for message in messages))
+            self.assertTrue(any("Biblioteca de vídeos" in message and "archivos comprobados" in message for message in messages))
 
 
 if __name__ == "__main__":
