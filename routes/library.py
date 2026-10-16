@@ -335,18 +335,24 @@ def register_library_routes(app, core):
                 return jsonify({"result": "must_keep_one_per_group", "group": group['files']}), 400
     
         # The latest completed scan can become stale while waiting in the queue.
-        # Recheck selected candidates against their recorded duplicate group before deletion.
-        for path in selected:
-            group = group_by_path[path]
-            if not is_path_in_media(path) or not os.path.isfile(path):
-                return jsonify({"result": "not_a_current_duplicate", "path": path}), 409
-            try:
-                stat = os.stat(path)
-                current_crc = calculate_crc32(path)
-            except OSError:
-                return jsonify({"result": "not_a_current_duplicate", "path": path}), 409
-            if stat.st_size != group['size'] or current_crc != group['crc32']:
-                return jsonify({"result": "not_a_current_duplicate", "path": path}), 409
+        # Revalidate every member of each selected group, not only selected files.
+        for group in duplicate_data.get('groups', []):
+            selected_in_group = selected_set.intersection(group['files'])
+            if not selected_in_group:
+                continue
+            current_members = []
+            for path in group['files']:
+                if not is_path_in_media(path) or not os.path.isfile(path):
+                    continue
+                try:
+                    stat = os.stat(path)
+                    current_crc = calculate_crc32(path)
+                except OSError:
+                    continue
+                if stat.st_size == group['size'] and current_crc == group['crc32']:
+                    current_members.append(path)
+            if len(current_members) < 2 or not selected_in_group.issubset(current_members):
+                return jsonify({"result": "not_a_current_duplicate", "group": group['files']}), 409
 
         conn = connect_db(DB_PATH)
         deleted, failures = [], []
