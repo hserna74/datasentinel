@@ -13,8 +13,10 @@ class TaskManagerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self.tmp.name, "tasks.sqlite")
         self.manager = TaskManager(self.db)
-        self.addCleanup(self.manager.close)
+        # unittest cleanups run in reverse registration order: stop the worker
+        # before removing its SQLite directory.
         self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self.manager.close)
 
     def test_fifo_tasks_are_serialized_and_persisted(self):
         active = 0
