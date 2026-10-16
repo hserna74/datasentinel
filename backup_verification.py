@@ -46,6 +46,10 @@ def ensure_verification_tables(db_path):
                 checked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        # Additive migration for databases created by earlier DataSentinel versions.
+        issue_columns = {row[1] for row in conn.execute("PRAGMA table_info(backup_verification_issues)").fetchall()}
+        if "catalog_name" not in issue_columns:
+            conn.execute("ALTER TABLE backup_verification_issues ADD COLUMN catalog_name TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backup_verification_issues_run ON backup_verification_issues(run_id)")
 
 
@@ -165,7 +169,7 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None, re
             status["step"] = f"{relation_name}: {os.path.basename(backup_path)}"
             issue_detail = f"[{relation_name}] {detail}" if detail else None
             with connect_db(db_path) as conn:
-                conn.execute("INSERT INTO backup_verification_issues (run_id, filepath, backup_path, status, expected_crc32, actual_crc32, detail) VALUES (?, ?, ?, ?, ?, ?, ?)", (run_id, filepath, backup_path, issue_status or "OK", expected_crc, actual_crc, issue_detail))
+                conn.execute("INSERT INTO backup_verification_issues (run_id, filepath, backup_path, status, expected_crc32, actual_crc32, detail, catalog_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (run_id, filepath, backup_path, issue_status or "OK", expected_crc, actual_crc, issue_detail, relation_name))
                 conn.execute("UPDATE backup_verification_runs SET verified_count = ?, missing_count = ?, mismatch_count = ?, error_count = ?, detail = ? WHERE id = ?", (status["verified"], status["missing"], status["mismatched"], status["errors"], f"Verificación en curso — {relation_name}", run_id))
             verification_status.update(status)
             if progress_callback:
