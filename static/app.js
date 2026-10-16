@@ -794,6 +794,82 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
             });
         }
 
+        function escapeFilesystemText(value) {
+            return String(value ?? '').replace(/[&<>"']/g, char => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[char]));
+        }
+
+        function loadFilesystemBackupRelations() {
+            const tbody = document.getElementById('filesystem-backup-relations');
+            if (!tbody) return;
+            fetch('/api/filesystem-backups')
+                .then(r => r.json())
+                .then(data => {
+                    const relations = data.relations || [];
+                    if (!relations.length) {
+                        tbody.innerHTML = '<tr><td colspan="7">' +
+                            (UI_LANGUAGE === 'en' ? 'No relations configured yet.' : 'Todavía no hay relaciones configuradas.') +
+                            '</td></tr>';
+                        return;
+                    }
+                    tbody.innerHTML = relations.map(rel => '<tr>' +
+                        '<td>' + rel.id + '</td>' +
+                        '<td>' + escapeFilesystemText(rel.name) + '</td>' +
+                        '<td><code>' + escapeFilesystemText(rel.source_path) + '</code></td>' +
+                        '<td><code>' + escapeFilesystemText(rel.destination_path) + '</code></td>' +
+                        '<td>' + (rel.source_read_only ? (UI_LANGUAGE === 'en' ? 'Yes' : 'Sí') : (UI_LANGUAGE === 'en' ? 'No' : 'No')) + '</td>' +
+                        '<td>' + (rel.enabled ? (UI_LANGUAGE === 'en' ? 'Active' : 'Activa') : (UI_LANGUAGE === 'en' ? 'Disabled' : 'Inactiva')) + '</td>' +
+                        '<td><button type="button" class="button-secondary" onclick="deleteFilesystemBackupRelation(' + rel.id + ')">' +
+                        (UI_LANGUAGE === 'en' ? 'Delete' : 'Eliminar') + '</button></td></tr>').join('');
+                })
+                .catch(() => {
+                    tbody.innerHTML = '<tr><td colspan="7">' +
+                        (UI_LANGUAGE === 'en' ? 'Could not load relations.' : 'No se pudieron cargar las relaciones.') +
+                        '</td></tr>';
+                });
+        }
+
+        function addFilesystemBackupRelation() {
+            const message = document.getElementById('fs-backup-message');
+            const payload = {
+                name: document.getElementById('fs-backup-name').value.trim(),
+                source_path: document.getElementById('fs-backup-source').value.trim(),
+                destination_path: document.getElementById('fs-backup-destination').value.trim(),
+                source_read_only: document.getElementById('fs-backup-read-only').checked,
+                enabled: document.getElementById('fs-backup-enabled').checked
+            };
+            message.textContent = UI_LANGUAGE === 'en' ? 'Saving…' : 'Guardando…';
+            fetch('/api/filesystem-backups', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ ok, data }) => {
+                if (!ok) {
+                    message.textContent = data.message || (UI_LANGUAGE === 'en' ? 'Could not add relation.' : 'No se pudo añadir la relación.');
+                    return;
+                }
+                document.getElementById('fs-backup-name').value = '';
+                message.textContent = UI_LANGUAGE === 'en' ? 'Relation added.' : 'Relación añadida.';
+                loadFilesystemBackupRelations();
+            })
+            .catch(() => { message.textContent = UI_LANGUAGE === 'en' ? 'Communication error.' : 'Error de comunicación.'; });
+        }
+
+        function deleteFilesystemBackupRelation(id) {
+            if (!confirm(UI_LANGUAGE === 'en' ? 'Delete this filesystem backup relation?' : '¿Eliminar esta relación de copia?')) return;
+            fetch('/api/filesystem-backups/' + encodeURIComponent(id), { method: 'DELETE' })
+                .then(r => r.json().then(data => ({ ok: r.ok, data })))
+                .then(({ ok, data }) => {
+                    const message = document.getElementById('fs-backup-message');
+                    message.textContent = ok ? (UI_LANGUAGE === 'en' ? 'Relation deleted.' : 'Relación eliminada.')
+                        : (data.message || (UI_LANGUAGE === 'en' ? 'Could not delete relation.' : 'No se pudo eliminar la relación.'));
+                    if (ok) loadFilesystemBackupRelations();
+                })
+                .catch(() => { document.getElementById('fs-backup-message').textContent = UI_LANGUAGE === 'en' ? 'Communication error.' : 'Error de comunicación.'; });
+        }
+
         function saveConfig() {
             const payload = {
                 scan_interval_hours: document.getElementById('cfg-interval').value,
@@ -863,6 +939,6 @@ document.addEventListener('DOMContentLoaded', function () {
     if (page === 'integrity') { setInterval(updateStatus, 2000); setInterval(loadHealth, 30000); updateStatus(); loadHealth(); }
     if (page === 'statistics') loadStatistics();
     if (page === 'logs') loadLogs();
-    if (page === 'settings') { loadConfig(); loadVerificationSchedule(); }
+    if (page === 'settings') { loadConfig(); loadVerificationSchedule(); loadFilesystemBackupRelations(); }
     if (page === 'backup') { setInterval(refreshBackupPage, 2000); refreshBackupPage(); }
 });
