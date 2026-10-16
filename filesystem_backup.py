@@ -101,10 +101,16 @@ def _semantic_validation(path):
         if ext in IMAGE_EXTENSIONS:
             from photo_validation import is_image_corrupt
             corrupt, detail = is_image_corrupt(path)
+            if corrupt and detail and any(token in detail.lower() for token in
+                                          ("no se encuentra exiftool", "no se encuentra ffprobe", "no está instalado")):
+                return "UNVALIDATED", detail
             return ("INVALID" if corrupt else "VALIDATED", detail or "")
         if ext in VIDEO_EXTENSIONS:
             from photo_validation import is_video_corrupt
             corrupt, detail = is_video_corrupt(path)
+            if corrupt and detail and any(token in detail.lower() for token in
+                                          ("no se encuentra exiftool", "no se encuentra ffprobe", "no está instalado")):
+                return "UNVALIDATED", detail
             return ("INVALID" if corrupt else "VALIDATED", detail or "")
         if ext == ".pdf":
             try:
