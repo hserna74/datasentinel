@@ -182,18 +182,21 @@ def delete_filesystem_backup_relation(db_path, relation_id):
         return cursor.rowcount > 0
 
 
-def _semantic_validation(path):
-    """Return (state, detail); unknown extensions are copied with CRC only."""
+def _semantic_validation(path, db_path=None):
+    """Choose optional semantic validation from the configured extension groups."""
     ext = os.path.splitext(path)[1].lower()
+    category = classify_file_type(path, db_path) if db_path else (
+        "Fotos" if ext in IMAGE_EXTENSIONS else "Vídeos" if ext in VIDEO_EXTENSIONS else "Otros"
+    )
     try:
-        if ext in IMAGE_EXTENSIONS:
+        if category == "Fotos":
             from photo_validation import is_image_corrupt
             corrupt, detail = is_image_corrupt(path)
             if corrupt and detail and any(token in detail.lower() for token in
                                           ("no se encuentra exiftool", "no se encuentra ffprobe", "no está instalado")):
                 return "UNVALIDATED", detail
             return ("INVALID" if corrupt else "VALIDATED", detail or "")
-        if ext in VIDEO_EXTENSIONS:
+        if category == "Vídeos":
             from photo_validation import is_video_corrupt
             corrupt, detail = is_video_corrupt(path)
             if corrupt and detail and any(token in detail.lower() for token in
@@ -214,12 +217,10 @@ def _semantic_validation(path):
                 return "INVALID", str(exc)
         if ext in DOCUMENT_EXTENSIONS:
             return "UNVALIDATED", "No hay validador semántico instalado para este formato; se ha comprobado el CRC."
-        return "UNVALIDATED", "No hay validador semántico para esta extensión; se ha comprobado el CRC."
+        return "UNVALIDATED", "Categoría Otros: comprobación CRC sin validador semántico disponible."
     except Exception as exc:
-        # A missing optional validator must not block a generic file from being backed up.
         logger.warning("No se pudo validar semánticamente %s: %s", path, exc)
         return "UNVALIDATED", str(exc)
-
 
 def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None):
     """Copy files for each enabled relation, validating CRC and supported formats."""
