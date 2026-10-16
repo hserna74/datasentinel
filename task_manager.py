@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -28,10 +27,6 @@ def utc_now() -> str:
 
 class TaskNotFound(KeyError):
     """Requested task does not exist."""
-
-
-class TaskAlreadyRunning(RuntimeError):
-    """The task is already running and cannot be cancelled as pending."""
 
 
 class TaskManager:
@@ -259,10 +254,10 @@ class TaskManager:
                 result_json = json.dumps(result, ensure_ascii=False, default=str) if result is not None else None
                 with self._connect() as conn:
                     conn.execute("""
-                        UPDATE tasks SET status=?, finished_at=?, progress=?, message=?,
+                        UPDATE tasks SET status=?, finished_at=?, progress=CASE WHEN ? THEN progress ELSE 100.0 END, message=?,
                                          result_json=?, cancel_requested=?
                         WHERE id=? AND status='running'
-                    """, (status, utc_now(), 100.0 if not cancelled else None, message,
+                    """, (status, utc_now(), int(cancelled), message,
                           result_json, int(cancelled), task_id))
             except Exception as exc:
                 with self._connect() as conn:
