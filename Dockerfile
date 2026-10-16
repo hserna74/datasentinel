@@ -32,6 +32,7 @@ COPY email_notifications.py .
 COPY heif_support.py .
 COPY backup_verification.py .
 COPY templates/ ./templates/
+COPY static/ ./static/
 
 EXPOSE 5000
 
