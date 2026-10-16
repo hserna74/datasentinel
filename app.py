@@ -612,10 +612,19 @@ def run_manual_backup():
             "copied": 0, "skipped": 0, "errors": 0, "percent": 0
         }
     try:
-        run_photo_backup(
-            DB_PATH, MEDIA_DIR, get_config, init_db,
-            update_backup_progress_global, backup_cancel_flag, force=True
-        )
+        # A configured relation table is authoritative: once the user defines
+        # relations, only enabled source/destination pairs are processed.
+        from filesystem_backup import list_filesystem_backup_relations, run_configured_filesystem_backups
+        relations = list_filesystem_backup_relations(DB_PATH)
+        if relations:
+            run_configured_filesystem_backups(DB_PATH, update_backup_progress_global, backup_cancel_flag)
+        else:
+            # Compatibility for existing installations that have not configured
+            # any relation yet; legacy photo backup remains available.
+            run_photo_backup(
+                DB_PATH, MEDIA_DIR, get_config, init_db,
+                update_backup_progress_global, backup_cancel_flag, force=True
+            )
     except Exception as exc:
         logger.exception("Error inesperado durante backup manual")
         emit_event(DB_PATH, "ERROR", "backup", "Error inesperado durante la copia de seguridad manual" if get_ui_language() == "es" else "Unexpected error during manual backup", task_id=run_id, details=str(exc))
