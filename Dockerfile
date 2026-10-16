@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
     pip install --no-cache-dir --upgrade --upgrade-strategy eager -r requirements.txt
 
 COPY app.py .
+COPY task_manager.py .
 COPY routes/ ./routes/
 COPY database.py .
 COPY backup.py .

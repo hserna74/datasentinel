@@ -1,0 +1,102 @@
+"""Tests for the persistent task queue (standard-library unittest)."""
+import os
+import tempfile
+import threading
+import time
+import unittest
+
+from task_manager import TaskManager
+
+
+class TaskManagerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = os.path.join(self.tmp.name, "tasks.sqlite")
+        self.manager = TaskManager(self.db)
+        # unittest cleanups run in reverse registration order: stop the worker
+        # before removing its SQLite directory.
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self.manager.close)
+
+    def test_fifo_tasks_are_serialized_and_persisted(self):
+        active = 0
+        max_active = 0
+        guard = threading.Lock()
+        done = threading.Event()
+
+        def handler(payload, cancel_event):
+            nonlocal active, max_active
+            with guard:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.04)
+            with guard:
+                active -= 1
+                if payload["n"] == 2:
+                    done.set()
+            return {"processed": payload["n"]}
+
+        self.manager.register_handler("test", handler)
+        first = self.manager.submit("test", "first", payload={"n": 1})
+        second = self.manager.submit("test", "second", payload={"n": 2})
+        self.assertTrue(done.wait(3), "worker did not finish queued tasks")
+        self.assertEqual(max_active, 1)
+        self.assertEqual(self.manager.get(first["id"])["status"], "completed")
+        self.assertEqual(self.manager.get(second["id"])["status"], "completed")
+        self.assertEqual(self.manager.get(second["id"])["result"], {"processed": 2})
+
+    def test_pending_task_can_be_cancelled(self):
+        gate = threading.Event()
+        started = threading.Event()
+
+        def handler(payload, cancel_event):
+            started.set()
+            gate.wait(2)
+            return {"ok": True}
+
+        self.manager.register_handler("test", handler)
+        running = self.manager.submit("test", "running")
+        self.assertTrue(started.wait(2))
+        pending = self.manager.submit("test", "pending")
+        result = self.manager.cancel(pending["id"])
+        self.assertEqual(result["status"], "cancelled")
+        gate.set()
+        deadline = time.time() + 3
+        while time.time() < deadline and self.manager.get(running["id"])["status"] == "running":
+            time.sleep(0.02)
+        self.assertEqual(self.manager.get(pending["id"])["status"], "cancelled")
+
+    def test_running_task_receives_cancellation_event(self):
+        started = threading.Event()
+        observed = threading.Event()
+
+        def handler(payload, cancel_event):
+            started.set()
+            if cancel_event.wait(2):
+                observed.set()
+            return {"ok": True}
+
+        self.manager.register_handler("test", handler)
+        task = self.manager.submit("test", "cancel running")
+        self.assertTrue(started.wait(2))
+        self.manager.cancel(task["id"])
+        self.assertTrue(observed.wait(2))
+        deadline = time.time() + 2
+        while time.time() < deadline and self.manager.get(task["id"])["status"] == "running":
+            time.sleep(0.02)
+        self.assertEqual(self.manager.get(task["id"])["status"], "cancelled")
+
+    def test_restart_marks_orphaned_running_tasks_interrupted(self):
+        self.manager.close()
+        with self.manager._connect() as conn:
+            conn.execute("""
+                INSERT INTO tasks (id, task_type, title, status, created_at)
+                VALUES ('orphan', 'test', 'orphan', 'running', '2026-01-01T00:00:00+00:00')
+            """)
+        recovered = TaskManager(self.db, auto_start=False)
+        self.addCleanup(recovered.close)
+        self.assertEqual(recovered.get("orphan")["status"], "interrupted")
+
+
+if __name__ == "__main__":
+    unittest.main()

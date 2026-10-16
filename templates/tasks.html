@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}{% if ui_language == 'en' %}Task queue{% else %}Cola de tareas{% endif %} · DataSentinel{% endblock %}
+{% block content %}
+<h1>{% if ui_language == 'en' %}Task queue{% else %}Cola de tareas{% endif %}</h1>
+<p class="page-intro">{% if ui_language == 'en' %}Central view of running, queued and completed work. Tasks are persisted in the application database.{% else %}Vista centralizada de los trabajos en ejecución, pendientes y finalizados. La cola se conserva en la base de datos de la aplicación.{% endif %}</p>
+<div class="card">
+  <div class="status-header"><h2>{% if ui_language == 'en' %}Active and queued{% else %}Activas y pendientes{% endif %}</h2><button type="button" onclick="refreshTasks()">{% if ui_language == 'en' %}Refresh{% else %}Actualizar{% endif %}</button></div>
+  <p id="task-message" class="muted" aria-live="polite">—</p>
+  <div style="overflow-x:auto"><table><thead><tr>
+    <th>{% if ui_language == 'en' %}Task{% else %}Tarea{% endif %}</th><th>{% if ui_language == 'en' %}Library{% else %}Biblioteca{% endif %}</th><th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th><th>{% if ui_language == 'en' %}Progress{% else %}Progreso{% endif %}</th><th>{% if ui_language == 'en' %}Created{% else %}Creada{% endif %}</th><th>{% if ui_language == 'en' %}Action{% else %}Acción{% endif %}</th>
+  </tr></thead><tbody id="active-tasks"><tr><td colspan="6">—</td></tr></tbody></table></div>
+</div>
+<div class="card">
+  <h2>{% if ui_language == 'en' %}History{% else %}Historial{% endif %}</h2>
+  <div style="overflow-x:auto"><table><thead><tr>
+    <th>{% if ui_language == 'en' %}Task{% else %}Tarea{% endif %}</th><th>{% if ui_language == 'en' %}Library{% else %}Biblioteca{% endif %}</th><th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th><th>{% if ui_language == 'en' %}Result / details{% else %}Resultado / detalle{% endif %}</th><th>{% if ui_language == 'en' %}Finished{% else %}Finalizada{% endif %}</th>
+  </tr></thead><tbody id="task-history"><tr><td colspan="5">—</td></tr></tbody></table></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const TASK_EN = document.documentElement.lang === 'en';
+const TASK_LABELS = {
+  pending: TASK_EN ? 'Queued' : 'En cola',
+  running: TASK_EN ? 'Running' : 'En ejecución',
+  completed: TASK_EN ? 'Completed' : 'Completada',
+  completed_with_errors: TASK_EN ? 'Completed with issues' : 'Completada con incidencias',
+  failed: TASK_EN ? 'Failed' : 'Fallida',
+  cancelled: TASK_EN ? 'Cancelled' : 'Cancelada',
+  interrupted: TASK_EN ? 'Interrupted by restart' : 'Interrumpida por reinicio'
+};
+function taskCell(row, value) { const td=document.createElement('td'); td.textContent=value || '—'; row.appendChild(td); return td; }
+function taskDate(value) { if(!value) return '—'; const d=new Date(value); return Number.isNaN(d.getTime()) ? value : d.toLocaleString(); }
+function renderTaskRows(target, tasks, active) {
+  const body=document.getElementById(target); body.replaceChildren();
+  if(!tasks.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=active?6:5;td.textContent=TASK_EN?'No tasks to show.':'No hay tareas que mostrar.';tr.appendChild(td);body.appendChild(tr);return;}
+  tasks.forEach(t=>{
+    const tr=document.createElement('tr');
+    taskCell(tr,t.title || t.task_type);
+    taskCell(tr,t.catalog_name || t.payload?.library || '—');
+    taskCell(tr,TASK_LABELS[t.status] || t.status);
+    if(active){
+      const td=taskCell(tr,''); const track=document.createElement('div');track.className='progress-bar-bg';const fill=document.createElement('div');fill.className='progress-bar-fill';fill.style.width=Math.max(0,Math.min(100,Number(t.progress)||0))+'%';track.appendChild(fill);td.appendChild(track);const label=document.createElement('small');label.textContent=(Number(t.progress)||0)+'% · '+(t.message||'');td.appendChild(label);
+      taskCell(tr,taskDate(t.created_at));
+      const action=taskCell(tr,'');
+      if(t.status==='pending'||t.status==='running'){const btn=document.createElement('button');btn.type='button';btn.className='btn-warning';btn.textContent=TASK_EN?'Cancel':'Cancelar';btn.onclick=()=>cancelTask(t.id);action.appendChild(btn);if(t.cancel_requested){btn.disabled=true;btn.textContent=TASK_EN?'Cancelling…':'Cancelación solicitada';}}
+    } else {
+      taskCell(tr,t.error || t.message || JSON.stringify(t.result||{}));
+      taskCell(tr,taskDate(t.finished_at));
+    }
+    body.appendChild(tr);
+  });
+}
+async function refreshTasks(){
+  try{
+    const r=await fetch('/api/tasks?limit=200',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);
+    const data=await r.json();renderTaskRows('active-tasks',data.active||[],true);renderTaskRows('task-history',data.history||[],false);
+    const running=(data.active||[]).filter(t=>t.status==='running').length, pending=(data.active||[]).filter(t=>t.status==='pending').length;
+    document.getElementById('task-message').textContent=TASK_EN?running+' running · '+pending+' queued':running+' en ejecución · '+pending+' pendientes';
+  }catch(e){document.getElementById('task-message').textContent=TASK_EN?'Could not load the task queue.':'No se ha podido consultar la cola de tareas.';}
+}
+async function cancelTask(id){
+  try{const r=await fetch('/api/tasks/'+encodeURIComponent(id)+'/cancel',{method:'POST'});const d=await r.json();if(!r.ok)alert(d.message||d.result||'Error');await refreshTasks();}
+  catch(e){alert(TASK_EN?'Could not request cancellation.':'No se ha podido solicitar la cancelación.');}
+}
+refreshTasks();setInterval(refreshTasks,2000);
+</script>
+{% endblock %}

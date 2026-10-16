@@ -4,6 +4,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+import threading
 import zlib
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -12,6 +13,28 @@ from flask import Flask, Response, jsonify, request
 
 from database import connect_db
 from routes.library import register_library_routes
+
+class InlineTaskManager:
+    """Test double that runs a registered handler synchronously for route assertions."""
+    def __init__(self):
+        self.handlers = {}
+        self.tasks = []
+
+    def register_handler(self, task_type, handler):
+        self.handlers[task_type] = handler
+
+    def submit(self, task_type, title, **kwargs):
+        result = self.handlers[task_type](kwargs.get("payload", {}), threading.Event())
+        task = {"id": "test-task", "task_type": task_type, "title": title,
+                "status": "completed", "result": result}
+        self.tasks.insert(0, task)
+        return task
+
+    def list_tasks(self, active_only=False, limit=200):
+        return [] if active_only else self.tasks[:limit]
+
+    def cancel(self, task_id):
+        return {"id": task_id, "status": "cancelled"}
 
 
 class DuplicateScanSqliteLockTests(unittest.TestCase):
@@ -82,14 +105,15 @@ class DuplicateScanSqliteLockTests(unittest.TestCase):
                 calculate_crc32=tracked_crc32,
                 is_path_in_media=is_path_in_media,
                 os=os,
+                task_manager=InlineTaskManager(),
             )
             app = Flask(__name__)
             register_library_routes(app, core)
 
             response = app.test_client().get("/api/duplicates")
 
-            self.assertEqual(response.status_code, 200)
-            data = response.get_json()
+            self.assertEqual(response.status_code, 202)
+            data = response.get_json()["task"]["result"]
             self.assertEqual(data["group_count"], 1)
             self.assertEqual(data["duplicate_files"], 1)
             self.assertEqual(hash_calls, 2)

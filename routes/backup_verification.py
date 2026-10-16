@@ -1,6 +1,5 @@
 """Manual and scheduled, read-only backup integrity verification."""
 import os
-import threading
 
 
 def register_backup_verification_routes(app, core):
@@ -11,13 +10,15 @@ def register_backup_verification_routes(app, core):
     jsonify = core.jsonify
     render_template = core.render_template
     scheduler = core.scheduler
+    task_manager = core.task_manager
     from backup_verification import (
         run_backup_verification, verification_status, verification_lock, verification_cancel_event,
     )
 
     def run_scheduled_verification():
         if get_config("backup_enabled") == "true":
-            run_backup_verification(DB_PATH, get_config)
+            # Scheduled and manual verifications share the global FIFO queue.
+            task_manager.submit("backup_verification", "Verificación programada de copias")
 
     try:
         scheduler.add_job(
@@ -57,21 +58,22 @@ def register_backup_verification_routes(app, core):
 
     @app.route("/api/backup-verification/start", methods=["POST"])
     def backup_verification_start():
-        if verification_status.get("is_running") or verification_lock.locked():
-            return jsonify({"result": "already_running"}), 409
+        if any(t["task_type"] == "backup_verification" for t in task_manager.list_tasks(active_only=True)):
+            return jsonify({"result": "already_queued"}), 409
         if not os.path.isdir(get_config("backup_destination_dir") or "/media/backup"):
             return jsonify({"result": "error", "message":
                 "El destino de backup no está accesible. Comprueba que el volumen está montado."}), 409
-        threading.Thread(target=run_backup_verification,
-                         args=(DB_PATH, get_config), daemon=True).start()
-        return jsonify({"result": "started"})
+        task = task_manager.submit("backup_verification", "Verificación de copias")
+        return jsonify({"result": "queued", "task": task})
 
     @app.route("/api/backup-verification/stop", methods=["POST"])
     def backup_verification_stop():
-        if not verification_lock.locked() or not verification_status.get("is_running"):
+        active = next((t for t in task_manager.list_tasks(active_only=True)
+                       if t["task_type"] == "backup_verification"), None)
+        if not active:
             return jsonify({"result": "not_running"}), 409
-        verification_cancel_event.set()
-        return jsonify({"result": "cancellation_requested"})
+        return jsonify({"result": "cancellation_requested",
+                        "task": task_manager.cancel(active["id"])})
     @app.route("/api/backup-verification/config", methods=["GET", "POST"])
     def backup_verification_config():
         if request.method == "POST":
