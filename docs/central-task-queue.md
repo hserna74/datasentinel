@@ -2,7 +2,7 @@
 
 ## Scope of this branch
 
-This branch introduces a persistent FIFO task queue and integrates manual/scheduled integrity scans, manual backups, and manual/scheduled backup verification. Duplicate analysis and any independent CRC/duplicate entry points still need to be routed through the manager before the queue can be considered universal.
+This branch introduces a persistent FIFO task queue and integrates manual/scheduled integrity scans, manual backups, manual/scheduled backup verification, and duplicate analysis. CRC calculations are performed inside those queued engines; there is no separate public standalone CRC job entry point in the current application.
 
 ## Guarantees in this slice
 
@@ -15,13 +15,12 @@ This branch introduces a persistent FIFO task queue and integrates manual/schedu
 
 ## Integration still required before production use
 
-1. Route duplicate analysis and any standalone CRC jobs through the manager; avoid keeping an independent execution path that bypasses FIFO serialization.
-2. Verify every scheduled callback and UI/API entry point submits a task rather than starting a thread or calling an engine directly.
-3. Improve cancellation adapters so each engine stops cooperatively and records a truthful terminal state.
-4. Define per-type compatibility rules. The current worker deliberately serializes every registered type.
-5. Ensure deployment runs one queue worker process. The current lock is process-local; multiple WSGI processes require a cross-process lease/claim mechanism before sharing worker responsibility.
-6. Add integration tests for concurrent HTTP submissions, schedule/manual races, real-engine cancellation, database migration, and restart recovery.
-7. Execute the complete test suite and validate the Docker image against a test NAS volume before declaring the PR ready.
+1. Verify every scheduled callback and UI/API entry point submits a task rather than starting a thread or calling an engine directly.
+2. Continue validating cancellation adapters against the real engines and confirm each engine stops cooperatively with a truthful terminal state.
+3. Define per-type compatibility rules. The current worker deliberately serializes every registered type.
+4. Ensure deployment runs one queue worker process. The current lock is process-local; multiple WSGI processes require a cross-process lease/claim mechanism before sharing worker responsibility.
+5. Add integration tests for concurrent HTTP submissions, schedule/manual races, real-engine cancellation, database migration, and restart recovery.
+6. Execute the complete test suite and validate the Docker image against a test NAS volume before declaring the PR ready.
 
 ## Task state model
 
