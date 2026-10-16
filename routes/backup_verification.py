@@ -67,20 +67,22 @@ def register_backup_verification_routes(app, core):
             return jsonify({"result": "error", "message":
                 "Selecciona al menos una relación para comprobar sus copias."}), 400
         try:
-            selected_ids = {int(value) for value in relation_ids}
+            selected_ids = [int(value) for value in relation_ids]
         except (TypeError, ValueError):
             return jsonify({"result": "error", "message":
                 "La selección de relaciones no es válida."}), 400
-        if len(selected_ids) != len(relation_ids) or not selected_ids.issubset({rel["id"] for rel in enabled}):
+        enabled_ids = {rel["id"] for rel in enabled}
+        if (len(set(selected_ids)) != len(selected_ids)
+                or not set(selected_ids).issubset(enabled_ids)):
             return jsonify({"result": "error", "message":
-                "La selección contiene relaciones desconocidas o deshabilitadas."}), 400
+                "La selección contiene relaciones repetidas, desconocidas o deshabilitadas."}), 400
         if not os.path.isdir(get_config("backup_destination_dir") or "/media/backup"):
             return jsonify({"result": "error", "message":
                 "El destino de backup no está accesible. Comprueba que el volumen está montado."}), 409
         threading.Thread(target=run_backup_verification,
                          kwargs={"db_path": DB_PATH, "get_config_func": get_config,
-                                 "relation_ids": sorted(selected_ids)}, daemon=True).start()
-        return jsonify({"result": "started", "relation_ids": sorted(selected_ids)})
+                                 "relation_ids": selected_ids}, daemon=True).start()
+        return jsonify({"result": "started", "relation_ids": selected_ids})
 
     @app.route("/api/backup-verification/stop", methods=["POST"])
     def backup_verification_stop():
