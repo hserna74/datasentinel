@@ -563,7 +563,27 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
         }
 
         function triggerScan() {
-            fetch('/api/scan/start', { method: 'POST' }).then(() => updateStatus());
+            const selector = document.getElementById('scan-library');
+            const library = selector ? selector.value : 'photos';
+            fetch('/api/scan/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ library })
+            })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ ok, data }) => {
+                if (!ok) {
+                    alert(data.message || (UI_LANGUAGE === 'en'
+                        ? 'Could not start the integrity scan.'
+                        : 'No se pudo iniciar el escaneo de integridad.'));
+                } else if (data.result === 'already_running') {
+                    alert(UI_LANGUAGE === 'en'
+                        ? 'An integrity scan or backup is already running.'
+                        : 'Ya hay un escaneo de integridad o una copia de seguridad en curso.');
+                }
+                updateStatus();
+            })
+            .catch(() => alert(T.serverCommunicationError));
         }
 
         function cancelScan() {
