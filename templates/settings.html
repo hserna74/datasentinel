@@ -27,6 +27,38 @@
                 <label>{% if ui_language == 'en' %}Backup destination path (Docker volume):{% else %}Ruta de destino de la copia de seguridad (volumen Docker):{% endif %}</label>
                 <input type="text" id="cfg-backup-dir" value="/media/backup">
             </div>
+            <h3>{% if ui_language == 'en' %}Filesystem backup relations{% else %}Relaciones de copia entre sistemas de archivos{% endif %}</h3>
+            <p style="color:var(--muted);">{% if ui_language == 'en' %}Enabled relations define which mounted folders are checked and copied. Source files are never modified. Mount each volume in Docker before adding its container path here.{% else %}Las relaciones activas determinan qué carpetas montadas se comprueban y se copian. Los archivos de origen nunca se modifican. Monta cada volumen en Docker antes de añadir aquí su ruta dentro del contenedor.{% endif %}</p>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr>
+                        <th>ID</th><th>{% if ui_language == 'en' %}Name{% else %}Nombre{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Source path{% else %}Ruta de origen{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Destination path{% else %}Ruta de destino{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Read-only source{% else %}Origen de solo lectura{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Active{% else %}Activa{% endif %}</th><th></th>
+                    </tr></thead>
+                    <tbody id="filesystem-backup-relations"><tr><td colspan="7">{% if ui_language == 'en' %}Loading…{% else %}Cargando…{% endif %}</td></tr></tbody>
+                </table>
+            </div>
+            <div class="form-group">
+                <label for="fs-backup-name">{% if ui_language == 'en' %}Relation name{% else %}Nombre de la relación{% endif %}</label>
+                <input id="fs-backup-name" type="text" placeholder="{% if ui_language == 'en' %}Photo library{% else %}Fototeca{% endif %}">
+            </div>
+            <div class="form-group">
+                <label for="fs-backup-source">{% if ui_language == 'en' %}Source path inside container{% else %}Ruta de origen dentro del contenedor{% endif %}</label>
+                <input id="fs-backup-source" type="text" placeholder="/media/photos">
+            </div>
+            <div class="form-group">
+                <label for="fs-backup-destination">{% if ui_language == 'en' %}Destination path inside container{% else %}Ruta de destino dentro del contenedor{% endif %}</label>
+                <input id="fs-backup-destination" type="text" placeholder="/media/backup/photos">
+            </div>
+            <div class="form-group">
+                <label><input type="checkbox" id="fs-backup-read-only" checked> {% if ui_language == 'en' %}Source filesystem is read-only{% else %}El sistema de archivos de origen es de solo lectura{% endif %}</label>
+                <label><input type="checkbox" id="fs-backup-enabled" checked> {% if ui_language == 'en' %}Relation active{% else %}Relación activa{% endif %}</label>
+            </div>
+            <button type="button" onclick="addFilesystemBackupRelation()">{% if ui_language == 'en' %}Add relation{% else %}Añadir relación{% endif %}</button>
+            <span id="fs-backup-message" role="status" style="margin-left:10px;color:var(--muted);"></span>
             <h3>{% if ui_language == 'en' %}Scheduled backup integrity verification{% else %}Verificación programada de integridad de copias{% endif %}</h3>
             <p style="color:var(--muted);">{% if ui_language == 'en' %}Runs a read-only CRC check against the backup manifest. Scheduled checks run only while backups are enabled.{% else %}Ejecuta una comprobación CRC de solo lectura contra el manifiesto. La tarea programada se ejecuta únicamente si las copias de seguridad están habilitadas.{% endif %}</p>
             <div class="form-group">

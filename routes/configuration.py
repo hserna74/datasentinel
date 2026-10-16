@@ -85,3 +85,41 @@ def register_configuration_routes(app, core):
         scans = c.fetchall()
         conn.close()
         return render_template('integrity.html', scans=scans, active_page='integrity')
+
+
+    @app.route('/api/filesystem-backups', methods=['GET', 'POST'])
+    def filesystem_backups_api():
+        from filesystem_backup import (
+            add_filesystem_backup_relation, list_filesystem_backup_relations,
+            ensure_filesystem_backup_table,
+        )
+        ensure_filesystem_backup_table(DB_PATH)
+        if request.method == 'GET':
+            return jsonify({"relations": list_filesystem_backup_relations(DB_PATH)})
+        data = request.get_json(silent=True) or {}
+        try:
+            relation_id = add_filesystem_backup_relation(
+                DB_PATH,
+                data.get('name'),
+                data.get('source_path'),
+                data.get('destination_path'),
+                source_read_only=data.get('source_read_only', True),
+                enabled=data.get('enabled', True),
+            )
+            return jsonify({"result": "saved", "id": relation_id}), 201
+        except ValueError as exc:
+            return jsonify({"result": "error", "message": str(exc)}), 400
+        except Exception as exc:
+            # UNIQUE(source,destination) conflicts are reported as validation errors.
+            if "UNIQUE constraint failed" in str(exc):
+                return jsonify({"result": "error", "message": "Ya existe esa relación origen/destino."}), 409
+            logger = __import__('logging').getLogger(__name__)
+            logger.exception("No se pudo guardar la relación de backup")
+            return jsonify({"result": "error", "message": "No se pudo guardar la relación."}), 500
+
+    @app.route('/api/filesystem-backups/<int:relation_id>', methods=['DELETE'])
+    def delete_filesystem_backup_api(relation_id):
+        from filesystem_backup import delete_filesystem_backup_relation
+        if delete_filesystem_backup_relation(DB_PATH, relation_id):
+            return jsonify({"result": "deleted"})
+        return jsonify({"result": "not_found"}), 404

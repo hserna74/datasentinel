@@ -1,0 +1,222 @@
+"""Generic filesystem-to-filesystem backup driven by database relations."""
+import os
+import shutil
+import tempfile
+import logging
+from datetime import datetime
+
+from backup import calculate_crc32
+from database import connect_db
+
+logger = logging.getLogger(__name__)
+
+IMAGE_EXTENSIONS = {
+    ".jpg", ".jpeg", ".png", ".webp", ".tiff", ".tif", ".bmp",
+    ".cr2", ".nef", ".arw", ".dng", ".orf", ".rw2", ".heic", ".heif"
+}
+VIDEO_EXTENSIONS = {
+    ".mp4", ".mov", ".mkv", ".avi", ".m4v", ".mts", ".m2ts", ".webm", ".mpg", ".mpeg"
+}
+DOCUMENT_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"}
+
+
+def ensure_filesystem_backup_table(db_path):
+    """Create the source/destination relation table without disturbing existing data."""
+    with connect_db(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS filesystem_backup_relations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_path TEXT NOT NULL,
+                destination_path TEXT NOT NULL,
+                source_read_only INTEGER NOT NULL DEFAULT 1,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(source_path, destination_path)
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_fs_backup_enabled ON filesystem_backup_relations(enabled)")
+
+
+def list_filesystem_backup_relations(db_path, enabled_only=False):
+    ensure_filesystem_backup_table(db_path)
+    query = "SELECT id, name, source_path, destination_path, source_read_only, enabled FROM filesystem_backup_relations"
+    if enabled_only:
+        query += " WHERE enabled = 1"
+    query += " ORDER BY id"
+    with connect_db(db_path) as conn:
+        rows = conn.execute(query).fetchall()
+    return [
+        {"id": row[0], "name": row[1], "source_path": row[2], "destination_path": row[3],
+         "source_read_only": bool(row[4]), "enabled": bool(row[5])}
+        for row in rows
+    ]
+
+
+def validate_relation(name, source_path, destination_path):
+    name = str(name or "").strip()
+    source = os.path.abspath(str(source_path or "").strip())
+    destination = os.path.abspath(str(destination_path or "").strip())
+    if not name or not source_path or not destination_path:
+        raise ValueError("El nombre, la ruta de origen y la ruta de destino son obligatorios.")
+    if source == destination:
+        raise ValueError("El origen y el destino no pueden ser la misma ruta.")
+    try:
+        if os.path.commonpath([os.path.realpath(source), os.path.realpath(destination)]) in (
+            os.path.realpath(source), os.path.realpath(destination)
+        ):
+            raise ValueError("El origen y el destino no pueden contenerse entre sí.")
+    except ValueError as exc:
+        if "contenerse" in str(exc):
+            raise
+        # Different filesystem roots (e.g. Windows paths) are not nested.
+    return name, source, destination
+
+
+def add_filesystem_backup_relation(db_path, name, source_path, destination_path,
+                                   source_read_only=True, enabled=True):
+    name, source, destination = validate_relation(name, source_path, destination_path)
+    ensure_filesystem_backup_table(db_path)
+    with connect_db(db_path) as conn:
+        cursor = conn.execute(
+            """INSERT INTO filesystem_backup_relations
+               (name, source_path, destination_path, source_read_only, enabled)
+               VALUES (?, ?, ?, ?, ?)""",
+            (name, source, destination, int(bool(source_read_only)), int(bool(enabled)))
+        )
+        return cursor.lastrowid
+
+
+def delete_filesystem_backup_relation(db_path, relation_id):
+    ensure_filesystem_backup_table(db_path)
+    with connect_db(db_path) as conn:
+        cursor = conn.execute("DELETE FROM filesystem_backup_relations WHERE id = ?", (relation_id,))
+        return cursor.rowcount > 0
+
+
+def _semantic_validation(path):
+    """Return (state, detail); unknown extensions are copied with CRC only."""
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext in IMAGE_EXTENSIONS:
+            from photo_validation import is_image_corrupt
+            corrupt, detail = is_image_corrupt(path)
+            if corrupt and detail and any(token in detail.lower() for token in
+                                          ("no se encuentra exiftool", "no se encuentra ffprobe", "no está instalado")):
+                return "UNVALIDATED", detail
+            return ("INVALID" if corrupt else "VALIDATED", detail or "")
+        if ext in VIDEO_EXTENSIONS:
+            from photo_validation import is_video_corrupt
+            corrupt, detail = is_video_corrupt(path)
+            if corrupt and detail and any(token in detail.lower() for token in
+                                          ("no se encuentra exiftool", "no se encuentra ffprobe", "no está instalado")):
+                return "UNVALIDATED", detail
+            return ("INVALID" if corrupt else "VALIDATED", detail or "")
+        if ext == ".pdf":
+            try:
+                from pypdf import PdfReader
+                reader = PdfReader(path, strict=True)
+                if reader.is_encrypted:
+                    return "UNVALIDATED", "PDF cifrado: solo se ha comprobado el CRC."
+                _ = len(reader.pages)
+                return "VALIDATED", ""
+            except ImportError:
+                return "UNVALIDATED", "No hay validador PDF instalado; se ha comprobado el CRC."
+            except Exception as exc:
+                return "INVALID", str(exc)
+        if ext in DOCUMENT_EXTENSIONS:
+            return "UNVALIDATED", "No hay validador semántico instalado para este formato; se ha comprobado el CRC."
+        return "UNVALIDATED", "No hay validador semántico para esta extensión; se ha comprobado el CRC."
+    except Exception as exc:
+        # A missing optional validator must not block a generic file from being backed up.
+        logger.warning("No se pudo validar semánticamente %s: %s", path, exc)
+        return "UNVALIDATED", str(exc)
+
+
+def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None):
+    """Copy files for each enabled relation, validating CRC and supported formats."""
+    relations = list_filesystem_backup_relations(db_path, enabled_only=True)
+    totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0}
+    all_files = []
+    for relation in relations:
+        source = relation["source_path"]
+        destination = relation["destination_path"]
+        if not os.path.isdir(source):
+            logger.warning("Origen no disponible para la relación %s: %s", relation["id"], source)
+            totals["errors"] += 1
+            continue
+        if not os.path.isdir(destination):
+            # Do not silently create a destination in the container layer when a
+            # configured Docker volume is absent or has not been mounted.
+            logger.warning("Destino no disponible para la relación %s: %s", relation["id"], destination)
+            totals["errors"] += 1
+            continue
+        # Never let a recursive copy traverse into its own destination or back up its own backup.
+        src_real, dst_real = os.path.realpath(source), os.path.realpath(destination)
+        if os.path.commonpath([src_real, dst_real]) in (src_real, dst_real):
+            logger.error("Relación insegura %s: origen y destino se contienen", relation["id"])
+            totals["errors"] += 1
+            continue
+        for root, dirs, files in os.walk(source):
+            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(root, d)))
+            for filename in sorted(files):
+                src_path = os.path.join(root, filename)
+                if os.path.islink(src_path) or not os.path.isfile(src_path):
+                    continue
+                rel_path = os.path.relpath(src_path, source)
+                all_files.append((relation, src_path, os.path.join(destination, rel_path)))
+    total = len(all_files)
+    def report(running, step, current_file=""):
+        state = {"is_running": running, "step": step, "current_file": current_file,
+                 "processed": totals["processed"], "total": total, "copied": totals["copied"],
+                 "skipped": totals["skipped"], "errors": totals["errors"], "invalid": totals["invalid"],
+                 "unvalidated": totals["unvalidated"],
+                 "percent": round(totals["processed"] * 100 / total) if total else 100}
+        if progress_callback:
+            progress_callback(state)
+    report(True, "Preparando copia de seguridad")
+    for relation, src_path, dest_path in all_files:
+        if cancel_event is not None and cancel_event.is_set():
+            report(False, "Backup cancelado por el usuario", os.path.basename(src_path))
+            return totals
+        try:
+            src_crc = calculate_crc32(src_path)
+            if src_crc is None:
+                raise IOError("No se pudo calcular el CRC32 del origen.")
+            validation, detail = _semantic_validation(src_path)
+            if validation == "INVALID":
+                totals["invalid"] += 1
+                raise IOError("El archivo no supera la validación de formato: " + detail)
+            if validation == "UNVALIDATED":
+                totals["unvalidated"] += 1
+            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+            if os.path.isfile(dest_path) and calculate_crc32(dest_path) == src_crc:
+                totals["skipped"] += 1
+            else:
+                fd, temp_path = tempfile.mkstemp(prefix=".datasentinel-", suffix=".tmp", dir=os.path.dirname(dest_path))
+                os.close(fd)
+                try:
+                    shutil.copy2(src_path, temp_path)
+                    copied_crc = calculate_crc32(temp_path)
+                    if copied_crc is None or copied_crc != src_crc:
+                        raise IOError("El CRC32 de la copia no coincide con el origen.")
+                    os.replace(temp_path, dest_path)
+                    totals["copied"] += 1
+                finally:
+                    if os.path.exists(temp_path):
+                        os.remove(temp_path)
+            with connect_db(db_path) as conn:
+                conn.execute(
+                    """INSERT OR REPLACE INTO backup_manifest
+                       (filepath, backup_path, crc32, size, verified_at)
+                       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+                    (src_path, dest_path, src_crc, os.path.getsize(src_path))
+                )
+        except Exception as exc:
+            totals["errors"] += 1
+            logger.error("Error en relación %s al procesar %s: %s", relation["id"], src_path, exc)
+        finally:
+            totals["processed"] += 1
+            report(True, "Copiando y verificando", os.path.basename(src_path))
+    report(False, "Backup finalizado")
+    return totals
