@@ -32,13 +32,13 @@
             <div class="table-wrap">
                 <table>
                     <thead><tr>
-                        <th>ID</th><th>{% if ui_language == 'en' %}Name{% else %}Nombre{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Name{% else %}Nombre{% endif %}</th>
                         <th>{% if ui_language == 'en' %}Source path{% else %}Ruta de origen{% endif %}</th>
                         <th>{% if ui_language == 'en' %}Destination path{% else %}Ruta de destino{% endif %}</th>
                         <th>{% if ui_language == 'en' %}Read-only source{% else %}Origen de solo lectura{% endif %}</th>
                         <th>{% if ui_language == 'en' %}Active{% else %}Activa{% endif %}</th><th></th>
                     </tr></thead>
-                    <tbody id="filesystem-backup-relations"><tr><td colspan="7">{% if ui_language == 'en' %}Loading…{% else %}Cargando…{% endif %}</td></tr></tbody>
+                    <tbody id="filesystem-backup-relations"><tr><td colspan="6">{% if ui_language == 'en' %}Loading…{% else %}Cargando…{% endif %}</td></tr></tbody>
                 </table>
             </div>
             <div class="form-group">
@@ -50,8 +50,8 @@
                 <input id="fs-backup-source" type="text" placeholder="/media/photos">
             </div>
             <div class="form-group">
-                <label for="fs-backup-destination">{% if ui_language == 'en' %}Destination path inside container{% else %}Ruta de destino dentro del contenedor{% endif %}</label>
-                <input id="fs-backup-destination" type="text" placeholder="/media/backup/photos">
+                <label for="fs-backup-destination">{% if ui_language == 'en' %}Destination path inside container (optional){% else %}Ruta de destino dentro del contenedor (opcional){% endif %}</label>
+                <input id="fs-backup-destination" type="text" placeholder="{% if ui_language == 'en' %}Leave empty for analysis-only catalogs{% else %}Déjala vacía para catálogos solo de análisis{% endif %}">
             </div>
             <div class="form-group">
                 <label><input type="checkbox" id="fs-backup-read-only" checked> {% if ui_language == 'en' %}Source filesystem is read-only{% else %}El sistema de archivos de origen es de solo lectura{% endif %}</label>

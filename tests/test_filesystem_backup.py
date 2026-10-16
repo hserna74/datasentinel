@@ -13,6 +13,7 @@ from filesystem_backup import (
     save_file_type_extensions,
     classify_file_type,
     run_configured_filesystem_backups,
+    run_catalog_operation,
 )
 
 
@@ -44,6 +45,50 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertFalse(relation["enabled"])
             self.assertTrue(delete_filesystem_backup_relation(db, relation_id))
             self.assertEqual(list_filesystem_backup_relations(db), [])
+
+    def test_source_only_catalog_is_valid_and_never_selected_for_backup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "analysis-only")
+            os.mkdir(source)
+            relation_id = add_filesystem_backup_relation(db, "Solo análisis", source, "")
+            relation = next(item for item in list_filesystem_backup_relations(db)
+                            if item["id"] == relation_id)
+            self.assertEqual(relation["name"], "Solo análisis")
+            self.assertEqual(relation["source_path"], source)
+            self.assertIsNone(relation["destination_path"])
+            result = run_configured_filesystem_backups(db)
+            self.assertEqual(result["copied"], 0)
+            self.assertEqual(result["errors"], 0)
+
+    def test_catalog_operation_filters_selected_catalogs_and_finds_duplicates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source_a = os.path.join(temp, "source-a")
+            source_b = os.path.join(temp, "source-b")
+            os.makedirs(source_a)
+            os.makedirs(source_b)
+            with open(os.path.join(source_a, "one.bin"), "wb") as handle:
+                handle.write(b"same-content")
+            with open(os.path.join(source_b, "two.bin"), "wb") as handle:
+                handle.write(b"same-content")
+            first = add_filesystem_backup_relation(db, "Catálogo A", source_a, "")
+            second = add_filesystem_backup_relation(db, "Catálogo B", source_b, "")
+            result = run_catalog_operation(db, "duplicates", [first, second])
+            self.assertEqual(result["processed"], 2)
+            self.assertEqual(result["issue_count"], 0)
+            self.assertEqual(len(result["groups"]), 1)
+            self.assertEqual({item["catalog"] for item in result["groups"][0]["files"]},
+                             {"Catálogo A", "Catálogo B"})
+
+    def test_catalog_backup_operation_rejects_missing_destination(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "analysis-only")
+            os.mkdir(source)
+            relation_id = add_filesystem_backup_relation(db, "Solo análisis", source, "")
+            with self.assertRaisesRegex(ValueError, "requieren destino"):
+                run_catalog_operation(db, "backup", [relation_id])
 
     def test_generic_audio_is_copied_and_crc_recorded_without_semantic_validator(self):
         with tempfile.TemporaryDirectory() as temp:

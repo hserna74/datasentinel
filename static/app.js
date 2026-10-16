@@ -842,10 +842,9 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                         return;
                     }
                     tbody.innerHTML = relations.map(rel => '<tr>' +
-                        '<td>' + rel.id + '</td>' +
                         '<td>' + escapeFilesystemText(rel.name) + '</td>' +
                         '<td><code>' + escapeFilesystemText(rel.source_path) + '</code></td>' +
-                        '<td><code>' + escapeFilesystemText(rel.destination_path) + '</code></td>' +
+                        '<td><code>' + escapeFilesystemText(rel.destination_path || (UI_LANGUAGE === 'en' ? 'Not configured' : 'Sin configurar')) + '</code></td>' +
                         '<td>' + (rel.source_read_only ? (UI_LANGUAGE === 'en' ? 'Yes' : 'Sí') : (UI_LANGUAGE === 'en' ? 'No' : 'No')) + '</td>' +
                         '<td>' + (rel.enabled ? (UI_LANGUAGE === 'en' ? 'Active' : 'Activa') : (UI_LANGUAGE === 'en' ? 'Disabled' : 'Inactiva')) + '</td>' +
                         '<td><button type="button" class="button-secondary" onclick="deleteFilesystemBackupRelation(' + rel.id + ')">' +

@@ -28,13 +28,36 @@ def ensure_filesystem_backup_table(db_path):
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 source_path TEXT NOT NULL,
-                destination_path TEXT NOT NULL,
+                destination_path TEXT,
                 source_read_only INTEGER NOT NULL DEFAULT 1,
                 enabled INTEGER NOT NULL DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(source_path, destination_path)
             )
         """)
+        # Migrate older installations whose destination_path was NOT NULL.
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(filesystem_backup_relations)")}
+        if columns.get("destination_path") and columns["destination_path"][3]:
+            conn.execute("""
+                CREATE TABLE filesystem_backup_relations_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    source_path TEXT NOT NULL,
+                    destination_path TEXT,
+                    source_read_only INTEGER NOT NULL DEFAULT 1,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(source_path, destination_path)
+                )
+            """)
+            conn.execute("""
+                INSERT INTO filesystem_backup_relations_new
+                    (id, name, source_path, destination_path, source_read_only, enabled, created_at)
+                SELECT id, name, source_path, destination_path, source_read_only, enabled, created_at
+                FROM filesystem_backup_relations
+            """)
+            conn.execute("DROP TABLE filesystem_backup_relations")
+            conn.execute("ALTER TABLE filesystem_backup_relations_new RENAME TO filesystem_backup_relations")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_fs_backup_enabled ON filesystem_backup_relations(enabled)")
 
 
@@ -145,9 +168,12 @@ def list_filesystem_backup_relations(db_path, enabled_only=False):
 def validate_relation(name, source_path, destination_path):
     name = str(name or "").strip()
     source = os.path.abspath(str(source_path or "").strip())
-    destination = os.path.abspath(str(destination_path or "").strip())
-    if not name or not source_path or not destination_path:
-        raise ValueError("El nombre, la ruta de origen y la ruta de destino son obligatorios.")
+    destination_raw = str(destination_path or "").strip()
+    destination = os.path.abspath(destination_raw) if destination_raw else None
+    if not name or not str(source_path or "").strip():
+        raise ValueError("El nombre y la ruta de origen son obligatorios.")
+    if not destination:
+        return name, source, None
     if source == destination:
         raise ValueError("El origen y el destino no pueden ser la misma ruta.")
     try:
@@ -223,9 +249,12 @@ def _semantic_validation(path, db_path=None, configured_extensions=None):
         logger.warning("No se pudo validar semánticamente %s: %s", path, exc)
         return "UNVALIDATED", str(exc)
 
-def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None):
+def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None, relation_ids=None):
     """Copy files for each enabled relation, validating CRC and supported formats."""
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
+    if relation_ids is not None:
+        selected_ids = {int(value) for value in relation_ids}
+        relations = [relation for relation in relations if relation["id"] in selected_ids]
     from events import emit_event
     configured_extensions = list_file_type_extensions(db_path)
     totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0}
@@ -240,6 +269,9 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         source = relation["source_path"]
         destination = relation["destination_path"]
         stats = relation_stats[relation["id"]]
+        # A source-only catalog is valid for analysis, but never for backup creation.
+        if not destination:
+            continue
         if not os.path.isdir(source):
             detail = f"Relación «{relation['name']}»: el origen no está disponible: {source}"
             logger.warning(detail)
@@ -355,3 +387,94 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                             **stats})
     report(False, "Backup finalizado")
     return totals
+
+
+def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, progress_callback=None):
+    """Run a selected operation against currently configured logical catalogs."""
+    from collections import defaultdict
+
+    if operation not in {"backup", "backup_verification", "crc", "duplicates"}:
+        raise ValueError("Operación de catálogo no válida.")
+    selected_ids = {int(value) for value in relation_ids}
+    relations = list_filesystem_backup_relations(db_path, enabled_only=True)
+    relations = [r for r in relations if r["id"] in selected_ids]
+    if len(relations) != len(selected_ids):
+        raise ValueError("Uno o varios catálogos ya no existen o están desactivados.")
+    if not relations:
+        raise ValueError("Selecciona al menos un catálogo.")
+    if operation in {"backup", "backup_verification"}:
+        without_destination = [r["name"] for r in relations if not r.get("destination_path")]
+        if without_destination:
+            raise ValueError("Estas operaciones requieren destino: " + ", ".join(without_destination))
+    if operation == "backup":
+        return run_configured_filesystem_backups(
+            db_path, progress_callback=progress_callback, cancel_event=cancel_event,
+            relation_ids=selected_ids,
+        )
+
+    result = {"operation": operation, "catalogs": [r["name"] for r in relations],
+              "processed": 0, "errors": 0, "issues": [], "groups": []}
+    grouped = defaultdict(list)
+    total = 0
+    for relation in relations:
+        source = relation["source_path"]
+        if not os.path.isdir(source):
+            result["errors"] += 1
+            result["issues"].append({"catalog": relation["name"], "path": source,
+                                     "error": "No existe el directorio de origen."})
+            continue
+        destination = relation.get("destination_path")
+        for root, dirs, files in os.walk(source):
+            dirs.sort()
+            for filename in sorted(files):
+                if cancel_event is not None and cancel_event.is_set():
+                    result["cancelled"] = True
+                    return result
+                src = os.path.join(root, filename)
+                rel = os.path.relpath(src, source)
+                dst = os.path.join(destination, rel) if destination else None
+                try:
+                    src_crc = calculate_crc32(src)
+                    if not src_crc:
+                        raise IOError("No se pudo calcular CRC32.")
+                    size = os.path.getsize(src)
+                    result["processed"] += 1
+                    if operation == "crc":
+                        if destination:
+                            if not os.path.isfile(dst):
+                                result["issues"].append({"catalog": relation["name"], "path": rel,
+                                                         "issue": "missing_destination"})
+                            else:
+                                dst_crc = calculate_crc32(dst)
+                                if dst_crc != src_crc:
+                                    result["issues"].append({"catalog": relation["name"], "path": rel,
+                                                             "issue": "crc_mismatch", "source_crc": src_crc,
+                                                             "destination_crc": dst_crc})
+                        else:
+                            grouped[(src_crc, size)].append({"catalog": relation["name"], "path": rel})
+                    elif operation == "backup_verification":
+                        if not os.path.isfile(dst):
+                            result["issues"].append({"catalog": relation["name"], "path": rel,
+                                                     "issue": "missing_backup"})
+                        else:
+                            dst_crc = calculate_crc32(dst)
+                            if dst_crc != src_crc:
+                                result["issues"].append({"catalog": relation["name"], "path": rel,
+                                                         "issue": "crc_mismatch", "source_crc": src_crc,
+                                                         "destination_crc": dst_crc})
+                    elif operation == "duplicates":
+                        grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
+                except (OSError, IOError) as exc:
+                    result["errors"] += 1
+                    result["issues"].append({"catalog": relation["name"], "path": rel, "error": str(exc)})
+                if progress_callback:
+                    progress_callback({"progress": min(99, round(result["processed"] / max(1, total + result["processed"]) * 100)),
+                                       "message": f"{relation['name']}: {filename}"})
+    if operation in {"duplicates", "crc"}:
+        result["groups"] = [
+            {"crc32": crc, "size": size, "files": items}
+            for (crc, size), items in grouped.items()
+            if (operation == "duplicates" and len(items) > 1) or operation == "crc"
+        ]
+    result["issue_count"] = len(result["issues"])
+    return result
