@@ -43,11 +43,11 @@ def register_backup_verification_routes(app, core):
             issues = []
             if latest:
                 rows = conn.execute("""
-                    SELECT filepath, backup_path, status, expected_crc32, actual_crc32, detail, checked_at
-                    FROM backup_verification_issues WHERE run_id = ? ORDER BY status, filepath
+                    SELECT filepath, backup_path, status, expected_crc32, actual_crc32, detail, checked_at, catalog_name
+                    FROM backup_verification_issues WHERE run_id = ? ORDER BY status, catalog_name, filepath
                 """, (latest[0],)).fetchall()
                 fields = ["filepath", "backup_path", "status", "expected_crc32",
-                          "actual_crc32", "detail", "checked_at"]
+                          "actual_crc32", "detail", "checked_at", "catalog_name"]
                 issues = [dict(zip(fields, row)) for row in rows]
         latest_fields = ["id","start_time","end_time","status","total_count","verified_count",
                          "missing_count","mismatch_count","error_count","detail"]
