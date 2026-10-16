@@ -17,7 +17,6 @@
 </section>
 
 <div class="integrity-actions">
-  <button type="button" onclick="triggerScan()"><span aria-hidden="true">▷</span> {% if ui_language == 'en' %}Start scan{% else %}Iniciar escaneo{% endif %}</button>
   <a class="action-link" href="#run-history"><span aria-hidden="true">↻</span> {% if ui_language == 'en' %}View history{% else %}Ver historial{% endif %}</a>
   <a class="action-link" href="/logs"><span aria-hidden="true">▤</span> {% if ui_language == 'en' %}View activity log{% else %}Ver registros{% endif %}</a>
 </div>
@@ -40,6 +39,13 @@
     </div>
     <div class="scan-controls">
       <span id="status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Idle{% else %}En reposo{% endif %}</span>
+      <label for="scan-library">{% if ui_language == 'en' %}Library{% else %}Biblioteca{% endif %}</label>
+      <select id="scan-library" aria-label="{% if ui_language == 'en' %}Library to scan{% else %}Biblioteca que analizar{% endif %}">
+        <option value="photos">{% if ui_language == 'en' %}Photos only{% else %}Solo fotos{% endif %}</option>
+        <option value="videos">{% if ui_language == 'en' %}Videos only{% else %}Solo grabaciones{% endif %}</option>
+        <option value="all">{% if ui_language == 'en' %}Photos and videos{% else %}Fotos y grabaciones{% endif %}</option>
+      </select>
+      <button id="btn-scan" onclick="triggerScan()">{% if ui_language == 'en' %}Scan now{% else %}Escanear ahora{% endif %}</button>
       <button id="btn-cancel" class="btn-cancel" onclick="cancelScan()">{% if ui_language == 'en' %}Cancel scan{% else %}Cancelar análisis{% endif %}</button>
     </div>
   </div>
