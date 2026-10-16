@@ -20,6 +20,12 @@ class RouteRegistrationTests(unittest.TestCase):
             def cancel(self, task_id):
                 return {"id": task_id, "status": "cancelled"}
 
+        class RegistrationOnlyScheduler:
+            def add_job(self, *args, **kwargs):
+                pass
+            def reschedule_job(self, *args, **kwargs):
+                pass
+
         core = SimpleNamespace(**{
             "connect_db": object(), "DB_PATH": "/tmp/test.db", "MEDIA_DIR": "/tmp/photos",
             "shutil": object(), "jsonify": object(), "is_read_only_mode": object(),
@@ -28,7 +34,7 @@ class RouteRegistrationTests(unittest.TestCase):
             "is_path_in_media": object(), "os": object(), "get_verified_backup": object(),
             "QUARANTINE_DIR": "/tmp/quarantine", "send_file": object(), "logger": object(),
             "ensure_events_table": object(), "query_events": object(), "LOG_PATH": "/tmp/app.log",
-            "get_config": object(), "scheduler": object(), "render_template": object(), "task_manager": RegistrationOnlyTaskManager(), "TaskNotFound": TaskNotFound,
+            "get_config": lambda key: "168", "scheduler": RegistrationOnlyScheduler(), "render_template": object(), "task_manager": RegistrationOnlyTaskManager(), "TaskNotFound": TaskNotFound,
         })
         app = Flask(__name__)
         register_routes(app, core)
