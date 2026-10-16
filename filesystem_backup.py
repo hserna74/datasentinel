@@ -83,7 +83,7 @@ def save_file_type_extensions(db_path, categories):
     for category in ("Fotos", "Vídeos", "Otros"):
         raw = categories.get(category, [])
         if isinstance(raw, str):
-            raw = raw.replace(";", ",").replace("\\n", ",").split(",")
+            raw = raw.replace(";", ",").replace("\n", ",").split(",")
         if not isinstance(raw, (list, tuple)):
             raise ValueError("Formato de extensiones no válido para " + category)
         extensions = []
@@ -93,7 +93,7 @@ def save_file_type_extensions(db_path, categories):
                 continue
             if not ext.startswith("."):
                 ext = "." + ext
-            if not ext[1:] or any(ch in ext for ch in ("/", "\\\\", "*", " ")):
+            if not ext[1:] or any(ch in ext for ch in ("/", chr(92), "*", " ")):
                 raise ValueError("Extensión no válida: " + ext)
             if ext not in extensions:
                 extensions.append(ext)
