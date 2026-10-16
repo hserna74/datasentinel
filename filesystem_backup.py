@@ -117,9 +117,10 @@ def save_file_type_extensions(db_path, categories):
     return normalized
 
 
-def classify_file_type(path, db_path):
+def classify_file_type(path, db_path, configured=None):
     ext = os.path.splitext(path)[1].lower()
-    configured = list_file_type_extensions(db_path)
+    if configured is None:
+        configured = list_file_type_extensions(db_path)
     for category in ("Fotos", "Vídeos", "Otros"):
         if ext in configured.get(category, []):
             return category
@@ -182,10 +183,10 @@ def delete_filesystem_backup_relation(db_path, relation_id):
         return cursor.rowcount > 0
 
 
-def _semantic_validation(path, db_path=None):
+def _semantic_validation(path, db_path=None, configured_extensions=None):
     """Choose optional semantic validation from the configured extension groups."""
     ext = os.path.splitext(path)[1].lower()
-    category = classify_file_type(path, db_path) if db_path else (
+    category = classify_file_type(path, db_path, configured_extensions) if db_path else (
         "Fotos" if ext in IMAGE_EXTENSIONS else "Vídeos" if ext in VIDEO_EXTENSIONS else "Otros"
     )
     try:
@@ -226,6 +227,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
     """Copy files for each enabled relation, validating CRC and supported formats."""
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
     from events import emit_event
+    configured_extensions = list_file_type_extensions(db_path)
     totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0}
     relation_stats = {
         relation["id"]: {"name": relation["name"], "total": 0, "processed": 0,
@@ -293,12 +295,13 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             src_crc = calculate_crc32(src_path)
             if src_crc is None:
                 raise IOError("No se pudo calcular el CRC32 del origen.")
-            validation, detail = _semantic_validation(src_path, db_path)
+            validation, detail = _semantic_validation(src_path, db_path, configured_extensions)
             if validation == "INVALID":
                 totals["invalid"] += 1
                 raise IOError("El archivo no supera la validación de formato: " + detail)
             if validation == "UNVALIDATED":
                 totals["unvalidated"] += 1
+                stats["unvalidated"] += 1
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
             if os.path.isfile(dest_path) and calculate_crc32(dest_path) == src_crc:
                 totals["skipped"] += 1
@@ -342,7 +345,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
     for relation in relations:
         stats = relation_stats[relation["id"]]
         message = (
-            f"Relación «{stats['name']}»: {stats['processed']} archivos comprobados, "
+            f"Relación «{stats['name']}»: {stats['processed']} archivos comprobados (de {stats['total']} detectados), "
             f"{stats['copied']} copiados, {stats['skipped']} ya estaban actualizados, "
             f"{stats['errors']} errores."
         )
