@@ -334,6 +334,20 @@ def register_library_routes(app, core):
             if selected_in_group and len(selected_in_group) >= len(group['files']):
                 return jsonify({"result": "must_keep_one_per_group", "group": group['files']}), 400
     
+        # The latest completed scan can become stale while waiting in the queue.
+        # Recheck selected candidates against their recorded duplicate group before deletion.
+        for path in selected:
+            group = group_by_path[path]
+            if not is_path_in_media(path) or not os.path.isfile(path):
+                return jsonify({"result": "not_a_current_duplicate", "path": path}), 409
+            try:
+                stat = os.stat(path)
+                current_crc = calculate_crc32(path)
+            except OSError:
+                return jsonify({"result": "not_a_current_duplicate", "path": path}), 409
+            if stat.st_size != group['size'] or current_crc != group['crc32']:
+                return jsonify({"result": "not_a_current_duplicate", "path": path}), 409
+
         conn = connect_db(DB_PATH)
         deleted, failures = [], []
         try:
