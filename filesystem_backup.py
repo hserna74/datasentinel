@@ -28,13 +28,36 @@ def ensure_filesystem_backup_table(db_path):
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 source_path TEXT NOT NULL,
-                destination_path TEXT NOT NULL,
+                destination_path TEXT,
                 source_read_only INTEGER NOT NULL DEFAULT 1,
                 enabled INTEGER NOT NULL DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(source_path, destination_path)
             )
         """)
+        # Migrate older installations whose destination_path was NOT NULL.
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(filesystem_backup_relations)")}
+        if columns.get("destination_path") and columns["destination_path"][3]:
+            conn.execute("""
+                CREATE TABLE filesystem_backup_relations_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    source_path TEXT NOT NULL,
+                    destination_path TEXT,
+                    source_read_only INTEGER NOT NULL DEFAULT 1,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(source_path, destination_path)
+                )
+            """)
+            conn.execute("""
+                INSERT INTO filesystem_backup_relations_new
+                    (id, name, source_path, destination_path, source_read_only, enabled, created_at)
+                SELECT id, name, source_path, destination_path, source_read_only, enabled, created_at
+                FROM filesystem_backup_relations
+            """)
+            conn.execute("DROP TABLE filesystem_backup_relations")
+            conn.execute("ALTER TABLE filesystem_backup_relations_new RENAME TO filesystem_backup_relations")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_fs_backup_enabled ON filesystem_backup_relations(enabled)")
 
 
@@ -145,9 +168,12 @@ def list_filesystem_backup_relations(db_path, enabled_only=False):
 def validate_relation(name, source_path, destination_path):
     name = str(name or "").strip()
     source = os.path.abspath(str(source_path or "").strip())
-    destination = os.path.abspath(str(destination_path or "").strip())
-    if not name or not source_path or not destination_path:
-        raise ValueError("El nombre, la ruta de origen y la ruta de destino son obligatorios.")
+    destination_raw = str(destination_path or "").strip()
+    destination = os.path.abspath(destination_raw) if destination_raw else None
+    if not name or not str(source_path or "").strip():
+        raise ValueError("El nombre y la ruta de origen son obligatorios.")
+    if not destination:
+        return name, source, None
     if source == destination:
         raise ValueError("El origen y el destino no pueden ser la misma ruta.")
     try:
@@ -240,6 +266,9 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         source = relation["source_path"]
         destination = relation["destination_path"]
         stats = relation_stats[relation["id"]]
+        # A source-only catalog is valid for analysis, but never for backup creation.
+        if not destination:
+            continue
         if not os.path.isdir(source):
             detail = f"Relación «{relation['name']}»: el origen no está disponible: {source}"
             logger.warning(detail)
