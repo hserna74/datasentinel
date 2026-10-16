@@ -38,6 +38,94 @@ def ensure_filesystem_backup_table(db_path):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_fs_backup_enabled ON filesystem_backup_relations(enabled)")
 
 
+DEFAULT_FILE_TYPE_EXTENSIONS = {
+    "Fotos": sorted(IMAGE_EXTENSIONS),
+    "Vídeos": sorted(VIDEO_EXTENSIONS),
+    "Otros": [".aac", ".flac", ".mp3", ".ogg", ".wav", ".pdf", ".doc", ".docx",
+              ".odt", ".ods", ".odp", ".pptx", ".xlsx", ".txt", ".zip", ".7z"],
+}
+
+
+def ensure_file_type_table(db_path):
+    """Persist editable extension groups, seeding defaults only on first use."""
+    with connect_db(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS filesystem_file_types (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL UNIQUE,
+                extensions TEXT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        for category, extensions in DEFAULT_FILE_TYPE_EXTENSIONS.items():
+            conn.execute(
+                "INSERT OR IGNORE INTO filesystem_file_types (category, extensions) VALUES (?, ?)",
+                (category, ",".join(extensions)),
+            )
+
+
+def list_file_type_extensions(db_path):
+    ensure_file_type_table(db_path)
+    with connect_db(db_path) as conn:
+        rows = conn.execute("SELECT category, extensions FROM filesystem_file_types ORDER BY id").fetchall()
+    result = {row[0]: [ext for ext in row[1].split(",") if ext] for row in rows}
+    # Unknown extensions always fall back to Otros, even if not listed there.
+    for category in ("Fotos", "Vídeos", "Otros"):
+        result.setdefault(category, list(DEFAULT_FILE_TYPE_EXTENSIONS[category]))
+    return result
+
+
+def save_file_type_extensions(db_path, categories):
+    """Save editable categories; normalize extensions and prevent cross-category ambiguity."""
+    if not isinstance(categories, dict):
+        raise ValueError("Se esperaba un listado de extensiones por categoría.")
+    normalized = {}
+    for category in ("Fotos", "Vídeos", "Otros"):
+        raw = categories.get(category, [])
+        if isinstance(raw, str):
+            raw = raw.replace(";", ",").replace("\\n", ",").split(",")
+        if not isinstance(raw, (list, tuple)):
+            raise ValueError("Formato de extensiones no válido para " + category)
+        extensions = []
+        for value in raw:
+            ext = str(value or "").strip().lower()
+            if not ext:
+                continue
+            if not ext.startswith("."):
+                ext = "." + ext
+            if not ext[1:] or any(ch in ext for ch in ("/", "\\\\", "*", " ")):
+                raise ValueError("Extensión no válida: " + ext)
+            if ext not in extensions:
+                extensions.append(ext)
+        normalized[category] = extensions
+    owners = {}
+    for category, extensions in normalized.items():
+        for ext in extensions:
+            if ext in owners:
+                raise ValueError(f"La extensión {ext} aparece en {owners[ext]} y {category}.")
+            owners[ext] = category
+    ensure_file_type_table(db_path)
+    with connect_db(db_path) as conn:
+        for category, extensions in normalized.items():
+            conn.execute(
+                """INSERT INTO filesystem_file_types (category, extensions, updated_at)
+                   VALUES (?, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(category) DO UPDATE SET
+                     extensions=excluded.extensions, updated_at=CURRENT_TIMESTAMP""",
+                (category, ",".join(extensions)),
+            )
+    return normalized
+
+
+def classify_file_type(path, db_path):
+    ext = os.path.splitext(path)[1].lower()
+    configured = list_file_type_extensions(db_path)
+    for category in ("Fotos", "Vídeos", "Otros"):
+        if ext in configured.get(category, []):
+            return category
+    return "Otros"
+
+
 def list_filesystem_backup_relations(db_path, enabled_only=False):
     ensure_filesystem_backup_table(db_path)
     query = "SELECT id, name, source_path, destination_path, source_read_only, enabled FROM filesystem_backup_relations"
