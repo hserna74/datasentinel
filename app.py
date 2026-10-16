@@ -334,10 +334,11 @@ def scan_photos(library="photos"):
     placeholders = ','.join('?' for _ in resolved_statuses)
     c.execute(f"SELECT filepath FROM photos WHERE status NOT IN ({placeholders})", resolved_statuses)
     db_paths = [r[0] for r in c.fetchall()]
-    scan_root_paths = [os.path.realpath(root) for root, _ in scan_roots]
+    scan_root_specs = [(os.path.realpath(root), extensions) for root, extensions in scan_roots]
     db_paths = [path for path in db_paths if any(
         os.path.commonpath([root, os.path.realpath(path)]) == root
-        for root in scan_root_paths
+        and path.lower().endswith(extensions)
+        for root, extensions in scan_root_specs
     )]
 
     for db_path in db_paths:
@@ -686,8 +687,10 @@ def api_start_scan():
     library = data.get("library", "photos")
     if library not in ("photos", "videos", "all"):
         return jsonify({"result": "error", "message": "Biblioteca no válida"}), 400
+    if library in ("photos", "all") and not os.path.isdir(MEDIA_DIR):
+        return jsonify({"result": "error", "message": f"No se encuentra la biblioteca de fotos: {MEDIA_DIR}"}), 400
     if library in ("videos", "all") and not os.path.isdir(VIDEO_DIR):
-        return jsonify({"result": "error", "message": f"No se encuentra la biblioteca de vídeos: {VIDEO_DIR}"}), 400
+        return jsonify({"result": "error", "message": f"No se encuentra la biblioteca de grabaciones: {VIDEO_DIR}"}), 400
     if not current_status["is_running"] and not backup_status.get("is_running"):
         threading.Thread(target=scan_photos, kwargs={"library": library}, daemon=True).start()
         return jsonify({"result": "started", "library": library})
