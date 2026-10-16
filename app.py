@@ -29,6 +29,7 @@ def inject_ui_language():
     return {"ui_language": get_ui_language()}
 
 MEDIA_DIR = "/media/photos"
+VIDEO_DIR = os.getenv("VIDEO_DIR", "/media/video")
 DB_PATH = "/data/photo_checker.db"
 QUARANTINE_DIR = "/media/photos/_cuarentena"
 
@@ -179,8 +180,9 @@ def get_config(key):
     conn.close()
     return row[0] if row else ""
 
-def scan_photos():
+def scan_photos(library="photos"):
     global current_status, backup_status
+    library = library if library in ("photos", "videos", "all") else "photos"
     if current_status["is_running"] or backup_status.get("is_running"):
         logger.warning("Scan request ignored because a scan is already running")
         return
@@ -211,17 +213,24 @@ def scan_photos():
     exclude_list = [f.strip() for f in get_config('exclude_folders').split(',') if f.strip()]
     image_extensions = ('.jpg', '.jpeg', '.png', '.webp', '.tiff', '.bmp', '.cr2', '.nef', '.arw', '.dng', '.heic', '.heif')
     video_extensions = ('.mp4', '.mov', '.mkv', '.avi', '.m4v', '.mts', '.m2ts', '.3gp', '.webm')
-    valid_extensions = image_extensions + video_extensions
+    scan_roots = []
+    if library in ("photos", "all"):
+        scan_roots.append((MEDIA_DIR, image_extensions))
+    if library in ("videos", "all"):
+        scan_roots.append((VIDEO_DIR, video_extensions))
     files_to_scan = []
 
-    for root, dirs, files in os.walk(MEDIA_DIR):
-        if cancel_scan_flag.is_set():            break
-        # Filtrar carpetas excluidas
-        dirs[:] = [d for d in dirs if d not in exclude_list and not any(ex in os.path.join(root, d) for ex in exclude_list)]
-        
-        for file in files:
-            if file.lower().endswith(valid_extensions):
-                files_to_scan.append(os.path.join(root, file))
+    for scan_root, valid_extensions in scan_roots:
+        if not os.path.isdir(scan_root):
+            logger.warning("Directorio de biblioteca no accesible: %s", scan_root)
+            continue
+        for root, dirs, files in os.walk(scan_root):
+            if cancel_scan_flag.is_set():
+                break
+            dirs[:] = [d for d in dirs if d not in exclude_list and not any(ex in os.path.join(root, d) for ex in exclude_list)]
+            for file in files:
+                if file.lower().endswith(valid_extensions):
+                    files_to_scan.append(os.path.join(root, file))
 
     if cancel_scan_flag.is_set():
         end_time = datetime.now()
@@ -264,31 +273,34 @@ def scan_photos():
         except OSError:
             continue
 
-        c.execute("SELECT mtime, size, status FROM photos WHERE filepath = ?", (full_path,))
+        c.execute("SELECT mtime, size, status, crc32 FROM photos WHERE filepath = ?", (full_path,))
         row = c.fetchone()
         extension = os.path.splitext(full_path)[1].lower()
-        # Reintenta HEIC/HEIF previamente marcados como corruptos: al actualizar
-        # el decodificador, el archivo puede ser válido aunque mtime y tamaño no cambien.
-        retry_heif = extension in ('.heic', '.heif') and row and row[2] == 'CORRUPT'
-        
-        if row and row[0] == current_mtime and row[1] == current_size and row[2] != 'MISSING' and not retry_heif:
-            if row[2] == 'CORRUPT':
-                corrupt_in_this_scan += 1
-            c.execute("UPDATE photos SET last_scan_id = ? WHERE filepath = ?", (scan_id, full_path))
+        previous_crc = row[3] if row else None
+        current_crc = calculate_crc32(full_path)
+        corrupt, error = False, None
+        if not current_crc:
+            corrupt, error = True, "No se pudo calcular el CRC32 del archivo"
+        elif previous_crc and previous_crc != current_crc:
+            corrupt = True
+            error = f"CRC32 no coincide: esperado {previous_crc}, actual {current_crc}"
         else:
             if extension in video_extensions:
                 corrupt, error = is_video_corrupt(full_path)
             else:
                 corrupt, error = is_image_corrupt(full_path)
-            status = "CORRUPT" if corrupt else "OK"
-            if corrupt:
-                corrupt_in_this_scan += 1
-                logger.warning("Archivo dañado o no válido: %s — %s", full_path, error or "fallo de validación")
-            
-            c.execute('''INSERT OR REPLACE INTO photos 
-                         (filepath, status, error, mtime, size, last_scan_id, last_checked) 
-                         VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)''',
-                      (full_path, status, error or "OK", current_mtime, current_size, scan_id))
+
+        status = "CORRUPT" if corrupt else "OK"
+        if corrupt:
+            corrupt_in_this_scan += 1
+            logger.warning("Archivo dañado o con CRC32 distinto: %s — %s", full_path, error or "fallo de validación")
+        # Conserva el CRC32 de referencia cuando hay una discrepancia para que
+        # las siguientes ejecuciones sigan detectando el cambio.
+        saved_crc = previous_crc if previous_crc and current_crc and previous_crc != current_crc else current_crc
+        c.execute('''INSERT OR REPLACE INTO photos
+                     (filepath, status, error, mtime, size, last_scan_id, last_checked, crc32)
+                     VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)''',
+                  (full_path, status, error or "OK", current_mtime, current_size, scan_id, saved_crc) )
         
         if scanned_count % 100 == 0 or scanned_count == len(files_to_scan):
             logger.info("Progreso de comprobación: %s/%s archivos (%.1f%%).", scanned_count, len(files_to_scan), scanned_count * 100 / len(files_to_scan) if files_to_scan else 100)
@@ -322,6 +334,11 @@ def scan_photos():
     placeholders = ','.join('?' for _ in resolved_statuses)
     c.execute(f"SELECT filepath FROM photos WHERE status NOT IN ({placeholders})", resolved_statuses)
     db_paths = [r[0] for r in c.fetchall()]
+    scan_root_paths = [os.path.realpath(root) for root, _ in scan_roots]
+    db_paths = [path for path in db_paths if any(
+        os.path.commonpath([root, os.path.realpath(path)]) == root
+        for root in scan_root_paths
+    )]
 
     for db_path in db_paths:
         if cancel_scan_flag.is_set():
@@ -418,7 +435,14 @@ def scan_photos():
     backup_conn.close()
 
     try:
-            run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, backup_cancel_flag)
+            if library == "videos":
+                backup_status = {
+                    "is_running": False, "step": "Backup omitido: el backup de vídeos no está configurado",
+                    "current_file": "", "processed": 0, "total": 0,
+                    "copied": 0, "skipped": 0, "errors": 0, "percent": 100
+                }
+            else:
+                run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, backup_cancel_flag)
     except Exception as e:
         logger.exception("Unexpected backup error for scan #%s", scan_id)
         backup_status = {
@@ -658,9 +682,15 @@ def api_cancel_backup():
 
 @app.route('/api/scan/start', methods=['POST'])
 def api_start_scan():
+    data = request.get_json(silent=True) or {}
+    library = data.get("library", "photos")
+    if library not in ("photos", "videos", "all"):
+        return jsonify({"result": "error", "message": "Biblioteca no válida"}), 400
+    if library in ("videos", "all") and not os.path.isdir(VIDEO_DIR):
+        return jsonify({"result": "error", "message": f"No se encuentra la biblioteca de vídeos: {VIDEO_DIR}"}), 400
     if not current_status["is_running"] and not backup_status.get("is_running"):
-        threading.Thread(target=scan_photos, daemon=True).start()
-        return jsonify({"result": "started"})
+        threading.Thread(target=scan_photos, kwargs={"library": library}, daemon=True).start()
+        return jsonify({"result": "started", "library": library})
     return jsonify({"result": "already_running"})
 
 @app.route('/api/scan/cancel', methods=['POST'])
