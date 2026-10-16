@@ -2,7 +2,7 @@
 
 ## Scope of this branch
 
-This branch introduces the persistence and worker primitives for a common FIFO task queue. It is the first implementation slice, not yet a complete end-to-end integration with the existing scan, backup, CRC, and duplicate-check entry points.
+This branch introduces a persistent FIFO task queue and integrates manual/scheduled integrity scans, manual backups, and manual/scheduled backup verification. Duplicate analysis and any independent CRC/duplicate entry points still need to be routed through the manager before the queue can be considered universal.
 
 ## Guarantees in this slice
 
@@ -15,14 +15,13 @@ This branch introduces the persistence and worker primitives for a common FIFO t
 
 ## Integration still required before production use
 
-1. Instantiate exactly one manager in the application lifecycle, after the database path is configured.
-2. Register adapters for existing scan, backup, CRC-verification, and duplicate-check engines. Adapters must propagate cancellation into their engines and return structured results.
-3. Change all manual and scheduled entry points to submit jobs through the manager. Do not leave direct thread starts or scheduler callbacks that bypass the queue.
-4. Add authenticated/appropriate API endpoints for listing active tasks, viewing history, and requesting cancellation.
-5. Add the HMI navigation entry and task queue/history view, including polling and cancellation feedback.
-6. Define per-type compatibility rules. The first worker is deliberately serial, which is safe but may be more restrictive than necessary.
-7. Ensure deployment runs one queue worker process. The current lock is process-local; multiple WSGI processes would need a cross-process lease/claim mechanism before sharing worker responsibility.
-8. Add integration tests for concurrent HTTP submissions, schedule/manual races, cancellation of real engine operations, database migration, and restart recovery.
+1. Route duplicate analysis and any standalone CRC jobs through the manager; avoid keeping an independent execution path that bypasses FIFO serialization.
+2. Verify every scheduled callback and UI/API entry point submits a task rather than starting a thread or calling an engine directly.
+3. Improve cancellation adapters so each engine stops cooperatively and records a truthful terminal state.
+4. Define per-type compatibility rules. The current worker deliberately serializes every registered type.
+5. Ensure deployment runs one queue worker process. The current lock is process-local; multiple WSGI processes require a cross-process lease/claim mechanism before sharing worker responsibility.
+6. Add integration tests for concurrent HTTP submissions, schedule/manual races, real-engine cancellation, database migration, and restart recovery.
+7. Execute the complete test suite and validate the Docker image against a test NAS volume before declaring the PR ready.
 
 ## Task state model
 
