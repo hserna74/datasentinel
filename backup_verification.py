@@ -71,17 +71,19 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None, re
             if not isinstance(relation_ids, (list, tuple)) or not relation_ids:
                 raise ValueError("Selecciona al menos una relación habilitada.")
             try:
-                selected_ids = {int(value) for value in relation_ids}
+                selected_ids = [int(value) for value in relation_ids]
             except (TypeError, ValueError):
                 raise ValueError("La selección de relaciones no es válida.")
-            selected_relations = [
-                relation for relation in list_filesystem_backup_relations(db_path, enabled_only=True)
-                if relation["id"] in selected_ids
-            ]
-            if len(selected_relations) != len(selected_ids):
+            if len(set(selected_ids)) != len(selected_ids):
+                raise ValueError("La selección contiene relaciones repetidas.")
+            enabled_relations = list_filesystem_backup_relations(db_path, enabled_only=True)
+            relation_by_id = {relation["id"]: relation for relation in enabled_relations}
+            if any(relation_id not in relation_by_id for relation_id in selected_ids):
                 raise ValueError("La selección contiene relaciones desconocidas o deshabilitadas.")
+            # Keep the order submitted by the HMI: relations are verified one by one.
+            selected_relations = [relation_by_id[relation_id] for relation_id in selected_ids]
         with connect_db(db_path) as conn:
-            rows = conn.execute(
+            manifest_rows = conn.execute(
                 "SELECT filepath, backup_path, crc32, size FROM backup_manifest ORDER BY filepath"
             ).fetchall()
             if selected_relations is not None:
@@ -98,19 +100,22 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None, re
                     except (OSError, ValueError, TypeError):
                         return False
                 rows = [
-                    row for row in rows
-                    if any(belongs_to_relation(row, relation) for relation in selected_relations)
+                    (relation["name"], row)
+                    for relation in selected_relations
+                    for row in manifest_rows
+                    if belongs_to_relation(row, relation)
                 ]
-            selection_detail = (
-                "Relaciones: " + ", ".join(relation["name"] for relation in selected_relations)
-                if selected_relations is not None else "Todas las entradas del manifiesto (modo heredado)."
-            )
+                selection_detail = "Relaciones (orden secuencial): " + ", ".join(
+                    relation["name"] for relation in selected_relations
+                )
+            else:
+                rows = [("Manifiesto", row) for row in manifest_rows]
+                selection_detail = "Todas las entradas del manifiesto (modo heredado)."
             cursor = conn.execute(
                 "INSERT INTO backup_verification_runs (start_time, status, total_count, detail) VALUES (?, 'RUNNING', ?, ?)",
                 (started, len(rows), selection_detail),
             )
             run_id = cursor.lastrowid
-
         status = {
             "is_running": True, "step": "Verificando copias de seguridad",
             "processed": 0, "total": len(rows), "verified": 0, "missing": 0,
@@ -119,7 +124,8 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None, re
         }
         verification_status.update(status)
         cancelled = False
-        for filepath, backup_path, expected_crc, expected_size in rows:
+        for relation_name, row in rows:
+            filepath, backup_path, expected_crc, expected_size = row
             if verification_cancel_event.is_set():
                 cancelled = True
                 break
@@ -156,10 +162,11 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None, re
                 detail = str(exc)
             status["processed"] += 1
             status["percent"] = round(status["processed"] * 100 / len(rows)) if rows else 100
-            status["step"] = os.path.basename(backup_path)
+            status["step"] = f"{relation_name}: {os.path.basename(backup_path)}"
+            issue_detail = f"[{relation_name}] {detail}" if detail else None
             with connect_db(db_path) as conn:
-                conn.execute("INSERT INTO backup_verification_issues (run_id, filepath, backup_path, status, expected_crc32, actual_crc32, detail) VALUES (?, ?, ?, ?, ?, ?, ?)", (run_id, filepath, backup_path, issue_status or "OK", expected_crc, actual_crc, detail))
-                conn.execute("UPDATE backup_verification_runs SET verified_count = ?, missing_count = ?, mismatch_count = ?, error_count = ?, detail = ? WHERE id = ?", (status["verified"], status["missing"], status["mismatched"], status["errors"], "Verificación en curso", run_id))
+                conn.execute("INSERT INTO backup_verification_issues (run_id, filepath, backup_path, status, expected_crc32, actual_crc32, detail) VALUES (?, ?, ?, ?, ?, ?, ?)", (run_id, filepath, backup_path, issue_status or "OK", expected_crc, actual_crc, issue_detail))
+                conn.execute("UPDATE backup_verification_runs SET verified_count = ?, missing_count = ?, mismatch_count = ?, error_count = ?, detail = ? WHERE id = ?", (status["verified"], status["missing"], status["mismatched"], status["errors"], f"Verificación en curso — {relation_name}", run_id))
             verification_status.update(status)
             if progress_callback:
                 progress_callback(dict(status))
