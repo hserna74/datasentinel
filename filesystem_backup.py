@@ -257,11 +257,15 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         relations = [relation for relation in relations if relation["id"] in selected_ids]
     from events import emit_event
     configured_extensions = list_file_type_extensions(db_path)
-    totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0, "conflicts": []}
+    totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0, "conflicts": [],
+              "copied_missing_destination": 0, "copied_invalid_destination": 0,
+              "skipped_existing_destination": 0, "crc_conflicts": 0}
     relation_stats = {
         relation["id"]: {"name": relation["name"], "total": 0, "processed": 0,
                          "copied": 0, "skipped": 0, "errors": 0, "invalid": 0,
-                         "unvalidated": 0}
+                         "unvalidated": 0, "copied_missing_destination": 0,
+                         "copied_invalid_destination": 0, "skipped_existing_destination": 0,
+                         "crc_conflicts": 0}
         for relation in relations
     }
     all_files = []
@@ -326,6 +330,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         current_relation = relation["name"]
         if cancel_event is not None and cancel_event.is_set():
             report(False, "Backup cancelado por el usuario", os.path.basename(src_path))
+            totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
             return totals
         try:
             src_crc = calculate_crc32(src_path)
@@ -344,6 +349,8 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             if destination_exists and dst_crc == src_crc:
                 totals["skipped"] += 1
                 stats["skipped"] += 1
+                totals["skipped_existing_destination"] += 1
+                stats["skipped_existing_destination"] += 1
                 with connect_db(db_path) as conn:
                     conn.execute(
                         """INSERT OR REPLACE INTO backup_manifest
@@ -367,13 +374,22 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                     totals["conflicts"].append(conflict)
                     totals["skipped"] += 1
                     stats["skipped"] += 1
+                    totals["crc_conflicts"] += 1
+                    stats["crc_conflicts"] += 1
                     emit_event(db_path, "WARNING", "backup",
                                f"Conflicto de CRC32 en «{relative_path}» del catálogo «{relation['name']}»: ambos ficheros son válidos; requiere decisión del usuario.",
                                details=conflict)
-                else:
+                elif destination_validation == "INVALID" and validation == "VALIDATED":
                     _copy_and_verify_backup_file(src_path, dest_path, src_crc)
                     totals["copied"] += 1
                     stats["copied"] += 1
+                    totals["copied_invalid_destination"] += 1
+                    stats["copied_invalid_destination"] += 1
+                    emit_event(db_path, "WARNING", "backup",
+                               f"Fichero de destino inválido sustituido por una copia validada: {dest_path}",
+                               details={"relation_id": relation["id"], "source_path": src_path,
+                                        "destination_path": dest_path, "source_crc": src_crc,
+                                        "destination_crc": dst_crc, "destination_validation": destination_detail})
                     with connect_db(db_path) as conn:
                         conn.execute(
                             """INSERT OR REPLACE INTO backup_manifest
@@ -381,10 +397,25 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
                             (src_path, dest_path, src_crc, os.path.getsize(src_path))
                         )
+                else:
+                    # A destination that is unvalidated, or an invalid destination without
+                    # a validated source, must not be overwritten automatically.
+                    totals["skipped"] += 1
+                    stats["skipped"] += 1
+                    totals["skipped_existing_destination"] += 1
+                    stats["skipped_existing_destination"] += 1
+                    emit_event(db_path, "WARNING", "backup",
+                               f"Fichero existente conservado: no se ha confirmado que la copia de origen sea válida y que el destino sea inválido: {dest_path}",
+                               details={"relation_id": relation["id"], "source_path": src_path,
+                                        "destination_path": dest_path, "source_validation": validation,
+                                        "destination_validation": destination_validation,
+                                        "source_detail": detail, "destination_detail": destination_detail})
             else:
                 _copy_and_verify_backup_file(src_path, dest_path, src_crc)
                 totals["copied"] += 1
                 stats["copied"] += 1
+                totals["copied_missing_destination"] += 1
+                stats["copied_missing_destination"] += 1
                 emit_event(db_path, "INFO", "backup",
                            f"Fichero copiado al backup porque no existía en el destino: {src_path}",
                            details={"relation_id": relation["id"], "source_path": src_path,
@@ -416,13 +447,18 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         message = (
             f"Relación «{stats['name']}»: {stats['processed']} archivos comprobados (de {stats['total']} detectados), "
             f"{stats['copied']} copiados, {stats['skipped']} ya estaban actualizados, "
-            f"{stats['errors']} errores."
+            f"{stats['errors']} errores; "
+            f"{stats['copied_missing_destination']} copiados por ausencia en destino, "
+            f"{stats['copied_invalid_destination']} copiados por destino inválido, "
+            f"{stats['skipped_existing_destination']} omitidos por existencia en destino, "
+            f"{stats['crc_conflicts']} conflictos CRC32 pendientes de decisión."
         )
         emit_event(db_path, "WARNING" if stats["errors"] else "INFO", "backup", message,
                    details={"relation_id": relation["id"], "relation_name": stats["name"],
                             "source_path": relation["source_path"], "destination_path": relation["destination_path"],
                             **stats})
     report(False, "Backup finalizado")
+    totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
     return totals
 
 

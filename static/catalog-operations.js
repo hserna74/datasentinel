@@ -97,7 +97,43 @@
       backupUi.copied.textContent = result.copied ?? '0';
       backupUi.skipped.textContent = result.skipped ?? '0';
       backupUi.errors.textContent = result.errors ?? '0';
+      renderBackupRelationStats(task);
     } catch (_) { /* Keep the last known UI state if the queue is temporarily unavailable. */ }
+  }
+  function renderBackupRelationStats(task) {
+    const panel = document.getElementById('backup-relation-stats-panel');
+    const host = document.getElementById('backup-relation-stats-list');
+    if (!panel || !host) return;
+    const relationStats = task?.result?.relation_stats;
+    if (!relationStats || typeof relationStats !== 'object') {
+      panel.style.display = 'none';
+      return;
+    }
+    const entries = Object.values(relationStats);
+    panel.style.display = entries.length ? '' : 'none';
+    host.replaceChildren();
+    for (const stats of entries) {
+      const card = document.createElement('article');
+      card.style.cssText = 'border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;';
+      const heading = document.createElement('h4');
+      heading.textContent = stats.name || (en ? 'Backup' : 'Backup');
+      card.appendChild(heading);
+      const list = document.createElement('ul');
+      list.style.cssText = 'margin:8px 0 0;padding-left:22px;';
+      const metrics = [
+        [en ? 'Copied because missing at destination' : 'Copiados por ausencia en destino', stats.copied_missing_destination],
+        [en ? 'Copied because destination was invalid' : 'Copiados por destino inválido', stats.copied_invalid_destination],
+        [en ? 'Skipped because destination already existed' : 'Omitidos por existencia en destino', stats.skipped_existing_destination],
+        [en ? 'CRC32 conflicts awaiting decision' : 'Conflictos CRC32 pendientes de decisión', stats.crc_conflicts]
+      ];
+      for (const [label, value] of metrics) {
+        const item = document.createElement('li');
+        item.textContent = label + ': ' + Number(value || 0);
+        list.appendChild(item);
+      }
+      card.appendChild(list);
+      host.appendChild(card);
+    }
   }
   let lastBackupConflictTaskId = null;
   function renderBackupConflicts(task) {
