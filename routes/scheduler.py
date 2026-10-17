@@ -79,23 +79,23 @@ def register_scheduler_routes(app, core):
     def enqueue_schedule(schedule_id, force=False):
         with connect_db(DB_PATH) as conn:
             row = conn.execute("SELECT * FROM scheduled_tasks WHERE id=?", (schedule_id,)).fetchone()
-            if not row or (row["status"] != "active" and not force):
-                return
+            if not row or row["status"] == "cancelled" or (row["status"] != "active" and not force):
+                return {"result": "skipped", "message": "La programación no está activa."}
             conn.execute("UPDATE scheduled_tasks SET last_run_at=?, updated_at=? WHERE id=?",
                          (datetime.now().astimezone().isoformat(), datetime.now().astimezone().isoformat(), schedule_id))
         operation = row["operation"]
         if operation not in ALLOWED_OPERATIONS:
             app.logger.error("Tipo de programación no válido: %s", operation)
-            return
+            return {"result": "skipped", "message": "Tipo de tarea no válido."}
         if operation in ("backup", "backup_verification") and get_config("backup_enabled") != "true":
             app.logger.info("Se omite la programación %s porque las copias están deshabilitadas", schedule_id)
-            return
+            return {"result": "skipped", "message": "Las copias de seguridad están deshabilitadas en Configuración."}
         catalogs = eligible_catalogs(operation)
         if not catalogs:
             app.logger.warning("La programación %s no tiene catálogos compatibles activos", schedule_id)
-            return
+            return {"result": "skipped", "message": "No hay catálogos habilitados compatibles con esta tarea."}
         names = [item["name"] for item in catalogs]
-        task_manager.submit(
+        task = task_manager.submit(
             "catalog_operation", f"{row['name']} — {ALLOWED_OPERATIONS[operation]}",
             catalog_name=", ".join(names),
             payload={
@@ -106,6 +106,7 @@ def register_scheduler_routes(app, core):
                 "schedule_id": schedule_id,
             },
         )
+        return {"result": "queued", "task": task}
 
     def validate_payload(data):
         name = str(data.get("name") or "").strip()
@@ -198,8 +199,10 @@ def register_scheduler_routes(app, core):
             if action == "run-now":
                 if row["status"] == "cancelled":
                     return jsonify({"result": "error", "message": "La programación está cancelada."}), 409
-                enqueue_schedule(schedule_id, force=True)
-                return jsonify({"result": "queued"})
+                result = enqueue_schedule(schedule_id, force=True)
+                if not result or result.get("result") != "queued":
+                    return jsonify(result or {"result": "error", "message": "No se pudo encolar la tarea."}), 409
+                return jsonify(result), 202
             if action == "pause":
                 status = "paused"
             elif action == "resume":
