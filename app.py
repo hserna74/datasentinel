@@ -816,6 +816,12 @@ def _run_queued_catalog_operation(payload, cancel_event):
                 progress=update.get("progress", update.get("percent")),
                 message=update.get("message") or update.get("step", "") + (": " + update.get("current_file", "") if update.get("current_file") else ""),
             )
+    if operation == "backup":
+        from filesystem_backup import run_configured_filesystem_backups
+        return run_configured_filesystem_backups(
+            DB_PATH, progress_callback=report_progress, cancel_event=cancel_event,
+            relation_ids=catalog_ids, conflict_decisions=payload.get("conflict_decisions") or {},
+        )
     return run_catalog_operation(
         DB_PATH, operation, catalog_ids, cancel_event=cancel_event,
         progress_callback=report_progress,
