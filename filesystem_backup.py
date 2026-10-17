@@ -330,6 +330,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         current_relation = relation["name"]
         if cancel_event is not None and cancel_event.is_set():
             report(False, "Backup cancelado por el usuario", os.path.basename(src_path))
+            totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
             return totals
         try:
             src_crc = calculate_crc32(src_path)
@@ -459,6 +460,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                             "source_path": relation["source_path"], "destination_path": relation["destination_path"],
                             **stats})
     report(False, "Backup finalizado")
+    totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
     return totals
 
 
