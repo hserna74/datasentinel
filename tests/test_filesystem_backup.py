@@ -116,6 +116,29 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(manifest, (target, calculate_crc32(source_file)))
             self.assertFalse(progress[-1]["is_running"])
 
+    def test_configured_excluded_folders_are_not_backed_up_or_validated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            with connect_db(db) as conn:
+                conn.execute("CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT)")
+                conn.execute(
+                    "INSERT INTO config (key, value) VALUES ('exclude_folders', '#recycle,@eaDir')"
+                )
+            source = os.path.join(temp, "photos")
+            destination = os.path.join(temp, "backup")
+            excluded = os.path.join(source, "#recycle")
+            os.makedirs(excluded)
+            os.mkdir(destination)
+            with open(os.path.join(excluded, "broken.jpg"), "wb") as stream:
+                stream.write(b"not an image")
+            add_filesystem_backup_relation(db, "Fotos", source, destination)
+            with patch("filesystem_backup._semantic_validation") as validator:
+                result = run_configured_filesystem_backups(db)
+            validator.assert_not_called()
+            self.assertEqual(result["processed"], 0)
+            self.assertEqual(result["copied"], 0)
+            self.assertFalse(os.path.exists(os.path.join(destination, "#recycle", "broken.jpg")))
+
     def test_nested_destination_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)

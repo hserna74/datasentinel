@@ -99,6 +99,100 @@
     } catch (_) { /* Keep the last known UI state if the queue is temporarily unavailable. */ }
   }
   if (backupUi) { refreshBackupStatus(); setInterval(refreshBackupStatus, 1500); }
+
+  // Keep the duplicate page in sync with the persistent task queue shown on /tasks.
+  const duplicatesUi = document.getElementById('duplicates-progress-fill') ? {
+    badge: document.getElementById('duplicates-status-badge'),
+    text: document.getElementById('duplicates-status-text'),
+    fill: document.getElementById('duplicates-progress-fill'),
+    track: document.getElementById('duplicates-progress'),
+    caption: document.getElementById('duplicates-progress-caption'),
+    summary: document.getElementById('duplicates-summary'),
+    results: document.getElementById('duplicates-results')
+  } : null;
+  let lastDuplicateTaskId = null;
+  function renderDuplicateResult(task) {
+    if (!duplicatesUi || !task || !task.result) return;
+    const result = task.result;
+    if (!Array.isArray(result.groups)) return;
+    duplicatesUi.summary.textContent = en
+      ? 'Checked ' + (result.processed ?? 0) + ' files · ' + result.groups.length + ' duplicate groups · ' + (result.issue_count ?? (result.issues || []).length) + ' issues'
+      : 'Archivos revisados: ' + (result.processed ?? 0) + ' · grupos duplicados: ' + result.groups.length + ' · incidencias: ' + (result.issue_count ?? (result.issues || []).length);
+    duplicatesUi.results.replaceChildren();
+    if (!result.groups.length) {
+      const empty = document.createElement('p');
+      empty.textContent = en ? 'No exact duplicate groups were found.' : 'No se han encontrado grupos de duplicados exactos.';
+      duplicatesUi.results.appendChild(empty);
+    } else {
+      for (const group of result.groups) {
+        const card = document.createElement('section');
+        card.style.cssText = 'border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0;';
+        const heading = document.createElement('strong');
+        const matchedFiles = Array.isArray(group.files) ? group.files : [];
+        heading.textContent = en
+          ? matchedFiles.length + ' matching files · ' + Number(group.size || 0).toLocaleString() + ' bytes'
+          : matchedFiles.length + ' archivos coincidentes · ' + Number(group.size || 0).toLocaleString() + ' bytes';
+        card.appendChild(heading);
+        const list = document.createElement('ul');
+        list.style.cssText = 'margin:8px 0 0;padding-left:22px;overflow-wrap:anywhere;';
+        for (const file of matchedFiles) {
+          const item = document.createElement('li');
+          item.textContent = (file.catalog ? file.catalog + ' — ' : '') + (file.path || '');
+          list.appendChild(item);
+        }
+        card.appendChild(list);
+        duplicatesUi.results.appendChild(card);
+      }
+    }
+    if ((result.issues || []).length) {
+      const issues = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = en ? 'Issues (' + result.issues.length + ')' : 'Incidencias (' + result.issues.length + ')';
+      issues.appendChild(summary);
+      const list = document.createElement('ul');
+      for (const issue of result.issues) {
+        const item = document.createElement('li');
+        item.textContent = [issue.catalog, issue.path, issue.error || issue.issue].filter(Boolean).join(' — ');
+        list.appendChild(item);
+      }
+      issues.appendChild(list);
+      duplicatesUi.results.appendChild(issues);
+    }
+  }
+  async function refreshDuplicatesStatus() {
+    if (!duplicatesUi) return;
+    try {
+      const response = await fetch('/api/tasks?limit=200', {cache:'no-store'});
+      if (!response.ok) return;
+      const data = await response.json();
+      const tasks = [...(data.active || []), ...(data.history || [])]
+        .filter(item => item.task_type === 'catalog_operation' && item.payload?.operation === 'duplicates');
+      const task = tasks.find(item => item.status === 'running' || item.status === 'pending') || tasks[0];
+      if (!task) return;
+      const active = task.status === 'running' || task.status === 'pending';
+      const progress = Math.max(0, Math.min(100, Number(task.progress) || 0));
+      const statuses = {
+        pending: en ? 'Queued' : 'En cola',
+        running: en ? 'Running' : 'En ejecución',
+        completed: en ? 'Completed' : 'Completada',
+        completed_with_errors: en ? 'Completed with errors' : 'Completada con errores',
+        failed: en ? 'Failed' : 'Fallida',
+        cancelled: en ? 'Cancelled' : 'Cancelada',
+        interrupted: en ? 'Interrupted' : 'Interrumpida'
+      };
+      duplicatesUi.badge.textContent = statuses[task.status] || task.status;
+      duplicatesUi.badge.className = 'badge ' + (active ? 'badge-running' : 'badge-idle');
+      duplicatesUi.text.textContent = task.error || task.message || task.title || '';
+      duplicatesUi.fill.style.width = progress + '%';
+      duplicatesUi.track.setAttribute('aria-valuenow', String(progress));
+      duplicatesUi.caption.textContent = progress + '%';
+      if (task.id !== lastDuplicateTaskId || !active) {
+        lastDuplicateTaskId = task.id;
+        renderDuplicateResult(task);
+      }
+    } catch (_) { /* Keep the last known UI state if the queue is temporarily unavailable. */ }
+  }
+  if (duplicatesUi) { refreshDuplicatesStatus(); setInterval(refreshDuplicatesStatus, 1500); }
   cancel.addEventListener('click', () => { dialog.close(); operation = null; list.replaceChildren(); message.textContent = ''; });
   confirm.addEventListener('click', async () => {
     const ids = [...list.querySelectorAll('input:checked')].map(input => Number(input.value));

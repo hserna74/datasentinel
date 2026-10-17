@@ -265,6 +265,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         for relation in relations
     }
     all_files = []
+    excluded_folders = _configured_excluded_folders(db_path)
     for relation in relations:
         source = relation["source_path"]
         destination = relation["destination_path"]
@@ -296,7 +297,10 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             emit_event(db_path, "ERROR", "backup", detail, details={"relation_id": relation["id"], "relation_name": relation["name"], "source_path": source, "destination_path": destination})
             continue
         for root, dirs, files in os.walk(source):
-            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(root, d)))
+            dirs[:] = sorted(
+                d for d in dirs
+                if d not in excluded_folders and not os.path.islink(os.path.join(root, d))
+            )
             for filename in sorted(files):
                 src_path = os.path.join(root, filename)
                 if os.path.islink(src_path) or not os.path.isfile(src_path):
