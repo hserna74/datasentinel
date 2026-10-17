@@ -23,6 +23,10 @@
             <div class="form-group">
                 <label><input type="checkbox" id="cfg-backup-after-scan"> {% if ui_language == 'en' %}Run backup automatically after CRC integrity checks{% else %}Ejecutar automáticamente el backup después de comprobar los CRC{% endif %}</label>
             </div>
+            </section>
+            <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
+            <h3>{% if ui_language == 'en' %}Catalog{% else %}Catálogo{% endif %}</h3>
+            <p style="color:var(--muted);">{% if ui_language == 'en' %}Configure each catalog's source and optional backup destination here.{% else %}Configura aquí el origen de cada catálogo y su destino de copia de seguridad opcional.{% endif %}</p>
             <h3>{% if ui_language == 'en' %}Filesystem backup relations{% else %}Relaciones de copia entre sistemas de archivos{% endif %}</h3>
             <p style="color:var(--muted);">{% if ui_language == 'en' %}Enabled relations define which mounted folders are checked and copied. Source files are never modified. Mount each volume in Docker before adding its container path here.{% else %}Las relaciones activas determinan qué carpetas montadas se comprueban y se copian. Los archivos de origen nunca se modifican. Monta cada volumen en Docker antes de añadir aquí su ruta dentro del contenedor.{% endif %}</p>
             <div class="table-wrap">
