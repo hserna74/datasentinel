@@ -53,6 +53,52 @@
       else alert(error.message);
     } finally { button.disabled = false; }
   }
+  // The backup page uses the same persistent task queue as the task-list page.
+  const backupUi = document.getElementById('backup-progress-fill') ? {
+    badge: document.getElementById('backup-status-badge'),
+    text: document.getElementById('backup-status-text'),
+    fill: document.getElementById('backup-progress-fill'),
+    track: document.getElementById('backup-progress'),
+    caption: document.getElementById('backup-progress-caption'),
+    file: document.getElementById('backup-current-file'),
+    copied: document.getElementById('backup-copied'),
+    skipped: document.getElementById('backup-skipped'),
+    errors: document.getElementById('backup-errors'),
+    cancelButton: document.getElementById('btn-backup-cancel')
+  } : null;
+  async function refreshBackupStatus() {
+    if (!backupUi) return;
+    try {
+      const response = await fetch('/api/tasks?limit=200', {cache:'no-store'});
+      if (!response.ok) return;
+      const data = await response.json();
+      const tasks = [...(data.active || []), ...(data.history || [])];
+      const task = tasks.find(item => item.task_type === 'catalog_operation' &&
+        item.payload?.operation === 'backup' && (item.status === 'running' || item.status === 'pending'))
+        || tasks.find(item => item.task_type === 'catalog_operation' && item.payload?.operation === 'backup');
+      if (!task) return;
+      const active = task.status === 'running' || task.status === 'pending';
+      const progress = Math.max(0, Math.min(100, Number(task.progress) || 0));
+      backupUi.badge.textContent = task.status === 'pending' ? (en ? 'Queued' : 'En cola')
+        : task.status === 'running' ? (en ? 'Running' : 'En ejecución')
+        : task.status === 'completed' ? (en ? 'Completed' : 'Completado')
+        : task.status === 'completed_with_errors' ? (en ? 'Completed with errors' : 'Completado con errores')
+        : task.status === 'failed' ? (en ? 'Failed' : 'Fallido')
+        : task.status === 'cancelled' ? (en ? 'Cancelled' : 'Cancelado') : task.status;
+      backupUi.badge.className = 'badge ' + (active ? 'badge-running' : 'badge-idle');
+      backupUi.text.textContent = task.message || task.title || '';
+      backupUi.fill.style.width = progress + '%';
+      backupUi.track.setAttribute('aria-valuenow', String(progress));
+      backupUi.caption.textContent = progress + '%';
+      backupUi.file.textContent = task.catalog_name || '';
+      backupUi.cancelButton.style.display = active ? '' : 'none';
+      const result = task.result || {};
+      backupUi.copied.textContent = result.copied ?? '0';
+      backupUi.skipped.textContent = result.skipped ?? '0';
+      backupUi.errors.textContent = result.errors ?? '0';
+    } catch (_) { /* Keep the last known UI state if the queue is temporarily unavailable. */ }
+  }
+  if (backupUi) { refreshBackupStatus(); setInterval(refreshBackupStatus, 1500); }
   cancel.addEventListener('click', () => { dialog.close(); operation = null; list.replaceChildren(); message.textContent = ''; });
   confirm.addEventListener('click', async () => {
     const ids = [...list.querySelectorAll('input:checked')].map(input => Number(input.value));
