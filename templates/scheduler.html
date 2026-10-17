@@ -155,6 +155,10 @@
     const data = await api('/api/schedule-catalogs?operation=' + encodeURIComponent(pendingPayload.operation));
     const catalogs = data.catalogs || [];
     catalogList.replaceChildren();
+    field('catalog-selection-title').textContent = en ? 'Select catalogs' : 'Seleccionar catálogos';
+    field('catalog-selection-help').textContent = en ? 'Choose one or more catalogs for this scheduled task.' : 'Selecciona uno o varios catálogos para esta programación.';
+    field('confirm-catalog-selection').textContent = en ? 'Confirm selection and save' : 'Confirmar selección y guardar';
+    field('cancel-catalog-selection').textContent = en ? 'Cancel' : 'Cancelar';
     catalogMessage.textContent = '';
     if (!catalogs.length) {
       catalogMessage.textContent = en ? 'No enabled catalogs are available for this task type.' : 'No hay catálogos habilitados para este tipo de tarea.';
