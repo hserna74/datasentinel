@@ -80,8 +80,8 @@ def register_scheduler_routes(app, core):
             row = conn.execute("SELECT * FROM scheduled_tasks WHERE id=?", (schedule_id,)).fetchone()
             if not row or row["status"] == "cancelled" or (row["status"] != "active" and not force):
                 return {"result": "skipped", "message": "La programación no está activa."}
-            conn.execute("UPDATE scheduled_tasks SET last_run_at=?, updated_at=? WHERE id=?",
-                         (datetime.now().astimezone().isoformat(), datetime.now().astimezone().isoformat(), schedule_id))
+            conn.execute("UPDATE scheduled_tasks SET last_run_at=? WHERE id=?",
+                         (datetime.now().astimezone().isoformat(), schedule_id))
         operation = row["operation"]
         if operation not in ALLOWED_OPERATIONS:
             app.logger.error("Tipo de programación no válido: %s", operation)
