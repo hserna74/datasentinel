@@ -5,7 +5,7 @@
 <p class="page-intro">{% if ui_language == 'en' %}Read-only check against the stored CRC32 manifest. Files and manifest are never repaired or modified.{% else %}Comprobación de solo lectura contra los CRC32 guardados. No se reparan ni modifican los archivos ni el manifiesto.{% endif %}</p>
 <div class="card">
   <button id="start" data-catalog-operation="backup_verification">{% if ui_language == 'en' %}Verify now{% else %}Verificar ahora{% endif %}</button>
-  <button id="stop" onclick="stopCheck()" disabled style="background:#b42318">{% if ui_language == 'en' %}Stop verification{% else %}Parar comprobación{% endif %}</button>
+  <button id="stop" onclick="window.location.href='/tasks'" disabled style="background:#b42318">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>
   <span id="state" class="muted" aria-live="polite">—</span>
   <div id="progress-track" role="progressbar" aria-label="{% if ui_language == 'en' %}Verification progress{% else %}Progreso de verificación{% endif %}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
   <p id="progress-text" class="muted">0 / 0 (0%)</p>
