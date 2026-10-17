@@ -110,17 +110,26 @@
       const response = await fetch('/api/tasks?limit=200', {cache:'no-store'});
       if (!response.ok) return;
       const data = await response.json();
+      // This panel belongs exclusively to integrity scans; other task types are shown on /tasks.
       const active = (data.active || []).find(task =>
         task.task_type === 'catalog_operation' &&
+        task.payload?.operation === 'integrity' &&
         (task.status === 'running' || task.status === 'pending')
       );
-      if (!active) return;
+      if (!active) {
+        badge.textContent = en ? 'Idle' : 'En reposo';
+        badge.className = 'badge badge-idle';
+        statusText.textContent = en ? 'No integrity check is running.' : 'No hay ninguna comprobación de integridad en curso.';
+        statusFile.textContent = '';
+        fill.style.width = '0%';
+        return;
+      }
       const progress = Math.max(0, Math.min(100, Number(active.progress) || 0));
       badge.textContent = active.status === 'pending'
         ? (en ? 'Queued' : 'En cola')
-        : (en ? 'Catalog operation running' : 'Operación de catálogo en ejecución');
+        : (en ? 'Integrity check running' : 'Comprobación de integridad en curso');
       badge.className = 'badge ' + (active.status === 'running' ? 'badge-running' : 'badge-idle');
-      statusText.textContent = (active.title || active.task_type) + ' · ' + progress + '%';
+      statusText.textContent = (active.title || (en ? 'Integrity check' : 'Comprobación de integridad')) + ' · ' + progress + '%';
       statusFile.textContent = active.message || '';
       fill.style.width = progress + '%';
     } catch (error) {
