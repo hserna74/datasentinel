@@ -1,5 +1,7 @@
 {% extends "base.html" %}
-{% block title %}{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %} · DataSentinel{% endblock %}
+{% block title %}{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %} · DataSentinel{% include "catalog_selection_modal.html" %}
+{% endblock %}
+{% block scripts %}<script src="/static/catalog-operations.js" defer></script>{% endblock %}
 {% block content %}
 <h1>{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %} · DataSentinel</h1>
 <div class="card view-card" data-view="backup">
@@ -11,7 +13,7 @@
                 <span id="backup-status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Ready{% else %}Preparado{% endif %}</span>
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;">
-                <button type="button" id="btn-backup-start" onclick="startBackup()">{% if ui_language == 'en' %}Start backup{% else %}Iniciar backup{% endif %}</button>
+                <button type="button" id="btn-backup-start" data-catalog-operation="backup">{% if ui_language == 'en' %}Start backup{% else %}Iniciar backup{% endif %}</button>
                 <button type="button" id="btn-backup-cancel" class="btn-cancel" style="display:none;" onclick="cancelBackup()">{% if ui_language == 'en' %}Cancel backup{% else %}Cancelar backup{% endif %}</button>
             </div>
             <p id="backup-status-text" aria-live="polite">{% if ui_language == 'en' %}Waiting for status…{% else %}Esperando estado…{% endif %}</p>
