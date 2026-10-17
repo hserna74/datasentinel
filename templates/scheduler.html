@@ -121,7 +121,7 @@
       for (const item of data.schedules) {
         const tr = document.createElement('tr');
         const values = [
-          item.name + ' — ' + operationNames[item.operation] + ' [' + ((item.catalog_names || []).join(', ') || (en ? 'no catalogs' : 'sin catálogos')) + '],
+          item.name + ' — ' + operationNames[item.operation] + ' [' + ((item.catalog_names || []).join(', ') || (en ? 'no catalogs' : 'sin catálogos')) + '] ',
           item.days.map(day => dayNames[day] || day).join(', '),
           item.time_of_day,
           statusNames[item.status] || item.status,
