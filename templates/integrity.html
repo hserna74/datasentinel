@@ -39,14 +39,8 @@
     </div>
     <div class="scan-controls">
       <span id="status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Idle{% else %}En reposo{% endif %}</span>
-      <label for="scan-library">{% if ui_language == 'en' %}Library{% else %}Biblioteca{% endif %}</label>
-      <select id="scan-library" aria-label="{% if ui_language == 'en' %}Library to scan{% else %}Biblioteca que analizar{% endif %}">
-        <option value="photos">{% if ui_language == 'en' %}Photos only{% else %}Solo fotos{% endif %}</option>
-        <option value="videos">{% if ui_language == 'en' %}Videos only{% else %}Solo grabaciones{% endif %}</option>
-        <option value="all">{% if ui_language == 'en' %}Photos and videos{% else %}Fotos y grabaciones{% endif %}</option>
-      </select>
-      <button id="btn-scan" onclick="triggerScan()">{% if ui_language == 'en' %}Scan now{% else %}Escanear ahora{% endif %}</button>
-      <button id="btn-cancel" class="btn-cancel" onclick="cancelScan()">{% if ui_language == 'en' %}Cancel scan{% else %}Cancelar análisis{% endif %}</button>
+      <button id="btn-scan" type="button" data-catalog-operation="integrity">{% if ui_language == 'en' %}Scan now{% else %}Escanear ahora{% endif %}</button>
+      <button id="btn-cancel" class="btn-cancel" onclick="window.location.href='/tasks'">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>
     </div>
   </div>
   <div class="progress-bar-bg"><div id="progress-fill" class="progress-bar-fill"></div></div>
@@ -79,8 +73,10 @@
     <th>{% if ui_language == 'en' %}Preview{% else %}Vista previa{% endif %}</th><th>{% if ui_language == 'en' %}File path{% else %}Ruta del archivo{% endif %}</th><th>{% if ui_language == 'en' %}Type{% else %}Tipo{% endif %}</th><th>{% if ui_language == 'en' %}Error details{% else %}Detalle del error{% endif %}</th><th>{% if ui_language == 'en' %}Actions{% else %}Acciones{% endif %}</th>
   </tr></thead><tbody id="detail-tbody"></tbody></table></div>
 </div>
+{% include "catalog_selection_modal.html" %}
 {% endblock %}
 {% block scripts %}
+<script src="/static/catalog-operations.js" defer></script>
 <script>
 (async function loadHmiSummary(){
   const fmt = value => Number(value || 0).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'es-ES');

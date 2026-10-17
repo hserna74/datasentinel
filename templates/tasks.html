@@ -3,33 +3,6 @@
 {% block content %}
 <h1>{% if ui_language == 'en' %}Task queue{% else %}Cola de tareas{% endif %}</h1>
 <p class="page-intro">{% if ui_language == 'en' %}Central view of running, queued and completed work. Tasks are persisted in the application database.{% else %}Vista centralizada de los trabajos en ejecución, pendientes y finalizados. La cola se conserva en la base de datos de la aplicación.{% endif %}</p>
-<div class="card" id="catalog-operation-launcher">
-  <h2>{% if ui_language == 'en' %}Run an operation on catalogs{% else %}Ejecutar una operación sobre catálogos{% endif %}</h2>
-  <p class="muted">{% if ui_language == 'en' %}Choose the operation first, then press Execute to select one or more compatible catalogs.{% else %}Elige primero la acción y pulsa Ejecutar para seleccionar uno o varios catálogos compatibles.{% endif %}</p>
-  <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap">
-    <div class="form-group" style="min-width:250px;margin:0">
-      <label for="catalog-operation">{% if ui_language == 'en' %}Operation{% else %}Acción{% endif %}</label>
-      <select id="catalog-operation">
-        <option value="backup">{% if ui_language == 'en' %}Create backups{% else %}Crear backups{% endif %}</option>
-        <option value="backup_verification">{% if ui_language == 'en' %}Verify backups{% else %}Comprobar backups{% endif %}</option>
-        <option value="duplicates">{% if ui_language == 'en' %}Find duplicates{% else %}Buscar duplicados{% endif %}</option>
-        <option value="crc">{% if ui_language == 'en' %}Check CRC{% else %}Comprobar CRC{% endif %}</option>
-      </select>
-    </div>
-    <button type="button" id="execute-catalog-operation" onclick="openCatalogSelection()">{% if ui_language == 'en' %}Execute{% else %}Ejecutar{% endif %}</button>
-  </div>
-  <p id="catalog-operation-message" class="muted" role="status" aria-live="polite"></p>
-</div>
-<dialog id="catalog-selection-dialog" aria-labelledby="catalog-selection-title" style="width:min(620px,calc(100% - 32px));max-height:80vh;border:1px solid var(--border);border-radius:14px;padding:20px;background:var(--card);color:var(--text)">
-  <h2 id="catalog-selection-title">{% if ui_language == 'en' %}Select catalogs{% else %}Seleccionar catálogos{% endif %}</h2>
-  <p id="catalog-selection-help" class="muted">{% if ui_language == 'en' %}Select one or more catalogs, then confirm with OK.{% else %}Selecciona uno o varios catálogos y confirma con OK.{% endif %}</p>
-  <div id="catalog-selection-list" style="display:grid;gap:10px;max-height:45vh;overflow:auto;padding:8px 2px"></div>
-  <p id="catalog-selection-message" role="status" aria-live="polite"></p>
-  <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px">
-    <button type="button" class="button-secondary" onclick="cancelCatalogSelection()">{% if ui_language == 'en' %}Cancel{% else %}Cancelar{% endif %}</button>
-    <button type="button" id="confirm-catalog-selection" onclick="confirmCatalogSelection()">OK</button>
-  </div>
-</dialog>
 <div class="card">
   <div class="status-header"><h2>{% if ui_language == 'en' %}Active and queued{% else %}Activas y pendientes{% endif %}</h2><button type="button" onclick="refreshTasks()">{% if ui_language == 'en' %}Refresh{% else %}Actualizar{% endif %}</button></div>
   <p id="task-message" class="muted" aria-live="polite">—</p>
@@ -56,71 +29,6 @@ const TASK_LABELS = {
   cancelled: TASK_EN ? 'Cancelled' : 'Cancelada',
   interrupted: TASK_EN ? 'Interrupted by restart' : 'Interrumpida por reinicio'
 };
-let catalogSelectionOperation = null;
-let catalogSelectionItems = [];
-async function openCatalogSelection(){
-  const operation=document.getElementById('catalog-operation').value;
-  const message=document.getElementById('catalog-operation-message');
-  const execute=document.getElementById('execute-catalog-operation');
-  const dialog=document.getElementById('catalog-selection-dialog');
-  const list=document.getElementById('catalog-selection-list');
-  const modalMessage=document.getElementById('catalog-selection-message');
-  catalogSelectionOperation=operation;
-  message.textContent='';
-  execute.disabled=true;
-  list.replaceChildren();
-  modalMessage.textContent=TASK_EN?'Loading compatible catalogs…':'Cargando catálogos compatibles…';
-  try{
-    const r=await fetch('/api/catalog-operations/catalogs?operation='+encodeURIComponent(operation),{cache:'no-store'});
-    const data=await r.json();
-    if(!r.ok)throw new Error(data.message||'No se pudieron cargar los catálogos.');
-    catalogSelectionItems=data.catalogs||[];
-    if(!catalogSelectionItems.length){
-      modalMessage.textContent=TASK_EN
-        ? (['backup','backup_verification'].includes(operation)?'No active catalogs with a destination are available for this operation.':'No active catalogs are available.')
-        : (['backup','backup_verification'].includes(operation)?'No hay catálogos activos con destino disponibles para esta operación.':'No hay catálogos activos disponibles.');
-      dialog.showModal();
-      return;
-    }
-    catalogSelectionItems.forEach(item=>{
-      const label=document.createElement('label');
-      label.style.cssText='display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--border);border-radius:8px;cursor:pointer';
-      const checkbox=document.createElement('input');
-      checkbox.type='checkbox';checkbox.value=String(item.id);checkbox.dataset.catalogName=item.name;
-      const name=document.createElement('span');name.textContent=item.name;
-      label.append(checkbox,name);list.appendChild(label);
-    });
-    modalMessage.textContent='';
-    dialog.showModal();
-  }catch(e){
-    message.textContent=e.message||(TASK_EN?'Could not load catalogs.':'No se pudieron cargar los catálogos.');
-  }finally{execute.disabled=false;}
-}
-function cancelCatalogSelection(){
-  const dialog=document.getElementById('catalog-selection-dialog');
-  if(dialog.open)dialog.close();
-  document.getElementById('catalog-selection-list').replaceChildren();
-  document.getElementById('catalog-selection-message').textContent='';
-  catalogSelectionOperation=null;catalogSelectionItems=[];
-}
-async function confirmCatalogSelection(){
-  const dialog=document.getElementById('catalog-selection-dialog');
-  const selected=[...document.querySelectorAll('#catalog-selection-list input[type="checkbox"]:checked')].map(el=>Number(el.value));
-  const message=document.getElementById('catalog-selection-message');
-  const button=document.getElementById('confirm-catalog-selection');
-  if(!selected.length){message.textContent=TASK_EN?'Select at least one catalog.':'Selecciona al menos un catálogo.';return;}
-  button.disabled=true;
-  message.textContent=TASK_EN?'Adding task to queue…':'Añadiendo la tarea a la cola…';
-  try{
-    const r=await fetch('/api/catalog-operations/enqueue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:catalogSelectionOperation,catalog_ids:selected})});
-    const data=await r.json();
-    if(!r.ok)throw new Error(data.message||'No se pudo encolar la operación.');
-    dialog.close();catalogSelectionOperation=null;catalogSelectionItems=[];
-    document.getElementById('catalog-operation-message').textContent=TASK_EN?'Operation queued for the selected catalogs.':'Operación encolada para los catálogos seleccionados.';
-    await refreshTasks();
-  }catch(e){message.textContent=e.message||(TASK_EN?'Could not queue operation.':'No se pudo encolar la operación.');}
-  finally{button.disabled=false;}
-}
 function taskCell(row, value) { const td=document.createElement('td'); td.textContent=value || '—'; row.appendChild(td); return td; }
 function taskDate(value) { if(!value) return '—'; const d=new Date(value); return Number.isNaN(d.getTime()) ? value : d.toLocaleString(); }
 function renderTaskRows(target, tasks, active) {
