@@ -686,6 +686,52 @@ def api_cancel_backup():
     return jsonify({"result": "not_running"})
 
 
+@app.route('/api/backup/conflicts/resolve', methods=['POST'])
+def api_resolve_backup_conflict():
+    data = request.get_json(silent=True) or {}
+    relation_id = data.get("relation_id")
+    relative_path = data.get("relative_path")
+    overwrite = data.get("overwrite")
+    if relation_id is None or not isinstance(relative_path, str) or not isinstance(overwrite, bool):
+        return jsonify({"result": "error", "message": "Se requieren relation_id, relative_path y overwrite."}), 400
+    try:
+        from filesystem_backup import resolve_backup_conflict
+        result = resolve_backup_conflict(DB_PATH, relation_id, relative_path, overwrite)
+        return jsonify({"result": "ok", **result})
+    except (ValueError, OSError) as exc:
+        return jsonify({"result": "error", "message": str(exc)}), 400
+
+
+@app.route('/api/backup/conflicts/thumbnail')
+def api_backup_conflict_thumbnail():
+    relation_id = request.args.get("relation_id", type=int)
+    relative_path = request.args.get("relative_path", "")
+    side = request.args.get("side", "source")
+    if relation_id is None or side not in ("source", "destination"):
+        return jsonify({"result": "error", "message": "Parámetros no válidos."}), 400
+    try:
+        import os
+        from filesystem_backup import list_filesystem_backup_relations
+        relation = next((item for item in list_filesystem_backup_relations(DB_PATH, enabled_only=True)
+                         if item["id"] == relation_id), None)
+        if not relation or not relation.get("destination_path"):
+            return jsonify({"result": "error", "message": "Catálogo no disponible."}), 404
+        relative_path = os.path.normpath(relative_path)
+        if not relative_path or os.path.isabs(relative_path) or relative_path == os.pardir or relative_path.startswith(os.pardir + os.sep):
+            return jsonify({"result": "error", "message": "Ruta no válida."}), 400
+        root = relation["source_path"] if side == "source" else relation["destination_path"]
+        root_real = os.path.realpath(root)
+        candidate = os.path.realpath(os.path.join(root, relative_path))
+        if os.path.commonpath([root_real, candidate]) != root_real or not os.path.isfile(candidate):
+            return jsonify({"result": "error", "message": "Fichero no disponible."}), 404
+        from filesystem_backup import classify_file_type
+        if classify_file_type(candidate, DB_PATH) != "Fotos":
+            return jsonify({"result": "error", "message": "El fichero no es una imagen."}), 415
+        return send_file(candidate, conditional=True, max_age=0)
+    except (OSError, ValueError) as exc:
+        return jsonify({"result": "error", "message": str(exc)}), 400
+
+
 @app.route('/api/scan/start', methods=['POST'])
 def api_start_scan():
     data = request.get_json(silent=True) or {}
