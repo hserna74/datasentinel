@@ -7,10 +7,6 @@
             <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:12px;">
                 <h3>{% if ui_language == 'en' %}General settings{% else %}Configuración general{% endif %}</h3>
             <div class="form-group">
-                <label>{% if ui_language == 'en' %}Automatic scan interval (hours):{% else %}Intervalo de escaneo automático (horas):{% endif %}</label>
-                <input type="number" id="cfg-interval" value="24" min="1">
-            </div>
-            <div class="form-group">
                 <label>{% if ui_language == 'en' %}Notification webhook (Discord / Telegram / generic):{% else %}Webhook de notificación (Discord / Telegram / genérico):{% endif %}</label>
                 <input type="text" id="cfg-webhook" placeholder="https://discord.com/api/webhooks/...">
             </div>
@@ -62,6 +58,10 @@
             </section>
             <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
             <h3>{% if ui_language == 'en' %}Integrity check: file types and extensions{% else %}Comprobación de integridad: tipos de archivo y extensiones{% endif %}</h3>
+            <div class="form-group">
+                <label>{% if ui_language == 'en' %}Automatic scan interval (hours):{% else %}Intervalo de escaneo automático (horas):{% endif %}</label>
+                <input type="number" id="cfg-interval" value="24" min="1">
+            </div>
             <p style="color:var(--muted);">{% if ui_language == 'en' %}Edit comma-separated extensions (with or without the dot). An extension can belong to only one category. Files not listed in Photos or Videos are classified as Other by default.{% else %}Edita las extensiones separadas por comas (con punto o sin él). Una extensión solo puede pertenecer a una categoría. Los archivos que no estén en Fotos o Vídeos se clasifican como Otros por defecto.{% endif %}</p>
             <div class="form-group">
                 <label for="fs-ext-photos">{% if ui_language == 'en' %}Photos extensions{% else %}Extensiones de Fotos{% endif %}</label>
