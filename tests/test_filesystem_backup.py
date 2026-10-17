@@ -180,6 +180,51 @@ class FilesystemBackupTests(unittest.TestCase):
                     self.assertEqual(stream.read(), b"new source bytes")
                 self.assertEqual(calculate_crc32(source_file), calculate_crc32(target))
 
+    def test_backup_reports_each_copy_reason_and_crc_conflict_per_catalog(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            os.mkdir(source)
+            os.mkdir(destination)
+
+            contents = {
+                "missing.bin": (b"new file", None),
+                "same.bin": (b"same bytes", b"same bytes"),
+                "bad.jpg": (b"valid source image", b"invalid destination image"),
+                "conflict.jpg": (b"new valid image", b"old valid image"),
+            }
+            for name, (source_bytes, destination_bytes) in contents.items():
+                with open(os.path.join(source, name), "wb") as stream:
+                    stream.write(source_bytes)
+                if destination_bytes is not None:
+                    with open(os.path.join(destination, name), "wb") as stream:
+                        stream.write(destination_bytes)
+
+            relation_id = add_filesystem_backup_relation(db, "Fotos", source, destination)
+
+            def validate(path, _db, _extensions):
+                name = os.path.basename(path)
+                if name == "bad.jpg" and os.path.dirname(path) == destination:
+                    return "INVALID", "mock invalid destination"
+                if name in {"bad.jpg", "conflict.jpg"}:
+                    return "VALIDATED", ""
+                return "UNVALIDATED", "no semantic validator"
+
+            with patch("filesystem_backup._semantic_validation", side_effect=validate):
+                result = run_configured_filesystem_backups(db)
+
+            stats = result["relation_stats"][str(relation_id)]
+            self.assertEqual(stats["copied_missing_destination"], 1)
+            self.assertEqual(stats["copied_invalid_destination"], 1)
+            self.assertEqual(stats["skipped_existing_destination"], 2)
+            self.assertEqual(stats["crc_conflicts"], 1)
+            self.assertEqual(len(result["conflicts"]), 1)
+            with open(os.path.join(destination, "bad.jpg"), "rb") as stream:
+                self.assertEqual(stream.read(), b"valid source image")
+            with open(os.path.join(destination, "conflict.jpg"), "rb") as stream:
+                self.assertEqual(stream.read(), b"old valid image")
+
     def test_identical_file_is_skipped_and_video_validator_is_selected(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
