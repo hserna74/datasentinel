@@ -249,13 +249,15 @@ def _semantic_validation(path, db_path=None, configured_extensions=None):
         logger.warning("No se pudo validar semánticamente %s: %s", path, exc)
         return "UNVALIDATED", str(exc)
 
-def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None, relation_ids=None):
-    """Copy files for each enabled relation, validating CRC and supported formats."""
+def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None, relation_ids=None,
+                                      conflict_decisions=None):
+    """Copy files; different existing files are preserved unless explicitly approved for overwrite."""
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
     if relation_ids is not None:
         selected_ids = {int(value) for value in relation_ids}
         relations = [relation for relation in relations if relation["id"] in selected_ids]
     from events import emit_event
+    conflict_decisions = conflict_decisions or {}
     configured_extensions = list_file_type_extensions(db_path)
     totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0}
     relation_stats = {
@@ -339,10 +341,50 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 totals["unvalidated"] += 1
                 stats["unvalidated"] += 1
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-            if os.path.isfile(dest_path) and calculate_crc32(dest_path) == src_crc:
+            dest_exists = os.path.isfile(dest_path)
+            dst_crc = calculate_crc32(dest_path) if dest_exists else None
+            if dest_exists and dst_crc == src_crc:
                 totals["skipped"] += 1
                 stats["skipped"] += 1
+                emit_event(db_path, "INFO", "backup", f"Archivo sin cambios; se omite: {src_path}",
+                           details={"relation_id": relation["id"], "source_path": src_path,
+                                    "destination_path": dest_path, "crc32": src_crc, "decision": "skip_identical"})
+            elif dest_exists:
+                dest_validation, dest_validation_detail = _semantic_validation(dest_path, db_path, configured_extensions)
+                if dest_validation == "INVALID":
+                    raise IOError("El archivo existente en destino no supera la validación de formato: " + dest_validation_detail)
+                decision_key = os.path.abspath(src_path)
+                overwrite = conflict_decisions.get(decision_key) is True
+                emit_event(db_path, "WARNING", "backup",
+                           f"Conflicto CRC32 en «{relation['name']}»: {src_path}",
+                           details={"relation_id": relation["id"], "source_path": src_path,
+                                    "destination_path": dest_path, "source_crc32": src_crc,
+                                    "destination_crc32": dst_crc,
+                                    "decision": "overwrite" if overwrite else "keep_destination"})
+                if not overwrite:
+                    totals["skipped"] += 1
+                    stats["skipped"] += 1
+                else:
+                    fd, temp_path = tempfile.mkstemp(prefix=".datasentinel-", suffix=".tmp", dir=os.path.dirname(dest_path))
+                    os.close(fd)
+                    try:
+                        shutil.copy2(src_path, temp_path)
+                        copied_crc = calculate_crc32(temp_path)
+                        if copied_crc is None or copied_crc != src_crc:
+                            raise IOError("El CRC32 de la copia no coincide con el origen.")
+                        os.replace(temp_path, dest_path)
+                        totals["copied"] += 1
+                        stats["copied"] += 1
+                        emit_event(db_path, "INFO", "backup", f"Conflicto resuelto sobrescribiendo: {src_path}",
+                                   details={"relation_id": relation["id"], "source_path": src_path,
+                                            "destination_path": dest_path, "crc32": copied_crc, "decision": "overwrite_verified"})
+                    finally:
+                        if os.path.exists(temp_path):
+                            os.remove(temp_path)
             else:
+                emit_event(db_path, "INFO", "backup", f"Nuevo archivo detectado y copiado: {src_path}",
+                           details={"relation_id": relation["id"], "source_path": src_path,
+                                    "destination_path": dest_path, "crc32": src_crc, "decision": "copy_new"})
                 fd, temp_path = tempfile.mkstemp(prefix=".datasentinel-", suffix=".tmp", dir=os.path.dirname(dest_path))
                 os.close(fd)
                 try:
