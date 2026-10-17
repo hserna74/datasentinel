@@ -1,0 +1,10 @@
+<dialog id="catalog-selection-dialog" aria-labelledby="catalog-selection-title" style="width:min(620px,calc(100% - 32px));max-height:80vh;border:1px solid var(--border);border-radius:14px;padding:20px;background:var(--card);color:var(--text)">
+  <h2 id="catalog-selection-title">Seleccionar catálogos</h2>
+  <p id="catalog-selection-help" class="muted">Selecciona uno o varios catálogos para esta operación.</p>
+  <div id="catalog-selection-list" style="display:grid;gap:10px;max-height:45vh;overflow:auto;padding:8px 2px"></div>
+  <p id="catalog-selection-message" role="status" aria-live="polite"></p>
+  <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px">
+    <button type="button" class="button-secondary" id="cancel-catalog-selection">Cancelar</button>
+    <button type="button" id="confirm-catalog-selection">Añadir a la cola</button>
+  </div>
+</dialog>
