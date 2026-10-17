@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% block title %}{% if ui_language == 'en' %}Task scheduler{% else %}Programador de tareas{% endif %} · DataSentinel{% endblock %}
+{% block content %}
+<h1>{% if ui_language == 'en' %}Task scheduler{% else %}Programador de tareas{% endif %}</h1>
+<p class="page-intro">{% if ui_language == 'en' %}Schedule backups, integrity checks and backup verification on selected weekdays. All scheduled work uses the shared task queue.{% else %}Programa copias de seguridad, comprobaciones de integridad y verificaciones de copias en los días y horas que elijas. Todas las ejecuciones usan la cola de tareas compartida.{% endif %}</p>
+<div class="card">
+  <h2 id="schedule-form-title">{% if ui_language == 'en' %}Create schedule{% else %}Nueva programación{% endif %}</h2>
+  <form id="schedule-form">
+    <input type="hidden" id="schedule-id">
+    <div class="form-group">
+      <label for="schedule-name">{% if ui_language == 'en' %}Name{% else %}Nombre{% endif %}</label>
+      <input id="schedule-name" required maxlength="100" placeholder="{% if ui_language == 'en' %}Weekday backups{% else %}Copias entre semana{% endif %}">
+    </div>
+    <div class="form-group">
+      <label for="schedule-operation">{% if ui_language == 'en' %}Task type{% else %}Tipo de tarea{% endif %}</label>
+      <select id="schedule-operation" required>
+        <option value="backup">{% if ui_language == 'en' %}Backup{% else %}Copia de seguridad{% endif %}</option>
+        <option value="integrity">{% if ui_language == 'en' %}Integrity check{% else %}Comprobación de integridad{% endif %}</option>
+        <option value="backup_verification">{% if ui_language == 'en' %}Backup verification{% else %}Verificación de copias{% endif %}</option>
+      </select>
+    </div>
+    <fieldset class="form-group" style="border:0;padding:0;margin:14px 0;">
+      <legend>{% if ui_language == 'en' %}Days of the week{% else %}Días de la semana{% endif %}</legend>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;">
+      {% for day, es, en in [('mon','Lun','Mon'),('tue','Mar','Tue'),('wed','Mié','Wed'),('thu','Jue','Thu'),('fri','Vie','Fri'),('sat','Sáb','Sat'),('sun','Dom','Sun')] %}
+        <label><input type="checkbox" name="schedule-day" value="{{ day }}"> {% if ui_language == 'en' %}{{ en }}{% else %}{{ es }}{% endif %}</label>
+      {% endfor %}
+      </div>
+    </fieldset>
+    <div class="form-group">
+      <label for="schedule-time">{% if ui_language == 'en' %}Execution time (server local time){% else %}Hora de ejecución (hora local del servidor){% endif %}</label>
+      <input id="schedule-time" type="time" value="22:00" required>
+    </div>
+    <div class="form-group">
+      <label><input id="schedule-enabled" type="checkbox" checked> {% if ui_language == 'en' %}Schedule active{% else %}Programación activa{% endif %}</label>
+    </div>
+    <button type="submit" id="schedule-save">{% if ui_language == 'en' %}Save schedule{% else %}Guardar programación{% endif %}</button>
+    <button type="button" id="schedule-reset" class="secondary">{% if ui_language == 'en' %}Clear form{% else %}Limpiar formulario{% endif %}</button>
+    <span id="schedule-message" role="status" class="muted" style="margin-left:10px;"></span>
+  </form>
+</div>
+<div class="card">
+  <h2>{% if ui_language == 'en' %}Existing schedules{% else %}Programaciones existentes{% endif %}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr>
+      <th>{% if ui_language == 'en' %}Name / task{% else %}Nombre / tarea{% endif %}</th>
+      <th>{% if ui_language == 'en' %}Days{% else %}Días{% endif %}</th>
+      <th>{% if ui_language == 'en' %}Time{% else %}Hora{% endif %}</th>
+      <th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th>
+      <th>{% if ui_language == 'en' %}Next run{% else %}Próxima ejecución{% endif %}</th>
+      <th>{% if ui_language == 'en' %}Last triggered{% else %}Último lanzamiento{% endif %}</th>
+      <th>{% if ui_language == 'en' %}Actions{% else %}Acciones{% endif %}</th>
+    </tr></thead>
+    <tbody id="schedule-rows"><tr><td colspan="7">{% if ui_language == 'en' %}Loading…{% else %}Cargando…{% endif %}</td></tr></tbody>
+  </table></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const en = document.documentElement.lang === 'en';
+  const form = document.getElementById('schedule-form');
+  const message = document.getElementById('schedule-message');
+  const rows = document.getElementById('schedule-rows');
+  const field = id => document.getElementById(id);
+  const operationNames = {
+    backup: en ? 'Backup' : 'Copia de seguridad',
+    integrity: en ? 'Integrity check' : 'Comprobación de integridad',
+    backup_verification: en ? 'Backup verification' : 'Verificación de copias'
+  };
+  const statusNames = {
+    active: en ? 'Active' : 'Activa',
+    paused: en ? 'Paused' : 'Pausada',
+    cancelled: en ? 'Cancelled' : 'Cancelada'
+  };
+  const dayNames = en ? {mon:'Mon',tue:'Tue',wed:'Wed',thu:'Thu',fri:'Fri',sat:'Sat',sun:'Sun'}
+    : {mon:'Lun',tue:'Mar',wed:'Mié',thu:'Jue',fri:'Vie',sat:'Sáb',sun:'Dom'};
+  const fmtDate = value => value ? new Date(value).toLocaleString() : '—';
+  function clearForm() {
+    form.reset();
+    field('schedule-id').value = '';
+    field('schedule-time').value = '22:00';
+    field('schedule-enabled').checked = true;
+    field('schedule-form-title').textContent = en ? 'Create schedule' : 'Nueva programación';
+    message.textContent = '';
+  }
+  function fillForm(item) {
+    field('schedule-id').value = item.id;
+    field('schedule-name').value = item.name;
+    field('schedule-operation').value = item.operation;
+    field('schedule-time').value = item.time_of_day;
+    field('schedule-enabled').checked = item.status === 'active';
+    document.querySelectorAll('[name="schedule-day"]').forEach(input => input.checked = item.days.includes(input.value));
+    field('schedule-form-title').textContent = en ? 'Edit schedule #' + item.id : 'Editar programación #' + item.id;
+    message.textContent = '';
+    form.scrollIntoView({behavior:'smooth',block:'start'});
+  }
+  async function api(url, options={}) {
+    const response = await fetch(url, {headers:{'Content-Type':'application/json'}, ...options});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || data.result || 'HTTP ' + response.status);
+    return data;
+  }
+  async function loadSchedules() {
+    try {
+      const data = await api('/api/schedules');
+      rows.replaceChildren();
+      if (!data.schedules.length) {
+        const tr = document.createElement('tr'); const td = document.createElement('td');
+        td.colSpan = 7; td.textContent = en ? 'No schedules yet.' : 'Todavía no hay programaciones.';
+        tr.appendChild(td); rows.appendChild(tr); return;
+      }
+      for (const item of data.schedules) {
+        const tr = document.createElement('tr');
+        const values = [
+          item.name + ' — ' + operationNames[item.operation],
+          item.days.map(day => dayNames[day] || day).join(', '),
+          item.time_of_day,
+          statusNames[item.status] || item.status,
+          item.next_run_at ? fmtDate(item.next_run_at) : '—',
+          fmtDate(item.last_run_at)
+        ];
+        values.forEach(value => { const td = document.createElement('td'); td.textContent = value; tr.appendChild(td); });
+        const actions = document.createElement('td');
+        const action = (label, fn) => { const button = document.createElement('button'); button.type='button'; button.textContent=label; button.style.margin='2px'; button.addEventListener('click', fn); actions.appendChild(button); };
+        if (item.status !== 'cancelled') {
+          action(en ? 'Edit' : 'Editar', () => fillForm(item));
+          action(item.status === 'active' ? (en ? 'Pause' : 'Pausar') : (en ? 'Resume' : 'Reanudar'), async () => {
+            try { await api('/api/schedules/' + item.id + '/' + (item.status === 'active' ? 'pause' : 'resume'), {method:'POST'}); await loadSchedules(); }
+            catch(e) { message.textContent = e.message; }
+          });
+          action(en ? 'Run now' : 'Ejecutar ahora', async () => {
+            try { await api('/api/schedules/' + item.id + '/run-now', {method:'POST'}); message.textContent = en ? 'Execution added to the task queue.' : 'Ejecución añadida a la cola de tareas.'; }
+            catch(e) { message.textContent = e.message; }
+          });
+          action(en ? 'Cancel' : 'Cancelar', async () => {
+            if (!confirm(en ? 'Cancel future runs of this schedule?' : '¿Cancelar las próximas ejecuciones de esta programación?')) return;
+            try { await api('/api/schedules/' + item.id + '/cancel', {method:'POST'}); await loadSchedules(); }
+            catch(e) { message.textContent = e.message; }
+          });
+        }
+        tr.appendChild(actions); rows.appendChild(tr);
+      }
+    } catch(e) { rows.textContent = e.message; }
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const days = [...document.querySelectorAll('[name="schedule-day"]:checked')].map(input => input.value);
+    const payload = {name:field('schedule-name').value, operation:field('schedule-operation').value, days, time:field('schedule-time').value, enabled:field('schedule-enabled').checked};
+    if (!days.length) { message.textContent = en ? 'Select at least one weekday.' : 'Selecciona al menos un día de la semana.'; return; }
+    try {
+      const id = field('schedule-id').value;
+      await api(id ? '/api/schedules/' + id : '/api/schedules', {method:id ? 'PUT' : 'POST', body:JSON.stringify(payload)});
+      message.textContent = en ? 'Schedule saved.' : 'Programación guardada.';
+      clearForm(); await loadSchedules();
+    } catch(e) { message.textContent = e.message; }
+  });
+  field('schedule-reset').addEventListener('click', clearForm);
+  loadSchedules();
+  window.setInterval(loadSchedules, 30000);
+})();
+</script>
+{% endblock %}
