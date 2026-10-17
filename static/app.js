@@ -1009,5 +1009,6 @@ document.addEventListener('DOMContentLoaded', function () {
     if (page === 'statistics') loadStatistics();
     if (page === 'logs') loadLogs();
     if (page === 'settings') { loadConfig(); loadVerificationSchedule(); loadFilesystemBackupRelations(); loadFilesystemFileTypes(); }
-    if (page === 'backup') { setInterval(refreshBackupPage, 2000); refreshBackupPage(); }
+    // The backup page status is owned by catalog-operations.js and the persistent task queue.
+    // Do not poll /api/status here: it overwrites the same UI with process-local state.
 });
