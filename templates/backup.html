@@ -1,6 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %} · DataSentinel{% include "catalog_selection_modal.html" %}
-{% endblock %}
+{% block title %}{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %} · DataSentinel{% endblock %}
 {% block scripts %}<script src="/static/catalog-operations.js" defer></script>{% endblock %}
 {% block content %}
 <h1>{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %} · DataSentinel</h1>
@@ -28,4 +27,5 @@
                 <div class="stat-card"><span>{% if ui_language == 'en' %}Errors: {% else %}Errores: {% endif %}</span><strong id="backup-errors">0</strong></div>
             </div>
         </div>
+{% include "catalog_selection_modal.html" %}
 {% endblock %}
