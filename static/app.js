@@ -775,7 +775,6 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                     if (cfg.exclude_folders) document.getElementById('cfg-exclude').value = cfg.exclude_folders;
                     document.getElementById('cfg-backup-enabled').checked = (cfg.backup_enabled === 'true');
                     document.getElementById('cfg-backup-after-scan').checked = (cfg.backup_after_scan || 'true') === 'true';
-                    if (cfg.backup_destination_dir) document.getElementById('cfg-backup-dir').value = cfg.backup_destination_dir;
                 });
             loadVerificationSchedule();
         }
@@ -945,8 +944,7 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                 webhook_url: document.getElementById('cfg-webhook').value,
                 exclude_folders: document.getElementById('cfg-exclude').value,
                 backup_enabled: document.getElementById('cfg-backup-enabled').checked ? 'true' : 'false',
-                backup_after_scan: document.getElementById('cfg-backup-after-scan').checked ? 'true' : 'false',
-                backup_destination_dir: document.getElementById('cfg-backup-dir').value
+                backup_after_scan: document.getElementById('cfg-backup-after-scan').checked ? 'true' : 'false'
             };
 
             fetch('/api/config', {
