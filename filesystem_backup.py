@@ -257,7 +257,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         relations = [relation for relation in relations if relation["id"] in selected_ids]
     from events import emit_event
     configured_extensions = list_file_type_extensions(db_path)
-    totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0}
+    totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0, "conflicts": []}
     relation_stats = {
         relation["id"]: {"name": relation["name"], "total": 0, "processed": 0,
                          "copied": 0, "skipped": 0, "errors": 0, "invalid": 0,
@@ -339,30 +339,63 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 totals["unvalidated"] += 1
                 stats["unvalidated"] += 1
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-            if os.path.isfile(dest_path) and calculate_crc32(dest_path) == src_crc:
+            destination_exists = os.path.isfile(dest_path)
+            dst_crc = calculate_crc32(dest_path) if destination_exists else None
+            if destination_exists and dst_crc == src_crc:
                 totals["skipped"] += 1
                 stats["skipped"] += 1
-            else:
-                fd, temp_path = tempfile.mkstemp(prefix=".datasentinel-", suffix=".tmp", dir=os.path.dirname(dest_path))
-                os.close(fd)
-                try:
-                    shutil.copy2(src_path, temp_path)
-                    copied_crc = calculate_crc32(temp_path)
-                    if copied_crc is None or copied_crc != src_crc:
-                        raise IOError("El CRC32 de la copia no coincide con el origen.")
-                    os.replace(temp_path, dest_path)
+                with connect_db(db_path) as conn:
+                    conn.execute(
+                        """INSERT OR REPLACE INTO backup_manifest
+                           (filepath, backup_path, crc32, size, verified_at)
+                           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+                        (src_path, dest_path, src_crc, os.path.getsize(src_path))
+                    )
+            elif destination_exists:
+                destination_validation, destination_detail = _semantic_validation(
+                    dest_path, db_path, configured_extensions
+                )
+                if validation == "VALIDATED" and destination_validation == "VALIDATED":
+                    relative_path = os.path.relpath(src_path, relation["source_path"])
+                    conflict = {
+                        "relation_id": relation["id"], "relation_name": relation["name"],
+                        "relative_path": relative_path, "filename": os.path.basename(src_path),
+                        "source_path": src_path, "destination_path": dest_path,
+                        "source_crc": src_crc, "destination_crc": dst_crc,
+                        "category": classify_file_type(src_path, db_path, configured_extensions),
+                    }
+                    totals["conflicts"].append(conflict)
+                    totals["skipped"] += 1
+                    stats["skipped"] += 1
+                    emit_event(db_path, "WARNING", "backup",
+                               f"Conflicto de CRC32 en «{relative_path}» del catálogo «{relation['name']}»: ambos ficheros son válidos; requiere decisión del usuario.",
+                               details=conflict)
+                else:
+                    _copy_and_verify_backup_file(src_path, dest_path, src_crc)
                     totals["copied"] += 1
                     stats["copied"] += 1
-                finally:
-                    if os.path.exists(temp_path):
-                        os.remove(temp_path)
-            with connect_db(db_path) as conn:
-                conn.execute(
-                    """INSERT OR REPLACE INTO backup_manifest
-                       (filepath, backup_path, crc32, size, verified_at)
-                       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                    (src_path, dest_path, src_crc, os.path.getsize(src_path))
-                )
+                    with connect_db(db_path) as conn:
+                        conn.execute(
+                            """INSERT OR REPLACE INTO backup_manifest
+                               (filepath, backup_path, crc32, size, verified_at)
+                               VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+                            (src_path, dest_path, src_crc, os.path.getsize(src_path))
+                        )
+            else:
+                _copy_and_verify_backup_file(src_path, dest_path, src_crc)
+                totals["copied"] += 1
+                stats["copied"] += 1
+                emit_event(db_path, "INFO", "backup",
+                           f"Fichero copiado al backup porque no existía en el destino: {src_path}",
+                           details={"relation_id": relation["id"], "source_path": src_path,
+                                    "destination_path": dest_path, "crc32": src_crc})
+                with connect_db(db_path) as conn:
+                    conn.execute(
+                        """INSERT OR REPLACE INTO backup_manifest
+                           (filepath, backup_path, crc32, size, verified_at)
+                           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+                        (src_path, dest_path, src_crc, os.path.getsize(src_path))
+                    )
         except Exception as exc:
             totals["errors"] += 1
             stats["errors"] += 1
@@ -516,3 +549,73 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
         ]
     result["issue_count"] = len(result["issues"])
     return result
+
+
+def _copy_and_verify_backup_file(source_path, destination_path, expected_crc):
+    """Copy to a sibling temporary file, verify it, then atomically replace the destination."""
+    fd, temp_path = tempfile.mkstemp(
+        prefix=".datasentinel-", suffix=".tmp", dir=os.path.dirname(destination_path)
+    )
+    os.close(fd)
+    try:
+        shutil.copy2(source_path, temp_path)
+        copied_crc = calculate_crc32(temp_path)
+        if copied_crc is None or copied_crc != expected_crc:
+            raise IOError("El CRC32 de la copia no coincide con el origen.")
+        os.replace(temp_path, destination_path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+def resolve_backup_conflict(db_path, relation_id, relative_path, overwrite):
+    """Resolve one previously detected CRC conflict after revalidating both files."""
+    from events import emit_event
+    relation = next((item for item in list_filesystem_backup_relations(db_path, enabled_only=True)
+                     if item["id"] == int(relation_id)), None)
+    if not relation or not relation.get("destination_path"):
+        raise ValueError("El catálogo ya no existe, está desactivado o no tiene destino.")
+    relative_path = os.path.normpath(str(relative_path or ""))
+    if not relative_path or os.path.isabs(relative_path) or relative_path == os.pardir or relative_path.startswith(os.pardir + os.sep):
+        raise ValueError("Ruta relativa no válida.")
+    source_path = os.path.realpath(os.path.join(relation["source_path"], relative_path))
+    destination_path = os.path.realpath(os.path.join(relation["destination_path"], relative_path))
+    if os.path.commonpath([os.path.realpath(relation["source_path"]), source_path]) != os.path.realpath(relation["source_path"]):
+        raise ValueError("La ruta de origen está fuera del catálogo.")
+    if os.path.commonpath([os.path.realpath(relation["destination_path"]), destination_path]) != os.path.realpath(relation["destination_path"]):
+        raise ValueError("La ruta de destino está fuera del backup.")
+    if not os.path.isfile(source_path) or not os.path.isfile(destination_path):
+        raise ValueError("Uno de los ficheros del conflicto ya no existe.")
+    configured = list_file_type_extensions(db_path)
+    source_crc = calculate_crc32(source_path)
+    destination_crc = calculate_crc32(destination_path)
+    if not source_crc or not destination_crc or source_crc == destination_crc:
+        raise ValueError("El conflicto ha cambiado desde que se mostró; vuelve a ejecutar el backup.")
+    source_validation, source_detail = _semantic_validation(source_path, db_path, configured)
+    destination_validation, destination_detail = _semantic_validation(destination_path, db_path, configured)
+    if source_validation != "VALIDATED" or destination_validation != "VALIDATED":
+        raise ValueError("Ambos ficheros deben seguir siendo válidos para resolver este conflicto.")
+    details = {"relation_id": relation["id"], "relation_name": relation["name"],
+               "relative_path": relative_path, "source_path": source_path,
+               "destination_path": destination_path, "source_crc": source_crc,
+               "destination_crc": destination_crc, "decision": "overwrite" if overwrite else "keep_destination"}
+    if not overwrite:
+        emit_event(db_path, "INFO", "backup",
+                   f"Conflicto de backup conservado sin cambios por decisión del usuario: {relative_path}",
+                   details=details)
+        return {"decision": "kept", "relative_path": relative_path}
+    _copy_and_verify_backup_file(source_path, destination_path, source_crc)
+    verified_crc = calculate_crc32(destination_path)
+    if verified_crc != source_crc:
+        raise IOError("La verificación posterior a la sustitución ha fallado.")
+    with connect_db(db_path) as conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO backup_manifest
+               (filepath, backup_path, crc32, size, verified_at)
+               VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+            (source_path, destination_path, source_crc, os.path.getsize(source_path))
+        )
+    emit_event(db_path, "WARNING", "backup",
+               f"Fichero de backup sobrescrito tras confirmación del usuario: {relative_path}",
+               details={**details, "verified_crc": verified_crc})
+    return {"decision": "overwritten", "relative_path": relative_path, "crc32": verified_crc}
