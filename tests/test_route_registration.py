@@ -43,6 +43,8 @@ class RouteRegistrationTests(unittest.TestCase):
             "/api/duplicates", "/api/duplicates/delete", "/api/photo/restore",
             "/api/scans/<int:scan_id>/details", "/api/photo/preview", "/api/events",
             "/api/logs", "/api/config", "/",
+            "/scheduler", "/api/schedules", "/api/schedules/<int:schedule_id>",
+            "/api/schedules/<int:schedule_id>/<action>",
         }
         self.assertTrue(expected.issubset({rule.rule for rule in app.url_map.iter_rules()}))
 
