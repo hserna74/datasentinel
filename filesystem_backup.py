@@ -429,6 +429,7 @@ def _configured_excluded_folders(db_path):
     }
 
 
+
     result = {"operation": operation, "catalogs": [r["name"] for r in relations],
               "processed": 0, "errors": 0, "issues": [], "groups": []}
     grouped = defaultdict(list)
