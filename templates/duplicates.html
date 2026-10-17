@@ -11,6 +11,17 @@
                 <button id="duplicates-find" data-catalog-operation="duplicates">{% if ui_language == 'en' %}Find duplicates{% else %}Buscar duplicados{% endif %}</button>
                 <button id="duplicates-cancel" class="btn-cancel" style="display:none;margin-left:0;" onclick="window.location.href='/tasks'">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>
             </div>
+            <section id="duplicates-progress-panel" aria-live="polite" style="margin-top:16px;padding:14px;border:1px solid var(--line);border-radius:10px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                    <strong>{% if ui_language == 'en' %}Search progress{% else %}Progreso de la búsqueda{% endif %}</strong>
+                    <span id="duplicates-status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Waiting for a search{% else %}Esperando una búsqueda{% endif %}</span>
+                </div>
+                <p id="duplicates-status-text" style="margin:8px 0;color:var(--muted);">{% if ui_language == 'en' %}Progress and results will appear here while the task runs.{% else %}El progreso y los resultados aparecerán aquí mientras se ejecuta la tarea.{% endif %}</p>
+                <div id="duplicates-progress" role="progressbar" aria-label="{% if ui_language == 'en' %}Duplicate search progress{% else %}Progreso de búsqueda de duplicados{% endif %}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" style="height:8px;background:var(--line);border-radius:999px;overflow:hidden;">
+                    <div id="duplicates-progress-fill" style="height:100%;width:0%;background:var(--accent);transition:width .2s;"></div>
+                </div>
+                <div id="duplicates-progress-caption" style="margin-top:5px;font-size:.9em;color:var(--muted);">0%</div>
+            </section>
             <div id="duplicates-summary" style="margin-top:12px;"></div>
             <div id="duplicates-actions" style="display:none;gap:10px;flex-wrap:wrap;margin:14px 0;">
                 <button id="duplicates-export" class="btn-secondary" onclick="window.location.href='/api/duplicates/export.csv'">{% if ui_language == 'en' %}Export candidates CSV{% else %}Exportar candidatas CSV{% endif %}</button>
