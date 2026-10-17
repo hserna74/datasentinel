@@ -194,21 +194,91 @@
   }
   if (duplicatesUi) { refreshDuplicatesStatus(); setInterval(refreshDuplicatesStatus, 1500); }
   cancel.addEventListener('click', () => { dialog.close(); operation = null; list.replaceChildren(); message.textContent = ''; });
+  let reviewingConflicts = false;
+  let pendingConflicts = [];
   confirm.addEventListener('click', async () => {
-    const ids = [...list.querySelectorAll('input:checked')].map(input => Number(input.value));
-    if (!ids.length) { message.textContent = en ? 'Select at least one catalog.' : 'Selecciona al menos un catálogo.'; return; }
+    const ids = [...list.querySelectorAll('input[type="checkbox"]:checked')].map(input => Number(input.value));
+    if (!reviewingConflicts && !ids.length) {
+      message.textContent = en ? 'Select at least one catalog.' : 'Selecciona al menos un catálogo.';
+      return;
+    }
     confirm.disabled = true;
-    message.textContent = en ? 'Adding task to queue…' : 'Añadiendo tarea a la cola…';
     try {
-      const response = await fetch('/api/catalog-operations/enqueue', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,catalog_ids:ids})});
+      if (operation === 'backup' && !reviewingConflicts) {
+        message.textContent = en ? 'Checking for CRC conflicts…' : 'Buscando conflictos de CRC…';
+        const response = await fetch('/api/catalog-operations/backup-conflicts', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({catalog_ids:ids})
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || (en ? 'Could not inspect backup conflicts.' : 'No se pudieron revisar los conflictos.'));
+        pendingConflicts = (data.conflicts || []).filter(item => item.valid);
+        const invalid = (data.conflicts || []).filter(item => !item.valid);
+        if (pendingConflicts.length || invalid.length) {
+          reviewingConflicts = true;
+          list.replaceChildren();
+          title.textContent = en ? 'Review files with different CRC32' : 'Revisar archivos con CRC32 diferente';
+          help.textContent = en
+            ? 'Select overwrite only for files whose source version should replace the backup. Unselected files are preserved.'
+            : 'Marca sobrescribir solo en los archivos cuyo origen debe reemplazar la copia. Los no marcados se conservan.';
+          message.textContent = invalid.length
+            ? (en ? invalid.length + ' invalid file conflict(s) will not be overwritten.' : invalid.length + ' conflicto(s) con archivos no válidos no se sobrescribirán.')
+            : '';
+          pendingConflicts.forEach((conflict, index) => {
+            const card = document.createElement('label');
+            card.style.cssText = 'display:block;border:1px solid var(--line);border-radius:8px;padding:12px;margin:8px 0;overflow-wrap:anywhere;';
+            const choice = document.createElement('input');
+            choice.type = 'checkbox';
+            choice.dataset.conflictIndex = String(index);
+            choice.style.marginRight = '8px';
+            const heading = document.createElement('strong');
+            heading.textContent = (conflict.catalog || '') + ' — ' + conflict.relative_path;
+            const details = document.createElement('div');
+            details.style.cssText = 'font-size:.9em;color:var(--muted);margin-top:6px;white-space:pre-wrap;';
+            details.textContent = (en ? 'Source: ' : 'Origen: ') + conflict.source_path + '\n' +
+              (en ? 'Backup: ' : 'Destino: ') + conflict.destination_path + '\n' +
+              'CRC32: ' + conflict.source_crc32 + ' → ' + conflict.destination_crc32 + '\n' +
+              (en ? 'Size: ' : 'Tamaño: ') + Number(conflict.source_size).toLocaleString() + ' / ' +
+              Number(conflict.destination_size).toLocaleString() + ' bytes';
+            const action = document.createElement('span');
+            action.textContent = en ? 'Overwrite destination with source' : 'Sobrescribir destino con el origen';
+            card.append(choice, action, heading, details);
+            list.appendChild(card);
+          });
+          invalid.forEach(conflict => {
+            const item = document.createElement('div');
+            item.style.cssText = 'border:1px solid var(--line);border-radius:8px;padding:12px;margin:8px 0;overflow-wrap:anywhere;';
+            item.textContent = (en ? 'Not eligible for overwrite: ' : 'No apto para sobrescribir: ') +
+              conflict.relative_path + ' — ' + (conflict.validation_detail || 'INVALID');
+            list.appendChild(item);
+          });
+          confirm.textContent = en ? 'Queue backup with these decisions' : 'Encolar backup con estas decisiones';
+          confirm.disabled = false;
+          return;
+        }
+      }
+      const decisions = {};
+      if (reviewingConflicts) {
+        list.querySelectorAll('input[data-conflict-index]:checked').forEach(input => {
+          const conflict = pendingConflicts[Number(input.dataset.conflictIndex)];
+          if (conflict) decisions[conflict.source_path] = true;
+        });
+      }
+      const response = await fetch('/api/catalog-operations/enqueue', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({operation,catalog_ids: reviewingConflicts ? ids : ids, conflict_decisions:decisions})
+      });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || (en ? 'Could not queue operation.' : 'No se pudo encolar la operación.'));
       dialog.close();
       const host = document.getElementById('catalog-operation-message');
       if (host) host.textContent = en ? 'Operation added to the task queue.' : 'Operación añadida a la cola de tareas.';
-      operation = null; list.replaceChildren(); message.textContent = '';
+      operation = null; reviewingConflicts = false; pendingConflicts = [];
+      list.replaceChildren(); message.textContent = '';
+      confirm.textContent = en ? 'Confirm selection' : 'Confirmar selección';
       if (document.body.dataset.page === 'tasks' && typeof refreshTasks === 'function') refreshTasks();
-    } catch (error) { message.textContent = error.message; }
-    finally { confirm.disabled = false; }
+    } catch (error) {
+      message.textContent = error.message;
+    } finally { confirm.disabled = false; }
   });
 })();
