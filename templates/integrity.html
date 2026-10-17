@@ -40,7 +40,7 @@
     <div class="scan-controls">
       <span id="status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Idle{% else %}En reposo{% endif %}</span>
       <button id="btn-scan" type="button" data-catalog-operation="integrity">{% if ui_language == 'en' %}Scan now{% else %}Escanear ahora{% endif %}</button>
-      <button id="btn-cancel" class="btn-cancel" onclick="cancelScan()">{% if ui_language == 'en' %}Cancel scan{% else %}Cancelar análisis{% endif %}</button>
+      <button id="btn-cancel" class="btn-cancel" onclick="window.location.href='/tasks'">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>
     </div>
   </div>
   <div class="progress-bar-bg"><div id="progress-fill" class="progress-bar-fill"></div></div>
