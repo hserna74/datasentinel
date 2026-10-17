@@ -374,8 +374,6 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                     totals["conflicts"].append(conflict)
                     totals["skipped"] += 1
                     stats["skipped"] += 1
-                    totals["skipped_existing_destination"] += 1
-                    stats["skipped_existing_destination"] += 1
                     totals["crc_conflicts"] += 1
                     stats["crc_conflicts"] += 1
                     emit_event(db_path, "WARNING", "backup",
