@@ -770,25 +770,10 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
             fetch('/api/config')
                 .then(r => r.json())
                 .then(cfg => {
-                    if (cfg.scan_interval_hours) document.getElementById('cfg-interval').value = cfg.scan_interval_hours;
                     if (cfg.webhook_url) document.getElementById('cfg-webhook').value = cfg.webhook_url;
                     if (cfg.exclude_folders) document.getElementById('cfg-exclude').value = cfg.exclude_folders;
                     document.getElementById('cfg-backup-enabled').checked = (cfg.backup_enabled === 'true');
                     document.getElementById('cfg-backup-after-scan').checked = (cfg.backup_after_scan || 'true') === 'true';
-                });
-            loadVerificationSchedule();
-        }
-
-        function loadVerificationSchedule() {
-            fetch('/api/backup-verification/config')
-                .then(r => r.json())
-                .then(cfg => {
-                    if (cfg.interval_hours) document.getElementById('cfg-verification-interval').value = cfg.interval_hours;
-                })
-                .catch(() => {
-                    document.getElementById('cfg-verification-message').textContent = UI_LANGUAGE === 'en'
-                        ? 'Could not load schedule.'
-                        : 'No se pudo cargar la programación.';
                 });
         }
 
@@ -940,7 +925,6 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
 
         function saveConfig() {
             const payload = {
-                scan_interval_hours: document.getElementById('cfg-interval').value,
                 webhook_url: document.getElementById('cfg-webhook').value,
                 exclude_folders: document.getElementById('cfg-exclude').value,
                 backup_enabled: document.getElementById('cfg-backup-enabled').checked ? 'true' : 'false',
