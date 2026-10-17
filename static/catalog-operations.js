@@ -196,8 +196,9 @@
   cancel.addEventListener('click', () => { dialog.close(); operation = null; list.replaceChildren(); message.textContent = ''; });
   let reviewingConflicts = false;
   let pendingConflicts = [];
+  let selectedCatalogIds = [];
   confirm.addEventListener('click', async () => {
-    const ids = [...list.querySelectorAll('input[type="checkbox"]:checked')].map(input => Number(input.value));
+    const ids = reviewingConflicts ? selectedCatalogIds : [...list.querySelectorAll('input[type="checkbox"]:checked')].map(input => Number(input.value));
     if (!reviewingConflicts && !ids.length) {
       message.textContent = en ? 'Select at least one catalog.' : 'Selecciona al menos un catálogo.';
       return;
@@ -205,6 +206,7 @@
     confirm.disabled = true;
     try {
       if (operation === 'backup' && !reviewingConflicts) {
+        selectedCatalogIds = ids.slice();
         message.textContent = en ? 'Checking for CRC conflicts…' : 'Buscando conflictos de CRC…';
         const response = await fetch('/api/catalog-operations/backup-conflicts', {
           method:'POST', headers:{'Content-Type':'application/json'},
@@ -266,14 +268,14 @@
       }
       const response = await fetch('/api/catalog-operations/enqueue', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({operation,catalog_ids: reviewingConflicts ? ids : ids, conflict_decisions:decisions})
+        body:JSON.stringify({operation,catalog_ids:ids, conflict_decisions:decisions})
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || (en ? 'Could not queue operation.' : 'No se pudo encolar la operación.'));
       dialog.close();
       const host = document.getElementById('catalog-operation-message');
       if (host) host.textContent = en ? 'Operation added to the task queue.' : 'Operación añadida a la cola de tareas.';
-      operation = null; reviewingConflicts = false; pendingConflicts = [];
+      operation = null; reviewingConflicts = false; pendingConflicts = []; selectedCatalogIds = [];
       list.replaceChildren(); message.textContent = '';
       confirm.textContent = en ? 'Confirm selection' : 'Confirmar selección';
       if (document.body.dataset.page === 'tasks' && typeof refreshTasks === 'function') refreshTasks();
