@@ -524,7 +524,6 @@ def scan_photos(library="photos"):
 init_db()
 from backup_verification import ensure_verification_tables
 ensure_verification_tables(DB_PATH)
-with connect_db(DB_PATH) as conn:
 cleanup_orphaned_scans()
 
 # Programador: las tareas se cargan desde SQLite al registrar las rutas.
