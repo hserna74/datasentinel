@@ -156,6 +156,7 @@ def init_db():
 
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_after_scan', 'true')")
+    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
     c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
 
     conn.commit()
