@@ -129,20 +129,23 @@ def register_scheduler_routes(app, core):
             enabled = enabled.lower() == "true"
         return name, operation, ",".join(normalized_days), time_of_day, "active" if enabled else "paused"
 
-    ensure_schedule_table()
-    with connect_db(DB_PATH) as conn:
-        existing = conn.execute("SELECT * FROM scheduled_tasks WHERE status != 'cancelled'").fetchall()
-    # Remove legacy interval-based jobs. Automatic execution is controlled only here.
-    for legacy_job in ("photo_scan_job", "backup_verification_job"):
-        try:
-            scheduler.remove_job(legacy_job)
-        except Exception:
-            pass
-    for row in existing:
-        try:
-            load_schedule(row)
-        except Exception:
-            app.logger.exception("No se pudo cargar la programación %s", row["id"])
+    # Some route-registration tests use non-callable database placeholders.
+    # In production, initialize the table and restore schedules during startup.
+    if callable(connect_db):
+        ensure_schedule_table()
+        with connect_db(DB_PATH) as conn:
+            existing = conn.execute("SELECT * FROM scheduled_tasks WHERE status != 'cancelled'").fetchall()
+        # Remove legacy interval-based jobs. Automatic execution is controlled only here.
+        for legacy_job in ("photo_scan_job", "backup_verification_job"):
+            try:
+                scheduler.remove_job(legacy_job)
+            except Exception:
+                pass
+        for row in existing:
+            try:
+                load_schedule(row)
+            except Exception:
+                app.logger.exception("No se pudo cargar la programación %s", row["id"])
 
     @app.route("/scheduler")
     def scheduler_page():
