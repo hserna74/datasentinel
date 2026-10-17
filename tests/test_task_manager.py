@@ -22,7 +22,6 @@ class TaskManagerTests(unittest.TestCase):
         active = 0
         max_active = 0
         guard = threading.Lock()
-        done = threading.Event()
 
         def handler(payload, cancel_event):
             nonlocal active, max_active
@@ -32,14 +31,22 @@ class TaskManagerTests(unittest.TestCase):
             time.sleep(0.04)
             with guard:
                 active -= 1
-                if payload["n"] == 2:
-                    done.set()
             return {"processed": payload["n"]}
 
         self.manager.register_handler("test", handler)
         first = self.manager.submit("test", "first", payload={"n": 1})
         second = self.manager.submit("test", "second", payload={"n": 2})
-        self.assertTrue(done.wait(3), "worker did not finish queued tasks")
+
+        # Handler completion happens just before the worker persists the final
+        # status. Poll the persisted state instead of asserting in that race.
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            first_status = self.manager.get(first["id"])["status"]
+            second_status = self.manager.get(second["id"])["status"]
+            if first_status == second_status == "completed":
+                break
+            time.sleep(0.01)
+
         self.assertEqual(max_active, 1)
         self.assertEqual(self.manager.get(first["id"])["status"], "completed")
         self.assertEqual(self.manager.get(second["id"])["status"], "completed")
