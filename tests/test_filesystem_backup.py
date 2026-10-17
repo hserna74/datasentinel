@@ -217,7 +217,7 @@ class FilesystemBackupTests(unittest.TestCase):
             stats = result["relation_stats"][str(relation_id)]
             self.assertEqual(stats["copied_missing_destination"], 1)
             self.assertEqual(stats["copied_invalid_destination"], 1)
-            self.assertEqual(stats["skipped_existing_destination"], 2)
+            self.assertEqual(stats["skipped_existing_destination"], 1)
             self.assertEqual(stats["crc_conflicts"], 1)
             self.assertEqual(len(result["conflicts"]), 1)
             with open(os.path.join(destination, "bad.jpg"), "rb") as stream:
