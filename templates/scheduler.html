@@ -55,6 +55,7 @@
   </table></div>
 </div>
 {% endblock %}
+{% include 'catalog_selection_modal.html' %}
 {% block scripts %}
 <script>
 (() => {
@@ -62,6 +63,11 @@
   const form = document.getElementById('schedule-form');
   const message = document.getElementById('schedule-message');
   const rows = document.getElementById('schedule-rows');
+  const catalogDialog = document.getElementById('catalog-selection-dialog');
+  const catalogList = document.getElementById('catalog-selection-list');
+  const catalogMessage = document.getElementById('catalog-selection-message');
+  let editingCatalogIds = [];
+  let pendingPayload = null;
   const field = id => document.getElementById(id);
   const operationNames = {
     backup: en ? 'Backup' : 'Copia de seguridad',
@@ -81,11 +87,13 @@
     field('schedule-id').value = '';
     field('schedule-time').value = '22:00';
     field('schedule-enabled').checked = true;
+    editingCatalogIds = [];
     field('schedule-form-title').textContent = en ? 'Create schedule' : 'Nueva programación';
     message.textContent = '';
   }
   function fillForm(item) {
     field('schedule-id').value = item.id;
+    editingCatalogIds = Array.isArray(item.catalog_ids) ? item.catalog_ids.map(Number) : [];
     field('schedule-name').value = item.name;
     field('schedule-operation').value = item.operation;
     field('schedule-time').value = item.time_of_day;
@@ -113,7 +121,7 @@
       for (const item of data.schedules) {
         const tr = document.createElement('tr');
         const values = [
-          item.name + ' — ' + operationNames[item.operation],
+          item.name + ' — ' + operationNames[item.operation] + ' [' + ((item.catalog_names || []).join(', ') || (en ? 'no catalogs' : 'sin catálogos')) + '] ',
           item.days.map(day => dayNames[day] || day).join(', '),
           item.time_of_day,
           statusNames[item.status] || item.status,
@@ -143,17 +151,57 @@
       }
     } catch(e) { rows.textContent = e.message; }
   }
+  async function showCatalogSelection() {
+    const data = await api('/api/schedule-catalogs?operation=' + encodeURIComponent(pendingPayload.operation));
+    const catalogs = data.catalogs || [];
+    catalogList.replaceChildren();
+    field('catalog-selection-title').textContent = en ? 'Select catalogs' : 'Seleccionar catálogos';
+    field('catalog-selection-help').textContent = en ? 'Choose one or more catalogs for this scheduled task.' : 'Selecciona uno o varios catálogos para esta programación.';
+    field('confirm-catalog-selection').textContent = en ? 'Confirm selection and save' : 'Confirmar selección y guardar';
+    field('cancel-catalog-selection').textContent = en ? 'Cancel' : 'Cancelar';
+    catalogMessage.textContent = '';
+    if (!catalogs.length) {
+      catalogMessage.textContent = en ? 'No enabled catalogs are available for this task type.' : 'No hay catálogos habilitados para este tipo de tarea.';
+      field('confirm-catalog-selection').disabled = true;
+    } else {
+      field('confirm-catalog-selection').disabled = false;
+      const availableIds = new Set(catalogs.map(item => Number(item.id)));
+      for (const catalog of catalogs) {
+        const label = document.createElement('label');
+        label.style.cssText = 'display:flex;gap:10px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:8px';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox'; checkbox.value = catalog.id;
+        checkbox.checked = editingCatalogIds.length ? editingCatalogIds.includes(Number(catalog.id)) : true;
+        const text = document.createElement('span'); text.textContent = catalog.name;
+        label.append(checkbox, text); catalogList.appendChild(label);
+      }
+      editingCatalogIds = editingCatalogIds.filter(id => availableIds.has(id));
+    }
+    if (typeof catalogDialog.showModal === 'function') catalogDialog.showModal();
+    else catalogDialog.setAttribute('open', '');
+  }
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const days = [...document.querySelectorAll('[name="schedule-day"]:checked')].map(input => input.value);
-    const payload = {name:field('schedule-name').value, operation:field('schedule-operation').value, days, time:field('schedule-time').value, enabled:field('schedule-enabled').checked};
     if (!days.length) { message.textContent = en ? 'Select at least one weekday.' : 'Selecciona al menos un día de la semana.'; return; }
+    pendingPayload = {name:field('schedule-name').value, operation:field('schedule-operation').value, days, time:field('schedule-time').value, enabled:field('schedule-enabled').checked};
+    try { await showCatalogSelection(); }
+    catch(e) { message.textContent = e.message; }
+  });
+  field('cancel-catalog-selection').addEventListener('click', () => catalogDialog.close ? catalogDialog.close() : catalogDialog.removeAttribute('open'));
+  field('confirm-catalog-selection').addEventListener('click', async () => {
+    const catalog_ids = [...catalogList.querySelectorAll('input[type="checkbox"]:checked')].map(input => Number(input.value));
+    if (!catalog_ids.length) { catalogMessage.textContent = en ? 'Select at least one catalog.' : 'Selecciona al menos un catálogo.'; return; }
+    const id = field('schedule-id').value;
+    const payload = {...pendingPayload, catalog_ids};
+    field('confirm-catalog-selection').disabled = true;
     try {
-      const id = field('schedule-id').value;
       await api(id ? '/api/schedules/' + id : '/api/schedules', {method:id ? 'PUT' : 'POST', body:JSON.stringify(payload)});
+      catalogDialog.close ? catalogDialog.close() : catalogDialog.removeAttribute('open');
       message.textContent = en ? 'Schedule saved.' : 'Programación guardada.';
       clearForm(); await loadSchedules();
-    } catch(e) { message.textContent = e.message; }
+    } catch(e) { catalogMessage.textContent = e.message; }
+    finally { field('confirm-catalog-selection').disabled = false; }
   });
   field('schedule-reset').addEventListener('click', clearForm);
   loadSchedules();
