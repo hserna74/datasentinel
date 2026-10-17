@@ -516,3 +516,49 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
         ]
     result["issue_count"] = len(result["issues"])
     return result
+
+
+def find_filesystem_backup_conflicts(db_path, relation_ids=None):
+    """List CRC mismatches in selected catalogs for an explicit overwrite review."""
+    relations = list_filesystem_backup_relations(db_path, enabled_only=True)
+    if relation_ids is not None:
+        selected = {int(value) for value in relation_ids}
+        relations = [item for item in relations if item["id"] in selected]
+    extensions = list_file_type_extensions(db_path)
+    excluded = _configured_excluded_folders(db_path)
+    conflicts = []
+    for relation in relations:
+        source, destination = relation["source_path"], relation["destination_path"]
+        if not destination or not os.path.isdir(source) or not os.path.isdir(destination):
+            continue
+        src_real, dst_real = os.path.realpath(source), os.path.realpath(destination)
+        if os.path.commonpath([src_real, dst_real]) in (src_real, dst_real):
+            continue
+        for root, dirs, files in os.walk(source):
+            dirs[:] = sorted(d for d in dirs if d not in excluded and not os.path.islink(os.path.join(root, d)))
+            for filename in sorted(files):
+                src = os.path.join(root, filename)
+                if os.path.islink(src) or not os.path.isfile(src):
+                    continue
+                rel = os.path.relpath(src, source)
+                dst = os.path.join(destination, rel)
+                if not os.path.isfile(dst):
+                    continue
+                try:
+                    src_crc, dst_crc = calculate_crc32(src), calculate_crc32(dst)
+                    if src_crc is None or dst_crc is None or src_crc == dst_crc:
+                        continue
+                    src_valid, src_detail = _semantic_validation(src, db_path, extensions)
+                    dst_valid, dst_detail = _semantic_validation(dst, db_path, extensions)
+                    conflicts.append({
+                        "source_path": os.path.abspath(src), "destination_path": dst,
+                        "relative_path": rel, "catalog": relation["name"],
+                        "source_crc32": src_crc, "destination_crc32": dst_crc,
+                        "source_size": os.path.getsize(src), "destination_size": os.path.getsize(dst),
+                        "extension": os.path.splitext(filename)[1].lower(),
+                        "valid": src_valid != "INVALID" and dst_valid != "INVALID",
+                        "validation_detail": src_detail if src_valid == "INVALID" else dst_detail if dst_valid == "INVALID" else "",
+                    })
+                except OSError as exc:
+                    logger.warning("No se pudo inspeccionar el conflicto %s: %s", src, exc)
+    return conflicts
