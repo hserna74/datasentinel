@@ -384,9 +384,6 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                         if os.path.exists(temp_path):
                             os.remove(temp_path)
             else:
-                emit_event(db_path, "INFO", "backup", f"Nuevo archivo detectado y copiado: {src_path}",
-                           details={"relation_id": relation["id"], "source_path": src_path,
-                                    "destination_path": dest_path, "crc32": src_crc, "decision": "copy_new"})
                 fd, temp_path = tempfile.mkstemp(prefix=".datasentinel-", suffix=".tmp", dir=os.path.dirname(dest_path))
                 os.close(fd)
                 try:
@@ -397,6 +394,9 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                     os.replace(temp_path, dest_path)
                     totals["copied"] += 1
                     stats["copied"] += 1
+                    emit_event(db_path, "INFO", "backup", f"Nuevo archivo copiado y verificado: {src_path}",
+                               details={"relation_id": relation["id"], "source_path": src_path,
+                                        "destination_path": dest_path, "crc32": copied_crc, "decision": "copy_new_verified"})
                 finally:
                     if os.path.exists(temp_path):
                         os.remove(temp_path)
