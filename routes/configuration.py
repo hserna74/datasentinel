@@ -143,6 +143,31 @@ def register_configuration_routes(app, core):
         except (TypeError, ValueError) as exc:
             return jsonify({"result": "error", "message": str(exc)}), 400
 
+    @app.route('/api/catalog-operations/backup-conflict-preview')
+    def preview_backup_conflict_file():
+        import os
+        from flask import abort, send_file
+        from filesystem_backup import list_filesystem_backup_relations
+        path = os.path.realpath(request.args.get('path') or '')
+        if not os.path.isfile(path) or os.path.islink(request.args.get('path') or ''):
+            abort(404)
+        allowed = False
+        for relation in list_filesystem_backup_relations(DB_PATH, enabled_only=True):
+            for root in (relation.get('source_path'), relation.get('destination_path')):
+                if not root or not os.path.isdir(root):
+                    continue
+                try:
+                    if os.path.commonpath([os.path.realpath(root), path]) == os.path.realpath(root):
+                        allowed = True
+                        break
+                except ValueError:
+                    continue
+            if allowed:
+                break
+        if not allowed:
+            abort(404)
+        return send_file(path, conditional=True)
+
     @app.route('/api/catalog-operations/enqueue', methods=['POST'])
     def enqueue_catalog_operation():
         from filesystem_backup import ensure_filesystem_backup_table, list_filesystem_backup_relations
