@@ -149,6 +149,37 @@ class FilesystemBackupTests(unittest.TestCase):
                     db, "Unsafe", source, os.path.join(source, "backup")
                 )
 
+    def test_valid_crc_conflict_is_listed_and_not_overwritten_automatically(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "photos")
+            destination = os.path.join(temp, "backup")
+            os.mkdir(source)
+            os.mkdir(destination)
+            source_file = os.path.join(source, "same.jpg")
+            target = os.path.join(destination, "same.jpg")
+            with open(source_file, "wb") as stream:
+                stream.write(b"new source bytes")
+            with open(target, "wb") as stream:
+                stream.write(b"older destination bytes")
+            add_filesystem_backup_relation(db, "Photos", source, destination)
+            from filesystem_backup import resolve_backup_conflict
+            with patch("filesystem_backup._semantic_validation", return_value=("VALIDATED", "")):
+                result = run_configured_filesystem_backups(db)
+                self.assertEqual(len(result["conflicts"]), 1)
+                self.assertEqual(result["conflicts"][0]["relative_path"], "same.jpg")
+                with open(target, "rb") as stream:
+                    self.assertEqual(stream.read(), b"older destination bytes")
+                kept = resolve_backup_conflict(db, result["conflicts"][0]["relation_id"], "same.jpg", False)
+                self.assertEqual(kept["decision"], "kept")
+                with open(target, "rb") as stream:
+                    self.assertEqual(stream.read(), b"older destination bytes")
+                replaced = resolve_backup_conflict(db, result["conflicts"][0]["relation_id"], "same.jpg", True)
+                self.assertEqual(replaced["decision"], "overwritten")
+                with open(target, "rb") as stream:
+                    self.assertEqual(stream.read(), b"new source bytes")
+                self.assertEqual(calculate_crc32(source_file), calculate_crc32(target))
+
     def test_identical_file_is_skipped_and_video_validator_is_selected(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)

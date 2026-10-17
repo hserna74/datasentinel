@@ -93,11 +93,89 @@
       backupUi.file.textContent = task.catalog_name || '';
       backupUi.cancelButton.style.display = active ? '' : 'none';
       const result = task.result || {};
+      if (Array.isArray(result.conflicts)) renderBackupConflicts(task);
       backupUi.copied.textContent = result.copied ?? '0';
       backupUi.skipped.textContent = result.skipped ?? '0';
       backupUi.errors.textContent = result.errors ?? '0';
     } catch (_) { /* Keep the last known UI state if the queue is temporarily unavailable. */ }
   }
+  let lastBackupConflictTaskId = null;
+  function renderBackupConflicts(task) {
+    const panel = document.getElementById('backup-conflicts-panel');
+    const host = document.getElementById('backup-conflicts-list');
+    const conflicts = task?.result?.conflicts;
+    if (!panel || !host || !Array.isArray(conflicts) || task.id === lastBackupConflictTaskId) return;
+    lastBackupConflictTaskId = task.id;
+    panel.style.display = conflicts.length ? '' : 'none';
+    host.replaceChildren();
+    for (const conflict of conflicts) {
+      const card = document.createElement('article');
+      card.style.cssText = 'border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0;';
+      const heading = document.createElement('h4');
+      heading.textContent = (conflict.relation_name || '') + ' · ' + (conflict.relative_path || conflict.filename || '');
+      heading.style.overflowWrap = 'anywhere';
+      card.appendChild(heading);
+      const crc = document.createElement('p');
+      crc.style.cssText = 'font-size:.9em;color:var(--muted);overflow-wrap:anywhere;';
+      crc.textContent = (en ? 'Source CRC32: ' : 'CRC32 origen: ') + conflict.source_crc + ' · ' +
+        (en ? 'Backup CRC32: ' : 'CRC32 backup: ') + conflict.destination_crc;
+      card.appendChild(crc);
+      if (conflict.category === 'Fotos') {
+        const comparison = document.createElement('div');
+        comparison.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:12px 0;';
+        for (const side of ['source', 'destination']) {
+          const column = document.createElement('div');
+          const label = document.createElement('strong');
+          label.textContent = side === 'source' ? (en ? 'Source' : 'Origen') : (en ? 'Backup destination' : 'Destino del backup');
+          const img = document.createElement('img');
+          img.alt = label.textContent;
+          img.loading = 'lazy';
+          img.style.cssText = 'display:block;width:100%;max-height:260px;object-fit:contain;margin-top:6px;border-radius:6px;background:var(--surface);';
+          img.src = '/api/backup/conflicts/thumbnail?relation_id=' + encodeURIComponent(conflict.relation_id) +
+            '&relative_path=' + encodeURIComponent(conflict.relative_path) + '&side=' + side;
+          column.append(label, img);
+          comparison.appendChild(column);
+        }
+        card.appendChild(comparison);
+      }
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;';
+      const overwrite = document.createElement('button');
+      overwrite.type = 'button';
+      overwrite.textContent = en ? 'Overwrite with source' : 'Sobrescribir con el origen';
+      const keep = document.createElement('button');
+      keep.type = 'button';
+      keep.className = 'btn-secondary';
+      keep.textContent = en ? 'Keep destination' : 'No sobrescribir';
+      const status = document.createElement('p');
+      status.style.cssText = 'margin:8px 0 0;color:var(--muted);';
+      async function decide(shouldOverwrite) {
+        overwrite.disabled = true; keep.disabled = true;
+        status.textContent = en ? 'Saving decision…' : 'Guardando decisión…';
+        try {
+          const response = await fetch('/api/backup/conflicts/resolve', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({relation_id:conflict.relation_id, relative_path:conflict.relative_path, overwrite:shouldOverwrite})
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.message || (en ? 'Could not resolve conflict.' : 'No se pudo resolver el conflicto.'));
+          status.textContent = shouldOverwrite
+            ? (en ? 'Source copied and CRC32 verified.' : 'Origen copiado y CRC32 verificado.')
+            : (en ? 'Destination kept unchanged.' : 'Destino conservado sin cambios.');
+          card.dataset.resolved = 'true';
+        } catch (error) {
+          status.textContent = error.message;
+          overwrite.disabled = false; keep.disabled = false;
+        }
+      }
+      overwrite.addEventListener('click', () => decide(true));
+      keep.addEventListener('click', () => decide(false));
+      actions.append(overwrite, keep);
+      card.append(actions, status);
+      host.appendChild(card);
+    }
+  }
+
   if (backupUi) { refreshBackupStatus(); setInterval(refreshBackupStatus, 1500); }
 
   // Keep the duplicate page in sync with the persistent task queue shown on /tasks.
