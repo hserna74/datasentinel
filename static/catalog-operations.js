@@ -193,7 +193,7 @@
     } catch (_) { /* Keep the last known UI state if the queue is temporarily unavailable. */ }
   }
   if (duplicatesUi) { refreshDuplicatesStatus(); setInterval(refreshDuplicatesStatus, 1500); }
-  cancel.addEventListener('click', () => { dialog.close(); operation = null; list.replaceChildren(); message.textContent = ''; });
+  cancel.addEventListener('click', () => { dialog.close(); operation = null; reviewingConflicts = false; pendingConflicts = []; selectedCatalogIds = []; confirm.textContent = en ? 'Confirm selection' : 'Confirmar selección'; list.replaceChildren(); message.textContent = ''; });
   let reviewingConflicts = false;
   let pendingConflicts = [];
   let selectedCatalogIds = [];
@@ -242,9 +242,38 @@
               'CRC32: ' + conflict.source_crc32 + ' → ' + conflict.destination_crc32 + '\n' +
               (en ? 'Size: ' : 'Tamaño: ') + Number(conflict.source_size).toLocaleString() + ' / ' +
               Number(conflict.destination_size).toLocaleString() + ' bytes';
+            const media = document.createElement('div');
+            media.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:10px;';
+            const extension = (conflict.extension || '').toLowerCase();
+            const isImage = ['.jpg','.jpeg','.png','.webp','.bmp','.gif','.tif','.tiff'].includes(extension);
+            const isVideo = ['.mp4','.mov','.m4v','.webm','.ogv'].includes(extension);
+            if (isImage || isVideo) {
+              [[en ? 'Source' : 'Origen', conflict.source_path], [en ? 'Backup' : 'Copia', conflict.destination_path]].forEach(([caption, path]) => {
+                const preview = document.createElement('div');
+                const label = document.createElement('div');
+                label.textContent = caption;
+                label.style.fontWeight = '600';
+                const url = '/api/catalog-operations/backup-conflict-preview?path=' + encodeURIComponent(path);
+                let visual;
+                if (isImage) {
+                  visual = document.createElement('img');
+                  visual.alt = caption + ' ' + conflict.relative_path;
+                  visual.loading = 'lazy';
+                  visual.style.cssText = 'display:block;width:100%;max-height:220px;object-fit:contain;background:var(--line);border-radius:6px;';
+                } else {
+                  visual = document.createElement('video');
+                  visual.controls = true;
+                  visual.preload = 'metadata';
+                  visual.style.cssText = 'display:block;width:100%;max-height:220px;background:#111;border-radius:6px;';
+                }
+                visual.src = url;
+                preview.append(label, visual);
+                media.appendChild(preview);
+              });
+            }
             const action = document.createElement('span');
             action.textContent = en ? 'Overwrite destination with source' : 'Sobrescribir destino con el origen';
-            card.append(choice, action, heading, details);
+            card.append(choice, action, heading, media, details);
             list.appendChild(card);
           });
           invalid.forEach(conflict => {
