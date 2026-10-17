@@ -343,6 +343,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
             dest_exists = os.path.isfile(dest_path)
             dst_crc = calculate_crc32(dest_path) if dest_exists else None
+            update_manifest = True
             if dest_exists and dst_crc == src_crc:
                 totals["skipped"] += 1
                 stats["skipped"] += 1
@@ -362,6 +363,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                                     "destination_crc32": dst_crc,
                                     "decision": "overwrite" if overwrite else "keep_destination"})
                 if not overwrite:
+                    update_manifest = False
                     totals["skipped"] += 1
                     stats["skipped"] += 1
                 else:
@@ -398,13 +400,14 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 finally:
                     if os.path.exists(temp_path):
                         os.remove(temp_path)
-            with connect_db(db_path) as conn:
-                conn.execute(
-                    """INSERT OR REPLACE INTO backup_manifest
-                       (filepath, backup_path, crc32, size, verified_at)
-                       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                    (src_path, dest_path, src_crc, os.path.getsize(src_path))
-                )
+            if update_manifest:
+                with connect_db(db_path) as conn:
+                    conn.execute(
+                        """INSERT OR REPLACE INTO backup_manifest
+                           (filepath, backup_path, crc32, size, verified_at)
+                           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+                        (src_path, dest_path, src_crc, os.path.getsize(src_path))
+                    )
         except Exception as exc:
             totals["errors"] += 1
             stats["errors"] += 1
