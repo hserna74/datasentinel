@@ -1,5 +1,4 @@
 """Weekly task scheduling backed by SQLite and the shared task queue."""
-import json
 import re
 from datetime import datetime
 
@@ -119,9 +118,10 @@ def register_scheduler_routes(app, core):
             raise ValueError("Selecciona un tipo de tarea válido.")
         if not isinstance(days, list) or not days:
             raise ValueError("Selecciona al menos un día de la semana.")
-        normalized_days = sorted(set(str(day).lower() for day in days), key=["mon","tue","wed","thu","fri","sat","sun"].index)
-        if any(day not in VALID_DAYS for day in normalized_days):
+        normalized_set = {str(day).lower() for day in days}
+        if any(day not in VALID_DAYS for day in normalized_set):
             raise ValueError("Los días seleccionados no son válidos.")
+        normalized_days = sorted(normalized_set, key=["mon","tue","wed","thu","fri","sat","sun"].index)
         if not TIME_RE.match(time_of_day):
             raise ValueError("La hora debe tener el formato HH:MM.")
         enabled = data.get("enabled", True)
