@@ -38,6 +38,9 @@
           label.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);border-radius:8px;cursor:pointer';
           const checkbox = document.createElement('input');
           checkbox.type = 'checkbox'; checkbox.value = String(catalog.id);
+          checkbox.addEventListener('change', () => {
+            confirm.disabled = list.querySelectorAll('input:checked').length === 0;
+          });
           const name = document.createElement('span'); name.textContent = catalog.name;
           label.append(checkbox, name); list.appendChild(label);
         }
