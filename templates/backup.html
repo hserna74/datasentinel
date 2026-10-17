@@ -14,7 +14,7 @@
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;">
                 <button type="button" id="btn-backup-start" data-catalog-operation="backup">{% if ui_language == 'en' %}Start backup{% else %}Iniciar backup{% endif %}</button>
-                <button type="button" id="btn-backup-cancel" class="btn-cancel" style="display:none;" onclick="cancelBackup()">{% if ui_language == 'en' %}Cancel backup{% else %}Cancelar backup{% endif %}</button>
+                <button type="button" id="btn-backup-cancel" class="btn-cancel" style="display:none;" onclick="window.location.href='/tasks'">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>
             </div>
             <p id="backup-status-text" aria-live="polite">{% if ui_language == 'en' %}Waiting for status…{% else %}Esperando estado…{% endif %}</p>
             <div class="progress-bar-bg" role="progressbar" aria-label="{% if ui_language == 'en' %}Backup progress{% else %}Progreso del backup{% endif %}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="backup-progress">
