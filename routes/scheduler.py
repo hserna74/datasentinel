@@ -1,5 +1,6 @@
 """Weekly task scheduling backed by SQLite and the shared task queue."""
 import re
+import sqlite3
 from datetime import datetime
 
 from apscheduler.triggers.cron import CronTrigger
@@ -24,8 +25,14 @@ def register_scheduler_routes(app, core):
     get_config = core.get_config
     from filesystem_backup import ensure_filesystem_backup_table, list_filesystem_backup_relations
 
+    def schedule_db():
+        """Open a scheduler connection that returns named SQLite rows."""
+        conn = connect_db(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        return conn
+
     def ensure_schedule_table():
-        with connect_db(DB_PATH) as conn:
+        with schedule_db() as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS scheduled_tasks (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -76,7 +83,7 @@ def register_scheduler_routes(app, core):
         )
 
     def enqueue_schedule(schedule_id, force=False):
-        with connect_db(DB_PATH) as conn:
+        with schedule_db() as conn:
             row = conn.execute("SELECT * FROM scheduled_tasks WHERE id=?", (schedule_id,)).fetchone()
             if not row or row["status"] == "cancelled" or (row["status"] != "active" and not force):
                 return {"result": "skipped", "message": "La programación no está activa."}
@@ -133,7 +140,7 @@ def register_scheduler_routes(app, core):
     # In production, initialize the table and restore schedules during startup.
     if callable(connect_db):
         ensure_schedule_table()
-        with connect_db(DB_PATH) as conn:
+        with schedule_db() as conn:
             existing = conn.execute("SELECT * FROM scheduled_tasks WHERE status != 'cancelled'").fetchall()
         # Remove legacy interval-based jobs. Automatic execution is controlled only here.
         for legacy_job in ("photo_scan_job", "backup_verification_job"):
@@ -154,14 +161,14 @@ def register_scheduler_routes(app, core):
     @app.route("/api/schedules", methods=["GET", "POST"])
     def schedules_api():
         if request.method == "GET":
-            with connect_db(DB_PATH) as conn:
+            with schedule_db() as conn:
                 rows = conn.execute("SELECT * FROM scheduled_tasks ORDER BY id DESC").fetchall()
             return jsonify({"schedules": [serialize_schedule(row) for row in rows]})
         data = request.get_json(silent=True) or {}
         try:
             name, operation, days, time_of_day, status = validate_payload(data)
             now = datetime.now().astimezone().isoformat()
-            with connect_db(DB_PATH) as conn:
+            with schedule_db() as conn:
                 cursor = conn.execute("""
                     INSERT INTO scheduled_tasks (name, operation, days_of_week, time_of_day, status, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -178,7 +185,7 @@ def register_scheduler_routes(app, core):
         try:
             name, operation, days, time_of_day, status = validate_payload(data)
             now = datetime.now().astimezone().isoformat()
-            with connect_db(DB_PATH) as conn:
+            with schedule_db() as conn:
                 cursor = conn.execute("""
                     UPDATE scheduled_tasks SET name=?, operation=?, days_of_week=?, time_of_day=?,
                         status=?, updated_at=? WHERE id=? AND status != 'cancelled'
@@ -195,7 +202,7 @@ def register_scheduler_routes(app, core):
     def schedule_action_api(schedule_id, action):
         if action not in ("pause", "resume", "cancel", "run-now"):
             return jsonify({"result": "error", "message": "Acción no válida."}), 400
-        with connect_db(DB_PATH) as conn:
+        with schedule_db() as conn:
             row = conn.execute("SELECT * FROM scheduled_tasks WHERE id=?", (schedule_id,)).fetchone()
             if not row:
                 return jsonify({"result": "not_found", "message": "No existe esa programación."}), 404
