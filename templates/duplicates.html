@@ -11,7 +11,7 @@
                     <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Preview exact matches, review proposed deletions and keep at least one copy per group.{% else %}Previsualiza coincidencias exactas, revisa los borrados propuestos y conserva al menos una copia por grupo.{% endif %}</p>
                 </div>
                 <button id="duplicates-find" data-catalog-operation="duplicates">{% if ui_language == 'en' %}Find duplicates{% else %}Buscar duplicados{% endif %}</button>
-                <button id="duplicates-cancel" class="btn-cancel" style="display:none;margin-left:0;" onclick="cancelDuplicateSearch()">{% if ui_language == 'en' %}Cancel search{% else %}Cancelar búsqueda{% endif %}</button>
+                <button id="duplicates-cancel" class="btn-cancel" style="display:none;margin-left:0;" onclick="window.location.href='/tasks'">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>
             </div>
             <div id="duplicates-summary" style="margin-top:12px;"></div>
             <div id="duplicates-actions" style="display:none;gap:10px;flex-wrap:wrap;margin:14px 0;">
