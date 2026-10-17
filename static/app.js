@@ -777,35 +777,6 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                 });
         }
 
-        function saveVerificationSchedule() {
-            const input = document.getElementById('cfg-verification-interval');
-            const message = document.getElementById('cfg-verification-message');
-            const hours = Number(input.value);
-            if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
-                message.textContent = UI_LANGUAGE === 'en'
-                    ? 'Enter an interval between 1 and 8760 hours.'
-                    : 'Introduce un intervalo entre 1 y 8760 horas.';
-                return;
-            }
-            message.textContent = UI_LANGUAGE === 'en' ? 'Saving…' : 'Guardando…';
-            fetch('/api/backup-verification/config', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ interval_hours: hours })
-            })
-            .then(r => r.json().then(data => ({ ok: r.ok, data })))
-            .then(({ ok, data }) => {
-                message.textContent = ok
-                    ? (UI_LANGUAGE === 'en' ? 'Schedule saved.' : 'Programación guardada.')
-                    : (data.message || (UI_LANGUAGE === 'en' ? 'Could not save schedule.' : 'No se pudo guardar la programación.'));
-            })
-            .catch(() => {
-                message.textContent = UI_LANGUAGE === 'en'
-                    ? 'Communication error while saving.'
-                    : 'Error de comunicación al guardar.';
-            });
-        }
-
         function escapeFilesystemText(value) {
             return String(value ?? '').replace(/[&<>"']/g, char => ({
                 '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
