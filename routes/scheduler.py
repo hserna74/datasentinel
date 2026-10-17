@@ -167,7 +167,17 @@ def register_scheduler_routes(app, core):
     # In production, initialize the table and restore schedules during startup.
     if callable(connect_db):
         ensure_schedule_table()
+        # Preserve legacy schedules: before catalog selection existed, they ran
+        # against every compatible enabled catalog. Materialize that scope once.
         with schedule_db() as conn:
+            legacy = conn.execute(
+                "SELECT id, operation FROM scheduled_tasks WHERE catalog_ids IS NULL OR catalog_ids = '' OR catalog_ids = '[]'"
+            ).fetchall()
+            for legacy_row in legacy:
+                ids = [item["id"] for item in eligible_catalogs(legacy_row["operation"])]
+                if ids:
+                    conn.execute("UPDATE scheduled_tasks SET catalog_ids=? WHERE id=?",
+                                 (json.dumps(ids), legacy_row["id"]))
             existing = conn.execute("SELECT * FROM scheduled_tasks WHERE status != 'cancelled'").fetchall()
         # Remove legacy interval-based jobs. Automatic execution is controlled only here.
         for legacy_job in ("photo_scan_job", "backup_verification_job"):
