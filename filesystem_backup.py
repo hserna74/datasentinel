@@ -393,7 +393,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     """Run a selected operation against currently configured logical catalogs."""
     from collections import defaultdict
 
-    if operation not in {"backup", "backup_verification", "crc", "duplicates"}:
+    if operation not in {"backup", "backup_verification", "crc", "duplicates", "integrity"}:
         raise ValueError("Operación de catálogo no válida.")
     selected_ids = {int(value) for value in relation_ids}
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
@@ -439,7 +439,11 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                         raise IOError("No se pudo calcular CRC32.")
                     size = os.path.getsize(src)
                     result["processed"] += 1
-                    if operation == "crc":
+                    if operation == "integrity":
+                        # Read every source file and calculate CRC32 as the integrity check.
+                        if not src_crc:
+                            raise IOError("No se pudo calcular CRC32 del archivo de origen.")
+                    elif operation == "crc":
                         if destination:
                             if not os.path.isfile(dst):
                                 result["issues"].append({"catalog": relation["name"], "path": rel,
