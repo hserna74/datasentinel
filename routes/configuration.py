@@ -128,6 +128,21 @@ def register_configuration_routes(app, core):
             for item in relations
         ]})
 
+    @app.route('/api/catalog-operations/backup-conflicts', methods=['POST'])
+    def preview_catalog_backup_conflicts():
+        from filesystem_backup import ensure_filesystem_backup_table, find_filesystem_backup_conflicts
+        data = request.get_json(silent=True) or {}
+        raw_ids = data.get('catalog_ids')
+        if not isinstance(raw_ids, list) or not raw_ids:
+            return jsonify({"result": "error", "message": "Selecciona al menos un catálogo."}), 400
+        try:
+            catalog_ids = list(dict.fromkeys(int(value) for value in raw_ids))
+            ensure_filesystem_backup_table(DB_PATH)
+            conflicts = find_filesystem_backup_conflicts(DB_PATH, catalog_ids)
+            return jsonify({"result": "ok", "conflicts": conflicts})
+        except (TypeError, ValueError) as exc:
+            return jsonify({"result": "error", "message": str(exc)}), 400
+
     @app.route('/api/catalog-operations/enqueue', methods=['POST'])
     def enqueue_catalog_operation():
         from filesystem_backup import ensure_filesystem_backup_table, list_filesystem_backup_relations
@@ -162,7 +177,8 @@ def register_configuration_routes(app, core):
             task = task_manager.submit(
                 "catalog_operation", titles[operation],
                 catalog_name=", ".join(labels),
-                payload={"operation": operation, "catalog_ids": catalog_ids, "catalog_names": labels},
+                payload={"operation": operation, "catalog_ids": catalog_ids, "catalog_names": labels,
+                         "conflict_decisions": data.get("conflict_decisions", {}) if operation == "backup" else {}},
             )
             return jsonify({"result": "queued", "task": task}), 202
         except ValueError as exc:
