@@ -149,6 +149,35 @@ class FilesystemBackupTests(unittest.TestCase):
                     db, "Unsafe", source, os.path.join(source, "backup")
                 )
 
+    def test_crc_conflict_is_preserved_unless_explicitly_approved(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "backup")
+            os.mkdir(source)
+            os.mkdir(destination)
+            source_file = os.path.join(source, "notes.txt")
+            target = os.path.join(destination, "notes.txt")
+            with open(source_file, "wb") as stream:
+                stream.write(b"new source version")
+            with open(target, "wb") as stream:
+                stream.write(b"old backup version")
+            add_filesystem_backup_relation(db, "Documents", source, destination)
+            with patch("filesystem_backup._semantic_validation", return_value=("VALIDATED", "")):
+                result = run_configured_filesystem_backups(db)
+            with open(target, "rb") as stream:
+                self.assertEqual(stream.read(), b"old backup version")
+            self.assertEqual(result["skipped"], 1)
+            self.assertEqual(result["copied"], 0)
+            with patch("filesystem_backup._semantic_validation", return_value=("VALIDATED", "")):
+                result = run_configured_filesystem_backups(
+                    db, conflict_decisions={os.path.abspath(source_file): True}
+                )
+            with open(target, "rb") as stream:
+                self.assertEqual(stream.read(), b"new source version")
+            self.assertEqual(result["copied"], 1)
+            self.assertEqual(calculate_crc32(source_file), calculate_crc32(target))
+
     def test_identical_file_is_skipped_and_video_validator_is_selected(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
