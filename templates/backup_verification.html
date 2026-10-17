@@ -4,7 +4,7 @@
 <h1>{% if ui_language == 'en' %}Backup integrity verification{% else %}Verificación de integridad de copias{% endif %}</h1>
 <p class="page-intro">{% if ui_language == 'en' %}Read-only check against the stored CRC32 manifest. Files and manifest are never repaired or modified.{% else %}Comprobación de solo lectura contra los CRC32 guardados. No se reparan ni modifican los archivos ni el manifiesto.{% endif %}</p>
 <div class="card">
-  <button id="start" onclick="startCheck()">{% if ui_language == 'en' %}Verify now{% else %}Verificar ahora{% endif %}</button>
+  <button id="start" data-catalog-operation="backup_verification">{% if ui_language == 'en' %}Verify now{% else %}Verificar ahora{% endif %}</button>
   <button id="stop" onclick="stopCheck()" disabled style="background:#b42318">{% if ui_language == 'en' %}Stop verification{% else %}Parar comprobación{% endif %}</button>
   <span id="state" class="muted" aria-live="polite">—</span>
   <div id="progress-track" role="progressbar" aria-label="{% if ui_language == 'en' %}Verification progress{% else %}Progreso de verificación{% endif %}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
@@ -21,8 +21,10 @@
 <div class="card" id="issues"><h2>{% if ui_language == 'en' %}Verification results{% else %}Resultados de la comprobación{% endif %}</h2>
   <table><thead><tr><th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th><th>{% if ui_language == 'en' %}Original{% else %}Original{% endif %}</th><th>{% if ui_language == 'en' %}Backup copy{% else %}Copia{% endif %}</th><th>{% if ui_language == 'en' %}Expected CRC{% else %}CRC esperado{% endif %}</th><th>{% if ui_language == 'en' %}Actual CRC{% else %}CRC actual{% endif %}</th><th>{% if ui_language == 'en' %}Details{% else %}Detalle{% endif %}</th></tr></thead><tbody id="rows"><tr><td colspan="6">—</td></tr></tbody></table>
 </div>
+{% include "catalog_selection_modal.html" %}
 {% endblock %}
 {% block scripts %}
+<script src="/static/catalog-operations.js" defer></script>
 <script>
 
 async function refresh(){try{const r=await fetch('/api/backup-verification/status');const d=await r.json();const c=d.current||{},l=d.latest||{};document.getElementById('state').textContent=c.is_running?(c.step+' ('+c.percent+'%)'):(c.step||'En reposo');document.getElementById('start').disabled=!!c.is_running;document.getElementById('stop').disabled=!c.is_running;document.getElementById('verified').textContent=c.is_running?c.verified:(l.verified_count??'—');document.getElementById('missing').textContent=c.is_running?c.missing:(l.missing_count??'—');document.getElementById('mismatch').textContent=c.is_running?c.mismatched:(l.mismatch_count??'—');document.getElementById('errors').textContent=c.is_running?c.errors:(l.error_count??'—');document.getElementById('progress-fill').style.width=(c.percent||0)+'%';document.getElementById('progress-track').setAttribute('aria-valuenow',c.percent||0);document.getElementById('progress-text').textContent=(c.processed||0)+' / '+(c.total||0)+' ('+(c.percent||0)+'%)';document.getElementById('summary').textContent=l.id?('Ejecución #'+l.id+' · '+l.status+' · '+(l.end_time||l.start_time||'')+' · '+(l.detail||'')):'Todavía no hay verificaciones registradas.';const body=document.getElementById('rows');body.replaceChildren();for(const i of d.issues||[]){const tr=document.createElement('tr');[i.status,i.filepath,i.backup_path,i.expected_crc32,i.actual_crc32,i.detail].forEach(v=>{const td=document.createElement('td');td.textContent=v||'—';tr.appendChild(td)});body.appendChild(tr)}if(!body.children.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=6;td.textContent='Todavía no hay resultados para esta verificación.';tr.appendChild(td);body.appendChild(tr)}}catch(e){document.getElementById('state').textContent='Error consultando estado'}}
