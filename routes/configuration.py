@@ -130,7 +130,7 @@ def register_configuration_routes(app, core):
     def catalog_operation_catalogs():
         from filesystem_backup import ensure_filesystem_backup_table, list_filesystem_backup_relations
         operation = (request.args.get('operation') or '').strip()
-        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates'):
+        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates', 'integrity'):
             return jsonify({"result": "error", "message": "Operación no válida."}), 400
         ensure_filesystem_backup_table(DB_PATH)
         relations = list_filesystem_backup_relations(DB_PATH, enabled_only=True)
@@ -147,7 +147,7 @@ def register_configuration_routes(app, core):
         data = request.get_json(silent=True) or {}
         operation = str(data.get('operation') or '').strip()
         raw_ids = data.get('catalog_ids')
-        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates'):
+        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates', 'integrity'):
             return jsonify({"result": "error", "message": "Operación no válida."}), 400
         if not isinstance(raw_ids, list) or not raw_ids:
             return jsonify({"result": "error", "message": "Selecciona al menos un catálogo."}), 400
@@ -169,6 +169,7 @@ def register_configuration_routes(app, core):
             "backup_verification": "Verificación de backups por catálogo",
             "crc": "Comprobación CRC de catálogos",
             "duplicates": "Búsqueda de duplicados en catálogos",
+            "integrity": "Comprobación de integridad por catálogo",
         }
         try:
             task = task_manager.submit(
