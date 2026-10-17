@@ -26,6 +26,10 @@
                 <div class="stat-card"><span>{% if ui_language == 'en' %}Unchanged / skipped: {% else %}Sin cambios / omitidos: {% endif %}</span><strong id="backup-skipped">0</strong></div>
                 <div class="stat-card"><span>{% if ui_language == 'en' %}Errors: {% else %}Errores: {% endif %}</span><strong id="backup-errors">0</strong></div>
             </div> 
+            <section id="backup-relation-stats-panel" style="display:none;margin-top:20px;border-top:1px solid var(--line);padding-top:16px;">
+                <h3>{% if ui_language == 'en' %}Statistics by backup{% else %}Estadísticas por backup{% endif %}</h3>
+                <div id="backup-relation-stats-list"></div>
+            </section>
             <section id="backup-conflicts-panel" style="display:none;margin-top:20px;border-top:1px solid var(--line);padding-top:16px;" aria-live="polite">
                 <h3>{% if ui_language == 'en' %}Files with different CRC32 values{% else %}Ficheros con CRC32 diferente{% endif %}</h3>
                 <p style="color:var(--muted);">{% if ui_language == 'en' %}Both versions are valid. Review each source and backup file and decide whether to overwrite it.{% else %}Ambas versiones son válidas. Compara el origen y el backup y decide individualmente si quieres sobrescribirlo.{% endif %}</p>
