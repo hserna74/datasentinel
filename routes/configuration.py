@@ -7,7 +7,6 @@ def register_configuration_routes(app, core):
     jsonify = core.jsonify
     is_read_only_mode = core.is_read_only_mode
     get_config = core.get_config
-    scheduler = core.scheduler
     render_template = core.render_template
     task_manager = core.task_manager
 
@@ -51,24 +50,12 @@ def register_configuration_routes(app, core):
                 conn.commit()
                 conn.close()
                 return jsonify({"result": "saved"})
-            try:
-                new_hours = int(data.get('scan_interval_hours', get_config('scan_interval_hours') or 24))
-                if not 1 <= new_hours <= 8760:
-                    raise ValueError("El intervalo debe estar entre 1 y 8760 horas")
-            except (TypeError, ValueError):
-                conn.close()
-                return jsonify({"result": "error", "message": "El intervalo debe ser un número entre 1 y 8760 horas"}), 400
-    
-            data['scan_interval_hours'] = new_hours
-            for key in ['scan_interval_hours', 'webhook_url', 'exclude_folders', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir']:
+            for key in ['webhook_url', 'exclude_folders', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir']:
                 if key in data:
                     c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, str(data[key])))
+            # Legacy interval settings are no longer accepted; weekly schedules live in /scheduler.
+            c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
             conn.commit()
-            try:
-                scheduler.reschedule_job('photo_scan_job', trigger='interval', hours=new_hours)
-            except Exception as e:
-                conn.close()
-                return jsonify({"result": "error", "message": f"No se pudo actualizar la programación: {e}"}), 500
             conn.close()
             return jsonify({"result": "saved"})
         else:

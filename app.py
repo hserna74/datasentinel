@@ -151,13 +151,13 @@ def init_db():
                  (key TEXT PRIMARY KEY, value TEXT)''')
 
     # Valores por defecto de configuración
-    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('scan_interval_hours', '24')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('webhook_url', '')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('exclude_folders', '@eaDir,#recycle,@tmp,_cuarentena')")
 
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_after_scan', 'true')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
+    c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
 
     conn.commit()
     conn.close()
@@ -524,23 +524,10 @@ def scan_photos(library="photos"):
 init_db()
 from backup_verification import ensure_verification_tables
 ensure_verification_tables(DB_PATH)
-with connect_db(DB_PATH) as conn:
-    conn.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_verify_interval_hours', '168')")
 cleanup_orphaned_scans()
 
-# Programador
-def enqueue_scheduled_scan():
-    """Route scheduled scans through the same FIFO queue as manual work."""
-    # task_manager is initialized below during module startup, before the first
-    # interval trigger can fire.
-    task_manager.submit("scan", "Escaneo programado", catalog_name="photos",
-                        payload={"library": "photos", "scheduled": True})
-
-
+# Programador: las tareas se cargan desde SQLite al registrar las rutas.
 scheduler = BackgroundScheduler(daemon=True)
-interval = int(get_config('scan_interval_hours') or '24')
-scheduler.add_job(enqueue_scheduled_scan, 'interval', hours=interval,
-                  id='photo_scan_job', max_instances=1, coalesce=True)
 scheduler.start()
 
 # ENDPOINTS API Y FUNCIONALIDADES
