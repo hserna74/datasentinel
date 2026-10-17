@@ -76,10 +76,10 @@ def register_scheduler_routes(app, core):
             max_instances=1, coalesce=True, misfire_grace_time=3600,
         )
 
-    def enqueue_schedule(schedule_id):
+    def enqueue_schedule(schedule_id, force=False):
         with connect_db(DB_PATH) as conn:
             row = conn.execute("SELECT * FROM scheduled_tasks WHERE id=?", (schedule_id,)).fetchone()
-            if not row or row["status"] != "active":
+            if not row or (row["status"] != "active" and not force):
                 return
             conn.execute("UPDATE scheduled_tasks SET last_run_at=?, updated_at=? WHERE id=?",
                          (datetime.now().astimezone().isoformat(), datetime.now().astimezone().isoformat(), schedule_id))
@@ -198,7 +198,7 @@ def register_scheduler_routes(app, core):
             if action == "run-now":
                 if row["status"] == "cancelled":
                     return jsonify({"result": "error", "message": "La programación está cancelada."}), 409
-                enqueue_schedule(schedule_id)
+                enqueue_schedule(schedule_id, force=True)
                 return jsonify({"result": "queued"})
             if action == "pause":
                 status = "paused"
