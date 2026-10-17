@@ -1,7 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{% if ui_language == 'en' %}Duplicate check{% else %}Comprobar duplicados{% endif %} · DataSentinel{% include "catalog_selection_modal.html" %}
-{% endblock %}
-{% block scripts %}<script src="/static/catalog-operations.js" defer></script>{% endblock %}
+{% block title %}{% if ui_language == 'en' %}Duplicate check{% else %}Comprobar duplicados{% endif %} · DataSentinel{% endblock %}{% block scripts %}<script src="/static/catalog-operations.js" defer></script>{% endblock %}
 {% block content %}
 <h1>{% if ui_language == 'en' %}Duplicate check{% else %}Comprobar duplicados{% endif %} · DataSentinel</h1>
 <div class="card view-card" data-view="duplicates" id="duplicates-card">
@@ -20,4 +18,5 @@
             </div>
             <div id="duplicates-results"></div>
         </div>
+{% include "catalog_selection_modal.html" %}
 {% endblock %}

@@ -389,6 +389,23 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
     return totals
 
 
+def _configured_excluded_folders(db_path):
+    """Read folder names excluded in Settings without changing the database."""
+    try:
+        with connect_db(db_path) as conn:
+            row = conn.execute(
+                "SELECT value FROM config WHERE key = 'exclude_folders'"
+            ).fetchone()
+    except Exception:
+        logger.warning("No se pudo leer la lista de directorios excluidos", exc_info=True)
+        return set()
+    return {
+        value.strip()
+        for value in (row[0] if row and row[0] else "").split(",")
+        if value.strip()
+    }
+
+
 def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, progress_callback=None):
     """Run a selected operation against currently configured logical catalogs."""
     from collections import defaultdict
@@ -411,18 +428,18 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             db_path, progress_callback=progress_callback, cancel_event=cancel_event,
             relation_ids=selected_ids,
         )
-
     result = {"operation": operation, "catalogs": [r["name"] for r in relations],
               "processed": 0, "errors": 0, "issues": [], "groups": []}
     grouped = defaultdict(list)
+    excluded_folders = _configured_excluded_folders(db_path)
     total = 0
-    # Count files first so progress reflects the real workload instead of
-    # staying near 99% due to an uninitialised denominator.
+    # Count only files that will actually be checked; excluded folders must
+    # be pruned in both passes so progress uses the same scope as the scan.
     for relation in relations:
         source = relation["source_path"]
         if os.path.isdir(source):
             for root, dirs, files in os.walk(source):
-                dirs.sort()
+                dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
                 total += len(files)
     processed = 0
     for relation in relations:
@@ -434,7 +451,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             continue
         destination = relation.get("destination_path")
         for root, dirs, files in os.walk(source):
-            dirs.sort()
+            dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
             for filename in sorted(files):
                 if cancel_event is not None and cancel_event.is_set():
                     result["cancelled"] = True

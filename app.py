@@ -826,8 +826,8 @@ def _run_queued_catalog_operation(payload, cancel_event):
         if task_id:
             task_manager.update_progress(
                 task_id,
-                progress=update.get("progress"),
-                message=update.get("message"),
+                progress=update.get("progress", update.get("percent")),
+                message=update.get("message") or update.get("step", "") + (": " + update.get("current_file", "") if update.get("current_file") else ""),
             )
     return run_catalog_operation(
         DB_PATH, operation, catalog_ids, cancel_event=cancel_event,
