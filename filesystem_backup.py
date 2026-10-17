@@ -416,6 +416,15 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
               "processed": 0, "errors": 0, "issues": [], "groups": []}
     grouped = defaultdict(list)
     total = 0
+    # Count files first so progress reflects the real workload instead of
+    # staying near 99% due to an uninitialised denominator.
+    for relation in relations:
+        source = relation["source_path"]
+        if os.path.isdir(source):
+            for root, dirs, files in os.walk(source):
+                dirs.sort()
+                total += len(files)
+    processed = 0
     for relation in relations:
         source = relation["source_path"]
         if not os.path.isdir(source):
@@ -471,9 +480,13 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 except (OSError, IOError) as exc:
                     result["errors"] += 1
                     result["issues"].append({"catalog": relation["name"], "path": rel, "error": str(exc)})
+                processed += 1
                 if progress_callback:
-                    progress_callback({"progress": min(99, round(result["processed"] / max(1, total + result["processed"]) * 100)),
-                                       "message": f"{relation['name']}: {filename}"})
+                    percent = round(processed / max(1, total) * 100)
+                    progress_callback({
+                        "progress": min(99, percent),
+                        "message": f"{relation['name']}: {filename} ({processed}/{total})",
+                    })
     if operation in {"duplicates", "crc"}:
         result["groups"] = [
             {"crc32": crc, "size": size, "files": items}

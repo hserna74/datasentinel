@@ -245,7 +245,9 @@ class TaskManager:
                 task = self._serialize(row)
                 task["status"] = "running"
             try:
-                result = handler(task["payload"], cancel_event)
+                handler_payload = dict(task["payload"])
+                handler_payload["_task_id"] = task_id
+                result = handler(handler_payload, cancel_event)
                 cancelled = cancel_event.is_set()
                 status = "cancelled" if cancelled else (
                     "completed_with_errors" if isinstance(result, dict) and result.get("errors") else "completed"

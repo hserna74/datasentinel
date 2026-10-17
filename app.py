@@ -815,13 +815,24 @@ def _run_queued_backup(payload, cancel_event):
 
 
 def _run_queued_catalog_operation(payload, cancel_event):
-    """Revalidate selected catalog IDs and destinations when queued work starts."""
+    """Revalidate selected catalog IDs and report live progress to the task queue."""
     from filesystem_backup import run_catalog_operation
     operation = payload.get("operation")
     catalog_ids = payload.get("catalog_ids") or []
     if not catalog_ids:
         raise ValueError("La tarea no contiene catálogos seleccionados.")
-    return run_catalog_operation(DB_PATH, operation, catalog_ids, cancel_event=cancel_event)
+    task_id = payload.get("_task_id")
+    def report_progress(update):
+        if task_id:
+            task_manager.update_progress(
+                task_id,
+                progress=update.get("progress"),
+                message=update.get("message"),
+            )
+    return run_catalog_operation(
+        DB_PATH, operation, catalog_ids, cancel_event=cancel_event,
+        progress_callback=report_progress,
+    )
 
 
 task_manager.register_handler("catalog_operation", _run_queued_catalog_operation)

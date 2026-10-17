@@ -98,4 +98,37 @@
   } catch (error) { /* Keep the dashboard usable when statistics are unavailable. */ }
 })();
 </script>
+<script>
+(async function monitorCatalogOperations(){
+  const en = document.documentElement.lang === 'en';
+  const badge = document.getElementById('status-badge');
+  const statusText = document.getElementById('status-text');
+  const statusFile = document.getElementById('status-file');
+  const fill = document.getElementById('progress-fill');
+  async function refreshCatalogTaskStatus(){
+    try {
+      const response = await fetch('/api/tasks?limit=200', {cache:'no-store'});
+      if (!response.ok) return;
+      const data = await response.json();
+      const active = (data.active || []).find(task =>
+        task.task_type === 'catalog_operation' &&
+        (task.status === 'running' || task.status === 'pending')
+      );
+      if (!active) return;
+      const progress = Math.max(0, Math.min(100, Number(active.progress) || 0));
+      badge.textContent = active.status === 'pending'
+        ? (en ? 'Queued' : 'En cola')
+        : (en ? 'Catalog operation running' : 'Operación de catálogo en ejecución');
+      badge.className = 'badge ' + (active.status === 'running' ? 'badge-running' : 'badge-idle');
+      statusText.textContent = (active.title || active.task_type) + ' · ' + progress + '%';
+      statusFile.textContent = active.message || '';
+      fill.style.width = progress + '%';
+    } catch (error) {
+      // The existing scanner status remains visible if the task API is unavailable.
+    }
+  }
+  await refreshCatalogTaskStatus();
+  setInterval(refreshCatalogTaskStatus, 2000);
+})();
+</script>
 {% endblock %}
