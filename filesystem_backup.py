@@ -8,6 +8,7 @@ from datetime import datetime
 from backup import calculate_crc32
 from database import connect_db
 from operation_manifest import cache_is_valid, ensure_operation_file_state_table, mark_file_state
+from events import emit_event
 
 logger = logging.getLogger(__name__)
 
@@ -549,9 +550,28 @@ def reconcile_catalog_file_registry(db_path):
                          getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000))),
                     )
                     inserted += max(0, cursor.rowcount)
-    logger.info("Reconciliación de catálogos completada: %s archivos encontrados, %s nuevos registrados.",
-                discovered, inserted)
-    return {"discovered": discovered, "inserted": inserted}
+    already_registered = max(0, discovered - inserted)
+    summary = {
+        "catalogs": [relation["name"] for relation in relations],
+        "discovered": discovered,
+        "already_registered": already_registered,
+        "inserted": inserted,
+    }
+    message = (
+        "Actualización del catálogo de ficheros completada: "
+        f"{discovered} presentes en origen, {already_registered} ya registrados "
+        f"y {inserted} nuevos añadidos a la base de datos."
+    )
+    logger.info(message)
+    emit_event(
+        db_path,
+        "INFO",
+        "catalog",
+        message,
+        details=summary,
+    )
+    return {"discovered": discovered, "already_registered": already_registered,
+            "inserted": inserted}
 
 
 def _integrity_cache_ttl_seconds(db_path):
