@@ -19,3 +19,20 @@ cache entries and will be retried/reviewed on subsequent runs.
 
 This is an optimization of repeated work, not a substitute for an explicit
 full integrity scan when stronger assurance is required.
+
+
+## Backup verification is independent and resumable
+
+The read-only backup verification operation persists its own per-file state under
+`backup_verification`; it never treats a successful copy as proof that the
+destination was independently checked. A recent successful verification can be
+reused only while the backup file's size and nanosecond modification time still
+match and the CRC recorded as expected by the backup manifest is unchanged.
+Missing files, CRC mismatches, read errors, changed metadata, and expired cache
+entries are checked again. Each invocation still records a separate run and its
+per-run issue results, so progress and audit history are not lost on cancellation.
+
+Incremental backup statistics distinguish files whose previous verified result
+was reused from files newly found to exist in the destination. Reused results
+are not counted as newly copied or as files first skipped because the destination
+already contained them.
