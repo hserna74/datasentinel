@@ -88,6 +88,28 @@ class PdfIntegrityTests(unittest.TestCase):
                 ).fetchone()[0]
             self.assertEqual(state, "completed")
 
+    def test_existing_incremental_cache_does_not_skip_new_pdf_validation(self):
+        from operation_manifest import mark_file_state
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "documents")
+            os.mkdir(source)
+            pdf = os.path.join(source, "cached.pdf")
+            with open(pdf, "wb") as stream:
+                stream.write(b"%PDF-1.7 placeholder bytes")
+            relation_id = add_filesystem_backup_relation(db, "Documents", source, "")
+            mark_file_state(
+                db, "integrity", relation_id, pdf, "",
+                state="completed", source_crc="OLDCRC", verified=True,
+            )
+
+            with patch("filesystem_backup._semantic_validation",
+                       return_value=("INVALID", "bad PDF")) as validator:
+                result = run_catalog_operation(db, "integrity", [relation_id])
+
+            validator.assert_called_once_with(pdf, db)
+            self.assertEqual(result["issues"][0]["issue"], "invalid_pdf")
+
 
 if __name__ == "__main__":
     unittest.main()
