@@ -75,6 +75,35 @@ class OperationManifestTests(unittest.TestCase):
                 )}
             self.assertIn("operation_file_state", tables)
 
+    def test_backup_verification_state_is_independent_and_invalidates_changed_backup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, "state.db")
+            backup = os.path.join(temp, "backup.bin")
+            with open(backup, "wb") as stream:
+                stream.write(b"verified backup")
+            mark_file_state(
+                db, "backup_verification", 0, backup, "",
+                state="completed", source_crc="12345678",
+                destination_crc="12345678", verified=True,
+            )
+            self.assertTrue(cache_is_valid(db, "backup_verification", 0, backup, ""))
+            self.assertFalse(cache_is_valid(db, "backup", 0, backup, ""))
+
+            with open(backup, "wb") as stream:
+                stream.write(b"backup changed")
+            self.assertFalse(cache_is_valid(db, "backup_verification", 0, backup, ""))
+
+    def test_failed_or_cancelled_file_state_is_never_reused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, "state.db")
+            source = os.path.join(temp, "source.bin")
+            with open(source, "wb") as stream:
+                stream.write(b"valid")
+            for state in ("error", "conflict", "cancelled", "pending"):
+                mark_file_state(db, "backup", 3, source, "",
+                                state=state, source_crc="12345678", verified=True)
+                self.assertFalse(cache_is_valid(db, "backup", 3, source, ""))
+
 
 if __name__ == "__main__":
     unittest.main()
