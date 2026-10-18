@@ -260,13 +260,13 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
     configured_extensions = list_file_type_extensions(db_path)
     totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0, "conflicts": [],
               "copied_missing_destination": 0, "copied_invalid_destination": 0,
-              "skipped_existing_destination": 0, "crc_conflicts": 0}
+              "skipped_existing_destination": 0, "reused_previous_result": 0, "crc_conflicts": 0}
     relation_stats = {
         relation["id"]: {"name": relation["name"], "total": 0, "processed": 0,
                          "copied": 0, "skipped": 0, "errors": 0, "invalid": 0,
                          "unvalidated": 0, "copied_missing_destination": 0,
                          "copied_invalid_destination": 0, "skipped_existing_destination": 0,
-                         "crc_conflicts": 0}
+                         "reused_previous_result": 0, "crc_conflicts": 0}
         for relation in relations
     }
     all_files = []
@@ -337,13 +337,18 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         # metadata still match. Expired/uncertain entries fall through to full CRC checks.
         try:
             if cache_is_valid(db_path, "backup", relation["id"], src_path, dest_path):
+                # A cache hit means this file was already processed and verified in an
+                # earlier run. It is not the same as a file first encountered in the
+                # destination during this run, so keep that statistic separate.
                 totals["skipped"] += 1
                 stats["skipped"] += 1
-                totals["skipped_existing_destination"] += 1
-                stats["skipped_existing_destination"] += 1
+                totals.setdefault("reused_previous_result", 0)
+                stats.setdefault("reused_previous_result", 0)
+                totals["reused_previous_result"] += 1
+                stats["reused_previous_result"] += 1
                 totals["processed"] += 1
                 stats["processed"] += 1
-                report(True, "Backup incremental: archivo verificado previamente", os.path.basename(src_path))
+                report(True, "Backup incremental: resultado verificado previamente reutilizado", os.path.basename(src_path))
                 continue
         except Exception:
             logger.debug("No se pudo reutilizar el estado incremental de %s", src_path, exc_info=True)
@@ -483,6 +488,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             f"{stats['copied_missing_destination']} copiados por ausencia en destino, "
             f"{stats['copied_invalid_destination']} copiados por destino inválido, "
             f"{stats['skipped_existing_destination']} omitidos por existencia en destino, "
+            f"{stats.get('reused_previous_result', 0)} resultados incrementales reutilizados, "
             f"{stats['crc_conflicts']} conflictos CRC32 pendientes de decisión."
         )
         emit_event(db_path, "WARNING" if stats["errors"] else "INFO", "backup", message,
