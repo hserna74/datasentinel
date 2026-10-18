@@ -7,3 +7,4 @@ aiohttp
 setuptools
 urllib3
 msgpack
+pypdf
