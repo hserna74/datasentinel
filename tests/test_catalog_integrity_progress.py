@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import threading
@@ -64,6 +65,21 @@ class CatalogIntegrityProgressTests(unittest.TestCase):
             }
         self.assertEqual(states[existing], "completed")
         self.assertEqual(states[added], "pending")
+
+        with connect_db(self.db_path) as conn:
+            event = conn.execute(
+                """SELECT priority, category, message, details
+                   FROM events ORDER BY id DESC LIMIT 1"""
+            ).fetchone()
+        self.assertEqual(event[0], "INFO")
+        self.assertEqual(event[1], "catalog")
+        self.assertIn("2 presentes en origen", event[2])
+        self.assertIn("1 ya registrados", event[2])
+        self.assertIn("1 nuevos añadidos", event[2])
+        details = json.loads(event[3])
+        self.assertEqual(details["discovered"], 2)
+        self.assertEqual(details["already_registered"], 1)
+        self.assertEqual(details["inserted"], 1)
 
     def test_integrity_progress_counts_only_files_due_for_recheck(self):
         self._write("one.jpg", b"one")
