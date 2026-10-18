@@ -18,6 +18,7 @@ from logging_setup import configure_logging, LOG_PATH
 from email_notifications import send_email_notification
 from events import emit_event, query_events, ensure_events_table
 from database import connect_db, configure_database
+from operation_manifest import cache_is_valid, mark_file_state
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -277,6 +278,15 @@ def scan_photos(library="photos"):
         row = c.fetchone()
         extension = os.path.splitext(full_path)[1].lower()
         previous_crc = row[3] if row else None
+        # A recent successful validation can be reused only when source metadata
+        # is unchanged. Older entries are rechecked, including a fresh CRC.
+        if row and row[2] == "OK" and previous_crc and cache_is_valid(
+                DB_PATH, "integrity", 0, full_path, ""):
+            c.execute(
+                "UPDATE photos SET last_scan_id = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
+                (scan_id, full_path),
+            )
+            continue
         current_crc = calculate_crc32(full_path)
         corrupt, error = False, None
         if not current_crc:
@@ -300,6 +310,12 @@ def scan_photos(library="photos"):
                      (filepath, status, error, mtime, size, last_scan_id, last_checked, crc32)
                      VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)''',
                   (full_path, status, error or "OK", current_mtime, current_size, scan_id, saved_crc))
+        mark_file_state(
+            DB_PATH, "integrity", 0, full_path, "",
+            state="completed" if status == "OK" else "invalid",
+            source_crc=current_crc, detail=error,
+            verified=(status == "OK"),
+        )
         
         if scanned_count % 100 == 0 or scanned_count == len(files_to_scan):
             logger.info("Progreso de comprobación: %s/%s archivos (%.1f%%).", scanned_count, len(files_to_scan), scanned_count * 100 / len(files_to_scan) if files_to_scan else 100)

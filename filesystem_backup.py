@@ -7,6 +7,7 @@ from datetime import datetime
 
 from backup import calculate_crc32
 from database import connect_db
+from operation_manifest import cache_is_valid, mark_file_state
 
 logger = logging.getLogger(__name__)
 
@@ -259,13 +260,13 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
     configured_extensions = list_file_type_extensions(db_path)
     totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0, "conflicts": [],
               "copied_missing_destination": 0, "copied_invalid_destination": 0,
-              "skipped_existing_destination": 0, "crc_conflicts": 0}
+              "skipped_existing_destination": 0, "reused_previous_result": 0, "crc_conflicts": 0}
     relation_stats = {
         relation["id"]: {"name": relation["name"], "total": 0, "processed": 0,
                          "copied": 0, "skipped": 0, "errors": 0, "invalid": 0,
                          "unvalidated": 0, "copied_missing_destination": 0,
                          "copied_invalid_destination": 0, "skipped_existing_destination": 0,
-                         "crc_conflicts": 0}
+                         "reused_previous_result": 0, "crc_conflicts": 0}
         for relation in relations
     }
     all_files = []
@@ -332,6 +333,28 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             report(False, "Backup cancelado por el usuario", os.path.basename(src_path))
             totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
             return totals
+        # Reuse a recent verified result only when both source and destination
+        # metadata still match. Expired/uncertain entries fall through to full CRC checks.
+        try:
+            if cache_is_valid(db_path, "backup", relation["id"], src_path, dest_path):
+                # A cache hit means this file was already processed and verified in an
+                # earlier run. It is not the same as a file first encountered in the
+                # destination during this run, so keep that statistic separate.
+                totals["skipped"] += 1
+                stats["skipped"] += 1
+                totals.setdefault("reused_previous_result", 0)
+                stats.setdefault("reused_previous_result", 0)
+                totals["reused_previous_result"] += 1
+                stats["reused_previous_result"] += 1
+                totals["processed"] += 1
+                stats["processed"] += 1
+                report(True, "Backup incremental: resultado verificado previamente reutilizado", os.path.basename(src_path))
+                continue
+        except Exception:
+            logger.debug("No se pudo reutilizar el estado incremental de %s", src_path, exc_info=True)
+        state_result = "completed"
+        src_crc = None
+        dst_crc = None
         try:
             src_crc = calculate_crc32(src_path)
             if src_crc is None:
@@ -376,6 +399,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                     stats["skipped"] += 1
                     totals["crc_conflicts"] += 1
                     stats["crc_conflicts"] += 1
+                    state_result = "conflict"
                     emit_event(db_path, "WARNING", "backup",
                                f"Conflicto de CRC32 en «{relative_path}» del catálogo «{relation['name']}»: ambos ficheros son válidos; requiere decisión del usuario.",
                                details=conflict)
@@ -427,7 +451,20 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
                         (src_path, dest_path, src_crc, os.path.getsize(src_path))
                     )
+            mark_file_state(
+                db_path, "backup", relation["id"], src_path, dest_path,
+                state=state_result, source_crc=src_crc,
+                destination_crc=(src_crc if state_result == "completed" else dst_crc),
+                detail=None if state_result == "completed" else "Conflicto entre origen y destino",
+                verified=(state_result == "completed"),
+            )
         except Exception as exc:
+            try:
+                mark_file_state(db_path, "backup", relation["id"], src_path, dest_path,
+                                state="error", source_crc=src_crc, destination_crc=dst_crc,
+                                detail=str(exc))
+            except Exception:
+                logger.debug("No se pudo guardar el estado de error de %s", src_path, exc_info=True)
             totals["errors"] += 1
             stats["errors"] += 1
             if "no supera la validación de formato" in str(exc):
@@ -451,6 +488,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             f"{stats['copied_missing_destination']} copiados por ausencia en destino, "
             f"{stats['copied_invalid_destination']} copiados por destino inválido, "
             f"{stats['skipped_existing_destination']} omitidos por existencia en destino, "
+            f"{stats.get('reused_previous_result', 0)} resultados incrementales reutilizados, "
             f"{stats['crc_conflicts']} conflictos CRC32 pendientes de decisión."
         )
         emit_event(db_path, "WARNING" if stats["errors"] else "INFO", "backup", message,
@@ -533,15 +571,45 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 rel = os.path.relpath(src, source)
                 dst = os.path.join(destination, rel) if destination else None
                 try:
-                    src_crc = calculate_crc32(src)
+                    size = os.path.getsize(src)
+                    src_crc = None
+                    cached_operation_result = False
+                    # Integrity and backup verification keep independent per-catalog
+                    # state. Reuse only recent results whose source and destination
+                    # signatures still match; otherwise recalculate the source CRC.
+                    if operation in {"integrity", "backup_verification"}:
+                        try:
+                            cached_operation_result = cache_is_valid(
+                                db_path, operation, relation["id"], src,
+                                dst if operation == "backup_verification" else "",
+                            )
+                            if cached_operation_result:
+                                with connect_db(db_path) as conn:
+                                    cached_row = conn.execute(
+                                        """SELECT source_crc, destination_crc
+                                           FROM operation_file_state
+                                           WHERE operation=? AND relation_id=? AND filepath=?
+                                             AND destination_path=?""",
+                                        (operation, relation["id"], src,
+                                         dst if operation == "backup_verification" else ""),
+                                    ).fetchone()
+                                src_crc = cached_row[0] if cached_row else None
+                                if operation == "backup_verification" and (
+                                    not cached_row or str(cached_row[1] or "").upper() != str(src_crc or "").upper()
+                                ):
+                                    cached_operation_result = False
+                        except Exception:
+                            cached_operation_result = False
+                    if not cached_operation_result:
+                        src_crc = calculate_crc32(src)
                     if not src_crc:
                         raise IOError("No se pudo calcular CRC32.")
-                    size = os.path.getsize(src)
                     result["processed"] += 1
                     if operation == "integrity":
-                        # Read every source file and calculate CRC32 as the integrity check.
-                        if not src_crc:
-                            raise IOError("No se pudo calcular CRC32 del archivo de origen.")
+                        mark_file_state(
+                            db_path, "integrity", relation["id"], src, "",
+                            state="completed", source_crc=src_crc, verified=True,
+                        )
                     elif operation == "crc":
                         if destination:
                             if not os.path.isfile(dst):
@@ -560,11 +628,25 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                             result["issues"].append({"catalog": relation["name"], "path": rel,
                                                      "issue": "missing_backup"})
                         else:
-                            dst_crc = calculate_crc32(dst)
+                            if cached_operation_result:
+                                dst_crc = src_crc
+                            else:
+                                dst_crc = calculate_crc32(dst)
                             if dst_crc != src_crc:
                                 result["issues"].append({"catalog": relation["name"], "path": rel,
                                                          "issue": "crc_mismatch", "source_crc": src_crc,
                                                          "destination_crc": dst_crc})
+                                mark_file_state(
+                                    db_path, "backup_verification", relation["id"], src, dst,
+                                    state="error", source_crc=src_crc, destination_crc=dst_crc,
+                                    detail="CRC32 distinto entre origen y destino",
+                                )
+                            else:
+                                mark_file_state(
+                                    db_path, "backup_verification", relation["id"], src, dst,
+                                    state="completed", source_crc=src_crc, destination_crc=dst_crc,
+                                    verified=True,
+                                )
                     elif operation == "duplicates":
                         grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
                 except (OSError, IOError) as exc:

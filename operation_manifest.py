@@ -1,0 +1,124 @@
+"""Persistent per-file operation state for resumable incremental processing."""
+import os
+import threading
+import time
+
+from database import connect_db
+
+DEFAULT_CACHE_TTL_SECONDS = 24 * 60 * 60
+_initialized_paths = set()
+_initialization_lock = threading.Lock()
+
+
+def ensure_operation_file_state_table(db_path):
+    """Create the persistent operation manifest once per database/process."""
+    normalized = os.path.abspath(db_path)
+    if normalized in _initialized_paths:
+        return
+    with _initialization_lock:
+        if normalized in _initialized_paths:
+            return
+        with connect_db(normalized) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS operation_file_state (
+                    operation TEXT NOT NULL,
+                    relation_id INTEGER NOT NULL DEFAULT 0,
+                    filepath TEXT NOT NULL,
+                    destination_path TEXT NOT NULL DEFAULT '',
+                    state TEXT NOT NULL,
+                    source_size INTEGER,
+                    source_mtime_ns INTEGER,
+                    destination_size INTEGER,
+                    destination_mtime_ns INTEGER,
+                    source_crc TEXT,
+                    destination_crc TEXT,
+                    detail TEXT,
+                    verified_at REAL,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (operation, relation_id, filepath, destination_path)
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_operation_file_state_state
+                ON operation_file_state(operation, relation_id, state)
+            """)
+        _initialized_paths.add(normalized)
+
+
+def _stat_signature(path):
+    if not path or not os.path.isfile(path):
+        return None, None
+    stat = os.stat(path)
+    return stat.st_size, getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000))
+
+
+def cache_is_valid(db_path, operation, relation_id, filepath, destination_path="",
+                   *, max_age_seconds=None):
+    """Reuse a recent completed result only while source/destination metadata match."""
+    ensure_operation_file_state_table(db_path)
+    try:
+        source_size, source_mtime_ns = _stat_signature(filepath)
+        if source_size is None:
+            return False
+        destination_size, destination_mtime_ns = _stat_signature(destination_path)
+        if destination_path and destination_size is None:
+            return False
+        with connect_db(db_path) as conn:
+            row = conn.execute("""
+                SELECT state, source_size, source_mtime_ns, destination_size,
+                       destination_mtime_ns, verified_at
+                FROM operation_file_state
+                WHERE operation=? AND relation_id=? AND filepath=? AND destination_path=?
+            """, (operation, int(relation_id or 0), filepath, destination_path or "")).fetchone()
+        if not row or row[0] != "completed" or row[5] is None:
+            return False
+        ttl = max_age_seconds
+        if ttl is None:
+            try:
+                ttl = max(0, int(os.getenv("DATASENTINEL_CACHE_TTL_SECONDS",
+                                           DEFAULT_CACHE_TTL_SECONDS)))
+            except (TypeError, ValueError):
+                ttl = DEFAULT_CACHE_TTL_SECONDS
+        if time.time() - float(row[5]) > ttl:
+            return False
+        return (row[1] == source_size and row[2] == source_mtime_ns
+                and row[3] == destination_size and row[4] == destination_mtime_ns)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def mark_file_state(db_path, operation, relation_id, filepath, destination_path="",
+                    *, state, source_crc=None, destination_crc=None, detail=None,
+                    verified=False):
+    """Persist one file's result after I/O has completed."""
+    ensure_operation_file_state_table(db_path)
+    try:
+        source_size, source_mtime_ns = _stat_signature(filepath)
+    except OSError:
+        source_size, source_mtime_ns = None, None
+    try:
+        destination_size, destination_mtime_ns = _stat_signature(destination_path)
+    except OSError:
+        destination_size, destination_mtime_ns = None, None
+    verified_at = time.time() if verified and state == "completed" else None
+    with connect_db(db_path) as conn:
+        conn.execute("""
+            INSERT INTO operation_file_state (
+                operation, relation_id, filepath, destination_path, state,
+                source_size, source_mtime_ns, destination_size, destination_mtime_ns,
+                source_crc, destination_crc, detail, verified_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(operation, relation_id, filepath, destination_path) DO UPDATE SET
+                state=excluded.state,
+                source_size=excluded.source_size,
+                source_mtime_ns=excluded.source_mtime_ns,
+                destination_size=excluded.destination_size,
+                destination_mtime_ns=excluded.destination_mtime_ns,
+                source_crc=COALESCE(excluded.source_crc, operation_file_state.source_crc),
+                destination_crc=COALESCE(excluded.destination_crc, operation_file_state.destination_crc),
+                detail=excluded.detail,
+                verified_at=excluded.verified_at,
+                updated_at=CURRENT_TIMESTAMP
+        """, (operation, int(relation_id or 0), filepath, destination_path or "", state,
+              source_size, source_mtime_ns, destination_size, destination_mtime_ns,
+              source_crc, destination_crc, detail, verified_at))

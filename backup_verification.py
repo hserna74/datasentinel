@@ -6,6 +6,7 @@ from datetime import datetime
 
 from backup import calculate_crc32
 from database import connect_db
+from operation_manifest import cache_is_valid, mark_file_state
 
 logger = logging.getLogger(__name__)
 verification_status = {
@@ -91,9 +92,36 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None):
             issue_status = None
             detail = None
             try:
+                # Verification has its own persistent state: a successful backup does not
+                # imply that its destination has been independently re-verified.
+                cached = False
+                if os.path.isfile(backup_path) and os.path.getsize(backup_path) == expected_size:
+                    try:
+                        cached = cache_is_valid(
+                            db_path, "backup_verification", 0, backup_path, ""
+                        )
+                        if cached:
+                            with connect_db(db_path) as conn:
+                                cached_row = conn.execute(
+                                    """SELECT source_crc, destination_crc
+                                       FROM operation_file_state
+                                       WHERE operation='backup_verification'
+                                         AND relation_id=0 AND filepath=? AND destination_path=''""",
+                                    (backup_path,),
+                                ).fetchone()
+                            cached = bool(
+                                cached_row
+                                and str(cached_row[0] or "").upper() == str(expected_crc or "").upper()
+                                and str(cached_row[1] or "").upper() == str(expected_crc or "").upper()
+                            )
+                    except Exception:
+                        logger.debug("No se pudo reutilizar la verificación de %s", backup_path, exc_info=True)
+                        cached = False
                 if not os.path.isfile(backup_path):
                     issue_status = "MISSING"
                     detail = "La copia no existe en la ruta registrada."
+                elif cached:
+                    actual_crc = str(expected_crc)
                 elif os.path.getsize(backup_path) != expected_size:
                     issue_status = "CRC_MISMATCH"
                     detail = "El tamaño actual no coincide con el tamaño del manifiesto."
@@ -106,6 +134,18 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None):
                     elif actual_crc.upper() != str(expected_crc).upper():
                         issue_status = "CRC_MISMATCH"
                         detail = "El CRC32 actual no coincide con el registrado."
+                if issue_status is None:
+                    mark_file_state(
+                        db_path, "backup_verification", 0, backup_path, "",
+                        state="completed", source_crc=str(expected_crc),
+                        destination_crc=actual_crc, verified=True,
+                    )
+                else:
+                    mark_file_state(
+                        db_path, "backup_verification", 0, backup_path, "",
+                        state="error", source_crc=str(expected_crc) if expected_crc is not None else None,
+                        destination_crc=actual_crc, detail=detail,
+                    )
                 if issue_status is None:
                     status["verified"] += 1
                 elif issue_status == "MISSING":
