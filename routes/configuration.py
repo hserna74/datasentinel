@@ -40,19 +40,36 @@ def register_configuration_routes(app, core):
             if is_read_only_mode():
                 # En solo lectura no se cambian los ajustes que afectan a los originales,
                 # pero sí se permite configurar las copias de seguridad (solo leen el origen).
-                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir']:
+                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours']:
                     if key in data:
                         value = str(data[key])
                         if key in ('backup_enabled', 'backup_after_scan') and value not in ('true', 'false'):
                             conn.close()
                             return jsonify({"result": "error", "message": "Valor de configuración de backup no válido"}), 400
+                        if key == 'integrity_validity_hours':
+                            try:
+                                hours = int(value)
+                                if not 1 <= hours <= 8760:
+                                    raise ValueError()
+                            except (TypeError, ValueError):
+                                conn.close()
+                                return jsonify({"result": "error", "message": "El periodo de validez debe estar entre 1 y 8760 horas."}), 400
                         c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, value))
                 conn.commit()
                 conn.close()
                 return jsonify({"result": "saved"})
-            for key in ['webhook_url', 'exclude_folders', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir']:
+            for key in ['webhook_url', 'exclude_folders', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours']:
                 if key in data:
-                    c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, str(data[key])))
+                    value = str(data[key])
+                    if key == 'integrity_validity_hours':
+                        try:
+                            hours = int(value)
+                            if not 1 <= hours <= 8760:
+                                raise ValueError()
+                        except (TypeError, ValueError):
+                            conn.close()
+                            return jsonify({"result": "error", "message": "El periodo de validez debe estar entre 1 y 8760 horas."}), 400
+                    c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, value))
             # Legacy interval settings are no longer accepted; weekly schedules live in /scheduler.
             c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
             conn.commit()
