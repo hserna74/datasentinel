@@ -31,6 +31,7 @@ COPY filesystem_backup.py .
 COPY notifications.py .
 COPY logging_setup.py .
 COPY email_notifications.py .
+COPY operation_manifest.py .
 COPY heif_support.py .
 COPY backup_verification.py .
 COPY templates/ ./templates/
