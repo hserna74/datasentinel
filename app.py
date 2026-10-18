@@ -428,19 +428,15 @@ def scan_photos(library="photos"):
     if corrupt_in_this_scan > 0 or missing_count > 0:
         send_webhook_notification(scan_id, corrupt_in_this_scan, missing_count, get_config)
 
-    # El escaneo de integridad termina aquí. Los backups se ejecutan
-    # únicamente mediante acción manual o tarea programada.
     end_time = datetime.now()
     duration_seconds = (end_time - start_time).total_seconds()
-    c.execute(
-        """UPDATE scans
-           SET end_time = ?, total_scanned = ?, corrupt_count = ?,
-               missing_count = ?, duration_seconds = ?, status = 'COMPLETADO'
-           WHERE id = ?""",
-        (end_time, scanned_count, corrupt_in_this_scan, missing_count, duration_seconds, scan_id),
+    history_conn = connect_db(DB_PATH)
+    history_conn.execute(
+        "UPDATE scans SET duration_seconds = ? WHERE id = ?",
+        (duration_seconds, scan_id),
     )
-    conn.commit()
-    conn.close()
+    history_conn.commit()
+    history_conn.close()
 
     current_status = {
         "is_running": False,
