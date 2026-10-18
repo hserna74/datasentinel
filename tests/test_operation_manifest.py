@@ -107,3 +107,28 @@ class OperationManifestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_integrity_cache_uses_configured_validity_window(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, "state.db")
+            source = os.path.join(temp, "source.bin")
+            with open(source, "wb") as stream:
+                stream.write(b"stable content")
+            mark_file_state(db, "integrity", 0, source, "",
+                            state="completed", source_crc="AABBCCDD", verified=True)
+            self.assertTrue(cache_is_valid(db, "integrity", 0, source, "",
+                                            max_age_seconds=3600))
+            self.assertFalse(cache_is_valid(db, "integrity", 0, source, "",
+                                             max_age_seconds=0))
+
+    def test_invalid_integrity_state_is_never_reused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, "state.db")
+            source = os.path.join(temp, "source.bin")
+            with open(source, "wb") as stream:
+                stream.write(b"bad content")
+            mark_file_state(db, "integrity", 0, source, "",
+                            state="invalid", source_crc="AABBCCDD", verified=True)
+            self.assertFalse(cache_is_valid(db, "integrity", 0, source, "",
+                                             max_age_seconds=86400))

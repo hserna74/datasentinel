@@ -158,6 +158,7 @@ def init_db():
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_after_scan', 'true')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
+    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('integrity_validity_hours', '8')")
     c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
 
     conn.commit()
@@ -249,9 +250,32 @@ def scan_photos(library="photos"):
         }
         return
 
+    # Inventory pass: register newly discovered paths without reading contents or CRC.
+    # Newly inserted records are PENDING and are validated in the loop below.
+    for discovered_path in files_to_scan:
+        if cancel_scan_flag.is_set():
+            break
+        try:
+            discovered_stat = os.stat(discovered_path)
+        except OSError:
+            continue
+        c.execute(
+            """INSERT OR IGNORE INTO photos
+               (filepath, status, error, mtime, size, last_scan_id, crc32)
+               VALUES (?, 'PENDING', 'Pendiente de primera validación', ?, ?, ?, NULL)""",
+            (discovered_path, discovered_stat.st_mtime, discovered_stat.st_size, scan_id),
+        )
+    conn.commit()
+
     current_status["total_estimated"] = len(files_to_scan)
-    logger.info("Archivos encontrados para comprobar: %s.", len(files_to_scan))
+    logger.info("Inventario completado: %s archivos encontrados para comprobar.", len(files_to_scan))
     current_status["step"] = "Verificando imágenes..."
+
+    try:
+        integrity_validity_hours = max(1, min(8760, int(get_config("integrity_validity_hours") or "8")))
+    except (TypeError, ValueError):
+        integrity_validity_hours = 8
+    integrity_cache_ttl_seconds = integrity_validity_hours * 60 * 60
 
     scanned_count = 0
     corrupt_in_this_scan = 0
@@ -281,7 +305,8 @@ def scan_photos(library="photos"):
         # A recent successful validation can be reused only when source metadata
         # is unchanged. Older entries are rechecked, including a fresh CRC.
         if row and row[2] == "OK" and previous_crc and cache_is_valid(
-                DB_PATH, "integrity", 0, full_path, ""):
+                DB_PATH, "integrity", 0, full_path, "",
+                max_age_seconds=integrity_cache_ttl_seconds):
             c.execute(
                 "UPDATE photos SET last_scan_id = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
                 (scan_id, full_path),
