@@ -156,7 +156,6 @@ def init_db():
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('exclude_folders', '@eaDir,#recycle,@tmp,_cuarentena')")
 
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
-    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_after_scan', 'true')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('integrity_validity_hours', '8')")
     c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
@@ -429,107 +428,19 @@ def scan_photos(library="photos"):
     if corrupt_in_this_scan > 0 or missing_count > 0:
         send_webhook_notification(scan_id, corrupt_in_this_scan, missing_count, get_config)
 
-    # ---> LLAMADA AL MÓDULO EXTERNO DE BACKUP <---
-    def update_backup_progress(progress):
-        global backup_status
-        previous = backup_status.copy()
-        backup_status = progress.copy()
-        processed = int(progress.get("processed", 0) or 0)
-        total = int(progress.get("total", 0) or 0)
-        if progress.get("is_running") and processed and (processed % 100 == 0 or processed == total):
-            logger.info("Progreso de copia de seguridad: %s/%s archivos (%.1f%%).", processed, total, progress.get("percent", 0))
-        if progress.get("errors", 0) > previous.get("errors", 0):
-            logger.warning("Se ha producido un error al copiar: %s", progress.get("current_file") or progress.get("step"))
-        if progress.get("step") != previous.get("step"):
-            if progress.get("step") == "Preparando copia de seguridad":
-                logger.info("Iniciando copia de seguridad de las fotos. Total: %s.", total)
-            elif progress.get("step") == "Backup finalizado":
-                logger.info("Copia de seguridad finalizada: copiadas=%s, idénticas=%s, errores=%s.", progress.get("copied", 0), progress.get("skipped", 0), progress.get("errors", 0))
-            elif progress.get("step") == "Backup cancelado por el usuario":
-                logger.warning("Copia de seguridad cancelada por el usuario.")
-            elif progress.get("step", "").startswith("Backup omitido"):
-                logger.warning("%s", progress.get("step"))
-            step = str(progress.get("step", ""))
-            if step == "Preparando copia de seguridad":
-                emit_event(DB_PATH, "INFO", "backup", "Copia de seguridad automática iniciada" if get_ui_language() == "es" else "Automatic backup started", task_id=scan_id, details={"total": total})
-            elif step == "Backup finalizado":
-                errors = int(progress.get("errors", 0) or 0)
-                emit_event(DB_PATH, "WARNING" if errors else "INFO", "backup", ("Copia de seguridad automática finalizada: {copied} copiadas, {skipped} omitidas, {errors} errores" if get_ui_language() == "es" else "Automatic backup finished: {copied} copied, {skipped} skipped, {errors} errors").format(copied=progress.get("copied", 0), skipped=progress.get("skipped", 0), errors=errors), task_id=scan_id, details={"copied": progress.get("copied", 0), "skipped": progress.get("skipped", 0), "errors": errors})
-            elif step == "Backup cancelado por el usuario":
-                emit_event(DB_PATH, "WARNING", "backup", "Copia de seguridad automática cancelada" if get_ui_language() == "es" else "Automatic backup cancelled", task_id=scan_id)
-            elif step.startswith("Backup omitido") or step in ("Backup deshabilitado", "Backup automático desactivado"):
-                emit_event(DB_PATH, "WARNING" if step.startswith("Backup omitido") else "INFO", "backup", ("Copia de seguridad omitida: " + step if get_ui_language() == "es" else "Backup skipped: " + step), task_id=scan_id)
-
-    if is_read_only_mode():
-        backup_status = {
-            "is_running": False, "step": "Backup omitido: modo solo lectura",
-            "current_file": "", "processed": 0, "total": 0,
-            "copied": 0, "skipped": 0, "errors": 0, "percent": 100
-        }
-
-    backup_run_started = datetime.now()
-    backup_conn = connect_db(DB_PATH)
-    backup_cursor = backup_conn.cursor()
-    backup_cursor.execute("INSERT INTO backup_runs (start_time, status) VALUES (?, 'RUNNING')", (backup_run_started,))
-    backup_run_id = backup_cursor.lastrowid
-    backup_conn.commit()
-    backup_conn.close()
-
-    try:
-            if library == "videos":
-                backup_status = {
-                    "is_running": False, "step": "Backup omitido: el backup de vídeos no está configurado",
-                    "current_file": "", "processed": 0, "total": 0,
-                    "copied": 0, "skipped": 0, "errors": 0, "percent": 100
-                }
-            else:
-                from filesystem_backup import list_filesystem_backup_relations, run_configured_filesystem_backups
-                if list_filesystem_backup_relations(DB_PATH):
-                    run_configured_filesystem_backups(DB_PATH, update_backup_progress, backup_cancel_flag)
-                else:
-                    run_photo_backup(DB_PATH, MEDIA_DIR, get_config, init_db, update_backup_progress, backup_cancel_flag)
-    except Exception as e:
-        logger.exception("Unexpected backup error for scan #%s", scan_id)
-        backup_status = {
-            "is_running": False,
-            "step": f"Error en backup: {e}",
-            "current_file": "",
-            "processed": 0,
-            "total": 0,
-            "copied": 0,
-            "skipped": 0,
-            "errors": 1,
-            "percent": 100
-        }
-    finally:
-        # El tiempo total termina cuando concluye también el backup.
-        end_time = datetime.now()
-        duration_seconds = (end_time - start_time).total_seconds()
-        backup_count = int(backup_status.get("copied", 0) or 0)
-        backup_errors = int(backup_status.get("errors", 0) or 0)
-        backup_step = str(backup_status.get("step", ""))
-        if backup_step == "Backup cancelado por el usuario":
-            backup_run_state = "CANCELLED"
-        elif backup_step == "Backup deshabilitado":
-            backup_run_state = "DISABLED"
-        elif backup_step.startswith("Backup omitido") or backup_step == "Backup automático desactivado":
-            backup_run_state = "SKIPPED"
-        elif backup_errors:
-            backup_run_state = "ERROR"
-        else:
-            backup_run_state = "COMPLETED"
-        history_conn = connect_db(DB_PATH)
-        history_conn.execute(
-            "UPDATE scans SET end_time = ?, backup_count = ?, duration_seconds = ? WHERE id = ?",
-            (end_time, backup_count, duration_seconds, scan_id)
-        )
-        history_conn.execute(
-            "UPDATE backup_runs SET end_time = ?, status = ?, copied_count = ?, skipped_count = ?, error_count = ?, detail = ? WHERE id = ?",
-            (end_time, backup_run_state, backup_count,
-             int(backup_status.get("skipped", 0) or 0), backup_errors, backup_step, backup_run_id)
-        )
-        history_conn.commit()
-        history_conn.close()
+    # El escaneo de integridad termina aquí. Los backups se ejecutan
+    # únicamente mediante acción manual o tarea programada.
+    end_time = datetime.now()
+    duration_seconds = (end_time - start_time).total_seconds()
+    c.execute(
+        """UPDATE scans
+           SET end_time = ?, total_scanned = ?, corrupt_count = ?,
+               missing_count = ?, duration_seconds = ?, status = 'COMPLETADO'
+           WHERE id = ?""",
+        (end_time, scanned_count, corrupt_in_this_scan, missing_count, duration_seconds, scan_id),
+    )
+    conn.commit()
+    conn.close()
 
     current_status = {
         "is_running": False,
@@ -541,24 +452,20 @@ def scan_photos(library="photos"):
     }
 
     logger.info(
-        "Scan #%s completed: scanned=%s corrupt=%s missing=%s backup_copied=%s backup_errors=%s duration_seconds=%.1f",
-        scan_id, scanned_count, corrupt_in_this_scan, missing_count, backup_count, backup_errors, duration_seconds
+        "Scan #%s completed: scanned=%s corrupt=%s missing=%s duration_seconds=%.1f",
+        scan_id, scanned_count, corrupt_in_this_scan, missing_count, duration_seconds
     )
     email_body = (
         f"Escaneo #{scan_id}: COMPLETADO\n"
         f"Archivos revisados: {scanned_count}\n"
         f"Archivos corruptos: {corrupt_in_this_scan}\n"
         f"Archivos desaparecidos pendientes: {missing_count}\n"
-        f"Backup: {backup_run_state}\n"
-        f"Archivos copiados: {backup_count}\n"
-        f"Archivos omitidos: {int(backup_status.get('skipped', 0) or 0)}\n"
-        f"Errores de backup: {backup_errors}\n"
-        f"Duración total: {duration_seconds:.1f} segundos"
+        f"Duración: {duration_seconds:.1f} segundos"
     )
     send_email_notification(
-        f"Synology Photo Checker — resumen del escaneo #{scan_id}",
+        f"DataSentinel — resumen del escaneo #{scan_id}",
         email_body,
-        has_issues=bool(corrupt_in_this_scan or missing_count or backup_errors or backup_run_state == "ERROR"),
+        has_issues=bool(corrupt_in_this_scan or missing_count),
     )
 
 # Inicializar la base de datos y las tablas de verificación antes de registrar rutas.
