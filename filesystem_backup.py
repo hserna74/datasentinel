@@ -606,10 +606,39 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                         raise IOError("No se pudo calcular CRC32.")
                     result["processed"] += 1
                     if operation == "integrity":
-                        mark_file_state(
-                            db_path, "integrity", relation["id"], src, "",
-                            state="completed", source_crc=src_crc, verified=True,
-                        )
+                        # PDFs need a structural read check in addition to CRC32.
+                        # Other file types retain their current integrity behaviour.
+                        if os.path.splitext(src)[1].lower() == ".pdf":
+                            validation, detail = _semantic_validation(src, db_path)
+                            if validation == "INVALID":
+                                result["errors"] += 1
+                                result["issues"].append({
+                                    "catalog": relation["name"], "path": rel,
+                                    "issue": "invalid_pdf", "error": detail,
+                                })
+                                mark_file_state(
+                                    db_path, "integrity", relation["id"], src, "",
+                                    state="invalid", source_crc=src_crc, detail=detail,
+                                )
+                            elif validation == "UNVALIDATED":
+                                result["issues"].append({
+                                    "catalog": relation["name"], "path": rel,
+                                    "issue": "unvalidated_pdf", "error": detail,
+                                })
+                                mark_file_state(
+                                    db_path, "integrity", relation["id"], src, "",
+                                    state="unvalidated", source_crc=src_crc, detail=detail,
+                                )
+                            else:
+                                mark_file_state(
+                                    db_path, "integrity", relation["id"], src, "",
+                                    state="completed", source_crc=src_crc, verified=True,
+                                )
+                        else:
+                            mark_file_state(
+                                db_path, "integrity", relation["id"], src, "",
+                                state="completed", source_crc=src_crc, verified=True,
+                            )
                     elif operation == "crc":
                         if destination:
                             if not os.path.isfile(dst):
