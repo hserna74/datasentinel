@@ -571,15 +571,45 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 rel = os.path.relpath(src, source)
                 dst = os.path.join(destination, rel) if destination else None
                 try:
-                    src_crc = calculate_crc32(src)
+                    size = os.path.getsize(src)
+                    src_crc = None
+                    cached_operation_result = False
+                    # Integrity and backup verification keep independent per-catalog
+                    # state. Reuse only recent results whose source and destination
+                    # signatures still match; otherwise recalculate the source CRC.
+                    if operation in {"integrity", "backup_verification"}:
+                        try:
+                            cached_operation_result = cache_is_valid(
+                                db_path, operation, relation["id"], src,
+                                dst if operation == "backup_verification" else "",
+                            )
+                            if cached_operation_result:
+                                with connect_db(db_path) as conn:
+                                    cached_row = conn.execute(
+                                        """SELECT source_crc, destination_crc
+                                           FROM operation_file_state
+                                           WHERE operation=? AND relation_id=? AND filepath=?
+                                             AND destination_path=?""",
+                                        (operation, relation["id"], src,
+                                         dst if operation == "backup_verification" else ""),
+                                    ).fetchone()
+                                src_crc = cached_row[0] if cached_row else None
+                                if operation == "backup_verification" and (
+                                    not cached_row or str(cached_row[1] or "").upper() != str(src_crc or "").upper()
+                                ):
+                                    cached_operation_result = False
+                        except Exception:
+                            cached_operation_result = False
+                    if not cached_operation_result:
+                        src_crc = calculate_crc32(src)
                     if not src_crc:
                         raise IOError("No se pudo calcular CRC32.")
-                    size = os.path.getsize(src)
                     result["processed"] += 1
                     if operation == "integrity":
-                        # Read every source file and calculate CRC32 as the integrity check.
-                        if not src_crc:
-                            raise IOError("No se pudo calcular CRC32 del archivo de origen.")
+                        mark_file_state(
+                            db_path, "integrity", relation["id"], src, "",
+                            state="completed", source_crc=src_crc, verified=True,
+                        )
                     elif operation == "crc":
                         if destination:
                             if not os.path.isfile(dst):
@@ -598,11 +628,25 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                             result["issues"].append({"catalog": relation["name"], "path": rel,
                                                      "issue": "missing_backup"})
                         else:
-                            dst_crc = calculate_crc32(dst)
+                            if cached_operation_result:
+                                dst_crc = src_crc
+                            else:
+                                dst_crc = calculate_crc32(dst)
                             if dst_crc != src_crc:
                                 result["issues"].append({"catalog": relation["name"], "path": rel,
                                                          "issue": "crc_mismatch", "source_crc": src_crc,
                                                          "destination_crc": dst_crc})
+                                mark_file_state(
+                                    db_path, "backup_verification", relation["id"], src, dst,
+                                    state="error", source_crc=src_crc, destination_crc=dst_crc,
+                                    detail="CRC32 distinto entre origen y destino",
+                                )
+                            else:
+                                mark_file_state(
+                                    db_path, "backup_verification", relation["id"], src, dst,
+                                    state="completed", source_crc=src_crc, destination_crc=dst_crc,
+                                    verified=True,
+                                )
                     elif operation == "duplicates":
                         grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
                 except (OSError, IOError) as exc:
