@@ -7,7 +7,8 @@ from datetime import datetime
 
 from backup import calculate_crc32
 from database import connect_db
-from operation_manifest import cache_is_valid, mark_file_state
+from operation_manifest import cache_is_valid, ensure_operation_file_state_table, mark_file_state
+from events import emit_event
 
 logger = logging.getLogger(__name__)
 
@@ -517,6 +518,76 @@ def _configured_excluded_folders(db_path):
     }
 
 
+def reconcile_catalog_file_registry(db_path):
+    """Register newly discovered source files without overwriting existing verification state."""
+    ensure_filesystem_backup_table(db_path)
+    ensure_operation_file_state_table(db_path)
+    excluded_folders = _configured_excluded_folders(db_path)
+    relations = list_filesystem_backup_relations(db_path, enabled_only=True)
+    discovered = inserted = 0
+    with connect_db(db_path) as conn:
+        for relation in relations:
+            source = relation["source_path"]
+            if not os.path.isdir(source):
+                logger.warning("No se puede reconciliar el catálogo '%s': origen no accesible: %s",
+                               relation["name"], source)
+                continue
+            for root, dirs, files in os.walk(source):
+                dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
+                for filename in sorted(files):
+                    filepath = os.path.join(root, filename)
+                    try:
+                        stat = os.stat(filepath)
+                    except OSError:
+                        continue
+                    discovered += 1
+                    cursor = conn.execute(
+                        """INSERT OR IGNORE INTO operation_file_state
+                           (operation, relation_id, filepath, destination_path, state,
+                            source_size, source_mtime_ns)
+                           VALUES ('integrity', ?, ?, '', 'pending', ?, ?)""",
+                        (relation["id"], filepath, stat.st_size,
+                         getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000))),
+                    )
+                    inserted += max(0, cursor.rowcount)
+    already_registered = max(0, discovered - inserted)
+    summary = {
+        "catalogs": [relation["name"] for relation in relations],
+        "discovered": discovered,
+        "already_registered": already_registered,
+        "inserted": inserted,
+    }
+    message = (
+        "Actualización del catálogo de ficheros completada: "
+        f"{discovered} presentes en origen, {already_registered} ya registrados "
+        f"y {inserted} nuevos añadidos a la base de datos."
+    )
+    logger.info(message)
+    emit_event(
+        db_path,
+        "INFO",
+        "catalog",
+        message,
+        details=summary,
+    )
+    return {"discovered": discovered, "already_registered": already_registered,
+            "inserted": inserted}
+
+
+def _integrity_cache_ttl_seconds(db_path):
+    """Use the configured integrity validity window, with a safe default."""
+    try:
+        with connect_db(db_path) as conn:
+            row = conn.execute(
+                "SELECT value FROM config WHERE key = 'integrity_validity_hours'"
+            ).fetchone()
+        hours = int(row[0]) if row and row[0] else 8
+        hours = max(1, min(8760, hours))
+    except Exception:
+        hours = 8
+    return hours * 60 * 60
+
+
 def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, progress_callback=None):
     """Run a selected operation against currently configured logical catalogs."""
     from collections import defaultdict
@@ -543,16 +614,10 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
               "processed": 0, "errors": 0, "issues": [], "groups": []}
     grouped = defaultdict(list)
     excluded_folders = _configured_excluded_folders(db_path)
-    total = 0
-    # Count only files that will actually be checked; excluded folders must
-    # be pruned in both passes so progress uses the same scope as the scan.
-    for relation in relations:
-        source = relation["source_path"]
-        if os.path.isdir(source):
-            for root, dirs, files in os.walk(source):
-                dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
-                total += len(files)
-    processed = 0
+    if operation == "integrity":
+        reconcile_catalog_file_registry(db_path)
+
+    catalog_files = []
     for relation in relations:
         source = relation["source_path"]
         if not os.path.isdir(source):
@@ -564,135 +629,174 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
         for root, dirs, files in os.walk(source):
             dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
             for filename in sorted(files):
-                if cancel_event is not None and cancel_event.is_set():
-                    result["cancelled"] = True
-                    return result
                 src = os.path.join(root, filename)
                 rel = os.path.relpath(src, source)
                 dst = os.path.join(destination, rel) if destination else None
+                catalog_files.append((relation, src, filename, rel, dst))
+
+    catalog_total = len(catalog_files)
+    integrity_ttl = _integrity_cache_ttl_seconds(db_path) if operation == "integrity" else None
+    files_to_process = []
+    for item in catalog_files:
+        relation, src, filename, rel, dst = item
+        needs_check = True
+        if operation == "integrity":
+            needs_check = not cache_is_valid(
+                db_path, "integrity", relation["id"], src, "",
+                max_age_seconds=integrity_ttl,
+            )
+            if os.path.splitext(src)[1].lower() == ".pdf":
+                needs_check = True
+        if needs_check:
+            files_to_process.append(item)
+
+    total = len(files_to_process)
+    result["catalog_total"] = catalog_total
+    result["pending_total"] = total
+    logger.info("Operación %s: catálogo=%s archivos; requieren comprobación=%s.",
+                operation, catalog_total, total)
+    if progress_callback:
+        progress_callback({
+            "progress": 0 if total else 100,
+            "message": f"Catálogo: {catalog_total} archivos; requieren comprobación: {total}",
+            "catalog_total": catalog_total,
+            "pending_total": total,
+        })
+
+    processed = 0
+    for relation, src, filename, rel, dst in files_to_process:
+        if cancel_event is not None and cancel_event.is_set():
+            result["cancelled"] = True
+            return result
+        try:
+            size = os.path.getsize(src)
+            src_crc = None
+            cached_operation_result = False
+            # Integrity and backup verification keep independent per-catalog
+            # state. Reuse only recent results whose source and destination
+            # signatures still match; otherwise recalculate the source CRC.
+            if operation in {"integrity", "backup_verification"}:
                 try:
-                    size = os.path.getsize(src)
-                    src_crc = None
-                    cached_operation_result = False
-                    # Integrity and backup verification keep independent per-catalog
-                    # state. Reuse only recent results whose source and destination
-                    # signatures still match; otherwise recalculate the source CRC.
-                    if operation in {"integrity", "backup_verification"}:
-                        try:
-                            cached_operation_result = cache_is_valid(
-                                db_path, operation, relation["id"], src,
-                                dst if operation == "backup_verification" else "",
-                            )
-                            # A prior integrity result predates the PDF structural check.
-                            # Until validator-versioning is persisted, always revalidate PDFs
-                            # so an old CRC-only cache entry cannot bypass the new check.
-                            if operation == "integrity" and os.path.splitext(src)[1].lower() == ".pdf":
-                                cached_operation_result = False
-                            if cached_operation_result:
-                                with connect_db(db_path) as conn:
-                                    cached_row = conn.execute(
-                                        """SELECT source_crc, destination_crc
-                                           FROM operation_file_state
-                                           WHERE operation=? AND relation_id=? AND filepath=?
-                                             AND destination_path=?""",
-                                        (operation, relation["id"], src,
-                                         dst if operation == "backup_verification" else ""),
-                                    ).fetchone()
-                                src_crc = cached_row[0] if cached_row else None
-                                if operation == "backup_verification" and (
-                                    not cached_row or str(cached_row[1] or "").upper() != str(src_crc or "").upper()
-                                ):
-                                    cached_operation_result = False
-                        except Exception:
+                    cached_operation_result = cache_is_valid(
+                        db_path, operation, relation["id"], src,
+                        dst if operation == "backup_verification" else "",
+                        max_age_seconds=integrity_ttl if operation == "integrity" else None,
+                    )
+                    # A prior integrity result predates the PDF structural check.
+                    # Until validator-versioning is persisted, always revalidate PDFs
+                    # so an old CRC-only cache entry cannot bypass the new check.
+                    if operation == "integrity" and os.path.splitext(src)[1].lower() == ".pdf":
+                        cached_operation_result = False
+                    if cached_operation_result:
+                        with connect_db(db_path) as conn:
+                            cached_row = conn.execute(
+                                """SELECT source_crc, destination_crc
+                                   FROM operation_file_state
+                                   WHERE operation=? AND relation_id=? AND filepath=?
+                                     AND destination_path=?""",
+                                (operation, relation["id"], src,
+                                 dst if operation == "backup_verification" else ""),
+                            ).fetchone()
+                        src_crc = cached_row[0] if cached_row else None
+                        if operation == "backup_verification" and (
+                            not cached_row or str(cached_row[1] or "").upper() != str(src_crc or "").upper()
+                        ):
                             cached_operation_result = False
-                    if not cached_operation_result:
-                        src_crc = calculate_crc32(src)
-                    if not src_crc:
-                        raise IOError("No se pudo calcular CRC32.")
-                    result["processed"] += 1
-                    if operation == "integrity":
-                        # PDFs need a structural read check in addition to CRC32.
-                        # Other file types retain their current integrity behaviour.
-                        if os.path.splitext(src)[1].lower() == ".pdf":
-                            validation, detail = _semantic_validation(src, db_path)
-                            if validation == "INVALID":
-                                result["errors"] += 1
-                                result["issues"].append({
-                                    "catalog": relation["name"], "path": rel,
-                                    "issue": "invalid_pdf", "error": detail,
-                                })
-                                mark_file_state(
-                                    db_path, "integrity", relation["id"], src, "",
-                                    state="invalid", source_crc=src_crc, detail=detail,
-                                )
-                            elif validation == "UNVALIDATED":
-                                result["issues"].append({
-                                    "catalog": relation["name"], "path": rel,
-                                    "issue": "unvalidated_pdf", "error": detail,
-                                })
-                                mark_file_state(
-                                    db_path, "integrity", relation["id"], src, "",
-                                    state="unvalidated", source_crc=src_crc, detail=detail,
-                                )
-                            else:
-                                mark_file_state(
-                                    db_path, "integrity", relation["id"], src, "",
-                                    state="completed", source_crc=src_crc, verified=True,
-                                )
-                        else:
-                            mark_file_state(
-                                db_path, "integrity", relation["id"], src, "",
-                                state="completed", source_crc=src_crc, verified=True,
-                            )
-                    elif operation == "crc":
-                        if destination:
-                            if not os.path.isfile(dst):
-                                result["issues"].append({"catalog": relation["name"], "path": rel,
-                                                         "issue": "missing_destination"})
-                            else:
-                                dst_crc = calculate_crc32(dst)
-                                if dst_crc != src_crc:
-                                    result["issues"].append({"catalog": relation["name"], "path": rel,
-                                                             "issue": "crc_mismatch", "source_crc": src_crc,
-                                                             "destination_crc": dst_crc})
-                        else:
-                            grouped[(src_crc, size)].append({"catalog": relation["name"], "path": rel})
-                    elif operation == "backup_verification":
-                        if not os.path.isfile(dst):
+                except Exception:
+                    cached_operation_result = False
+            if not cached_operation_result:
+                src_crc = calculate_crc32(src)
+            if not src_crc:
+                raise IOError("No se pudo calcular CRC32.")
+            result["processed"] += 1
+            if operation == "integrity":
+                # PDFs need a structural read check in addition to CRC32.
+                # Other file types retain their current integrity behaviour.
+                if os.path.splitext(src)[1].lower() == ".pdf":
+                    validation, detail = _semantic_validation(src, db_path)
+                    if validation == "INVALID":
+                        result["errors"] += 1
+                        result["issues"].append({
+                            "catalog": relation["name"], "path": rel,
+                            "issue": "invalid_pdf", "error": detail,
+                        })
+                        mark_file_state(
+                            db_path, "integrity", relation["id"], src, "",
+                            state="invalid", source_crc=src_crc, detail=detail,
+                        )
+                    elif validation == "UNVALIDATED":
+                        result["issues"].append({
+                            "catalog": relation["name"], "path": rel,
+                            "issue": "unvalidated_pdf", "error": detail,
+                        })
+                        mark_file_state(
+                            db_path, "integrity", relation["id"], src, "",
+                            state="unvalidated", source_crc=src_crc, detail=detail,
+                        )
+                    else:
+                        mark_file_state(
+                            db_path, "integrity", relation["id"], src, "",
+                            state="completed", source_crc=src_crc, verified=True,
+                        )
+                else:
+                    mark_file_state(
+                        db_path, "integrity", relation["id"], src, "",
+                        state="completed", source_crc=src_crc, verified=True,
+                    )
+            elif operation == "crc":
+                if destination:
+                    if not os.path.isfile(dst):
+                        result["issues"].append({"catalog": relation["name"], "path": rel,
+                                                 "issue": "missing_destination"})
+                    else:
+                        dst_crc = calculate_crc32(dst)
+                        if dst_crc != src_crc:
                             result["issues"].append({"catalog": relation["name"], "path": rel,
-                                                     "issue": "missing_backup"})
-                        else:
-                            if cached_operation_result:
-                                dst_crc = src_crc
-                            else:
-                                dst_crc = calculate_crc32(dst)
-                            if dst_crc != src_crc:
-                                result["issues"].append({"catalog": relation["name"], "path": rel,
-                                                         "issue": "crc_mismatch", "source_crc": src_crc,
-                                                         "destination_crc": dst_crc})
-                                mark_file_state(
-                                    db_path, "backup_verification", relation["id"], src, dst,
-                                    state="error", source_crc=src_crc, destination_crc=dst_crc,
-                                    detail="CRC32 distinto entre origen y destino",
-                                )
-                            else:
-                                mark_file_state(
-                                    db_path, "backup_verification", relation["id"], src, dst,
-                                    state="completed", source_crc=src_crc, destination_crc=dst_crc,
-                                    verified=True,
-                                )
-                    elif operation == "duplicates":
-                        grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
-                except (OSError, IOError) as exc:
-                    result["errors"] += 1
-                    result["issues"].append({"catalog": relation["name"], "path": rel, "error": str(exc)})
-                processed += 1
-                if progress_callback:
-                    percent = round(processed / max(1, total) * 100)
-                    progress_callback({
-                        "progress": min(99, percent),
-                        "message": f"{relation['name']}: {filename} ({processed}/{total})",
-                    })
+                                                     "issue": "crc_mismatch", "source_crc": src_crc,
+                                                     "destination_crc": dst_crc})
+                else:
+                    grouped[(src_crc, size)].append({"catalog": relation["name"], "path": rel})
+            elif operation == "backup_verification":
+                if not os.path.isfile(dst):
+                    result["issues"].append({"catalog": relation["name"], "path": rel,
+                                             "issue": "missing_backup"})
+                else:
+                    if cached_operation_result:
+                        dst_crc = src_crc
+                    else:
+                        dst_crc = calculate_crc32(dst)
+                    if dst_crc != src_crc:
+                        result["issues"].append({"catalog": relation["name"], "path": rel,
+                                                 "issue": "crc_mismatch", "source_crc": src_crc,
+                                                 "destination_crc": dst_crc})
+                        mark_file_state(
+                            db_path, "backup_verification", relation["id"], src, dst,
+                            state="error", source_crc=src_crc, destination_crc=dst_crc,
+                            detail="CRC32 distinto entre origen y destino",
+                        )
+                    else:
+                        mark_file_state(
+                            db_path, "backup_verification", relation["id"], src, dst,
+                            state="completed", source_crc=src_crc, destination_crc=dst_crc,
+                            verified=True,
+                        )
+            elif operation == "duplicates":
+                grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
+        except (OSError, IOError) as exc:
+            result["errors"] += 1
+            result["issues"].append({"catalog": relation["name"], "path": rel, "error": str(exc)})
+        processed += 1
+        if progress_callback:
+            percent = round(processed / max(1, total) * 100)
+            progress_callback({
+                "progress": min(99, percent) if total else 100,
+                "message": (
+                    f"{relation['name']}: {filename} ({processed}/{total} pendientes; "
+                    f"catálogo: {catalog_total})"
+                ),
+                "catalog_total": catalog_total,
+                "pending_total": total,
+            })
     if operation in {"duplicates", "crc"}:
         result["groups"] = [
             {"crc32": crc, "size": size, "files": items}
