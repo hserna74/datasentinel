@@ -583,6 +583,11 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                                 db_path, operation, relation["id"], src,
                                 dst if operation == "backup_verification" else "",
                             )
+                            # A prior integrity result predates the PDF structural check.
+                            # Until validator-versioning is persisted, always revalidate PDFs
+                            # so an old CRC-only cache entry cannot bypass the new check.
+                            if operation == "integrity" and os.path.splitext(src)[1].lower() == ".pdf":
+                                cached_operation_result = False
                             if cached_operation_result:
                                 with connect_db(db_path) as conn:
                                     cached_row = conn.execute(
