@@ -7,6 +7,7 @@ from datetime import datetime
 
 from backup import calculate_crc32
 from database import connect_db
+from operation_manifest import cache_is_valid, mark_file_state
 
 logger = logging.getLogger(__name__)
 
@@ -332,6 +333,23 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             report(False, "Backup cancelado por el usuario", os.path.basename(src_path))
             totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
             return totals
+        # Reuse a recent verified result only when both source and destination
+        # metadata still match. Expired/uncertain entries fall through to full CRC checks.
+        try:
+            if cache_is_valid(db_path, "backup", relation["id"], src_path, dest_path):
+                totals["skipped"] += 1
+                stats["skipped"] += 1
+                totals["skipped_existing_destination"] += 1
+                stats["skipped_existing_destination"] += 1
+                totals["processed"] += 1
+                stats["processed"] += 1
+                report(True, "Backup incremental: archivo verificado previamente", os.path.basename(src_path))
+                continue
+        except Exception:
+            logger.debug("No se pudo reutilizar el estado incremental de %s", src_path, exc_info=True)
+        state_result = "completed"
+        src_crc = None
+        dst_crc = None
         try:
             src_crc = calculate_crc32(src_path)
             if src_crc is None:
@@ -376,6 +394,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                     stats["skipped"] += 1
                     totals["crc_conflicts"] += 1
                     stats["crc_conflicts"] += 1
+                    state_result = "conflict"
                     emit_event(db_path, "WARNING", "backup",
                                f"Conflicto de CRC32 en «{relative_path}» del catálogo «{relation['name']}»: ambos ficheros son válidos; requiere decisión del usuario.",
                                details=conflict)
@@ -427,7 +446,20 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
                         (src_path, dest_path, src_crc, os.path.getsize(src_path))
                     )
+            mark_file_state(
+                db_path, "backup", relation["id"], src_path, dest_path,
+                state=state_result, source_crc=src_crc,
+                destination_crc=(src_crc if state_result == "completed" else dst_crc),
+                detail=None if state_result == "completed" else "Conflicto entre origen y destino",
+                verified=(state_result == "completed"),
+            )
         except Exception as exc:
+            try:
+                mark_file_state(db_path, "backup", relation["id"], src_path, dest_path,
+                                state="error", source_crc=src_crc, destination_crc=dst_crc,
+                                detail=str(exc))
+            except Exception:
+                logger.debug("No se pudo guardar el estado de error de %s", src_path, exc_info=True)
             totals["errors"] += 1
             stats["errors"] += 1
             if "no supera la validación de formato" in str(exc):
