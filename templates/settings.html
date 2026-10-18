@@ -16,6 +16,14 @@
             </div>
             </section>
             <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
+            <h3>{% if ui_language == 'en' %}Integrity validation{% else %}Validación de integridad{% endif %}</h3>
+            <div class="form-group">
+                <label for="cfg-integrity-validity-hours">{% if ui_language == 'en' %}Integrity result validity (hours){% else %}Tiempo de validez de la integridad (horas){% endif %}</label>
+                <input type="number" id="cfg-integrity-validity-hours" min="1" max="8760" step="1" value="8">
+                <small style="color:var(--muted);">{% if ui_language == 'en' %}Unchanged files are not re-read until this period expires. New or changed files are checked immediately. Range: 1–8760 hours.{% else %}Los archivos sin cambios no se vuelven a leer hasta que venza este plazo. Los archivos nuevos o modificados se comprueban inmediatamente. Rango: 1–8760 horas.{% endif %}</small>
+            </div>
+            </section>
+            <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
             <h3>{% if ui_language == 'en' %}Backup configuration{% else %}Configuración de copias de seguridad{% endif %}</h3>
             <div class="form-group">
                 <label><input type="checkbox" id="cfg-backup-enabled"> {% if ui_language == 'en' %}Enable backups{% else %}Habilitar copias de seguridad{% endif %}</label>
