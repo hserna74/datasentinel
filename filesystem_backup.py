@@ -566,6 +566,7 @@ def reconcile_catalog_file_registry(db_path):
     ensure_filesystem_backup_table(db_path)
     ensure_operation_file_state_table(db_path)
     excluded_folders = _configured_excluded_folders(db_path)
+    excluded_extensions = _configured_excluded_extensions(db_path)
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
     discovered = inserted = 0
     with connect_db(db_path) as conn:
