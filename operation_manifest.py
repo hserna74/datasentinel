@@ -6,7 +6,26 @@ import time
 from database import connect_db
 
 DEFAULT_CACHE_TTL_SECONDS = 24 * 60 * 60
+# Backup cache entries are reused for a week by default. When the TTL expires,
+# the next run performs a full CRC check and refreshes the verified timestamp.
+DEFAULT_BACKUP_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
 _initialized_paths = set()
+
+
+def backup_cache_ttl_seconds():
+    """Return the configurable cache window for incremental backups.
+
+    Cached results compare source and destination size/mtime metadata rather than
+    rereading file contents. A weekly expiry bounds that optimization; set the
+    environment variable to 0 to force full CRC checks on every backup run.
+    """
+    raw = os.getenv("DATASENTINEL_BACKUP_CACHE_TTL_SECONDS")
+    if raw is None:
+        return DEFAULT_BACKUP_CACHE_TTL_SECONDS
+    try:
+        return max(0, min(365 * 24 * 60 * 60, int(raw)))
+    except (TypeError, ValueError):
+        return DEFAULT_BACKUP_CACHE_TTL_SECONDS
 _initialization_lock = threading.Lock()
 
 
