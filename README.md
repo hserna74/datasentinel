@@ -217,7 +217,25 @@ Do not assume that an environment variable is supported merely because it appear
 
 ## 📧 Optional Email Notifications
 
-SMTP email notifications are not documented as a supported feature until their implementation has been verified and tested.
+DataSentinel can email a summary after an integrity scan. Email delivery is disabled by default and is configured through Docker environment variables:
+
+| Variable | Purpose | Example |
+|---|---|---|
+| `EMAIL_NOTIFICATIONS` | Master switch for email delivery | `"true"` |
+| `EMAIL_ONLY_ON_ISSUES` | Send only when corrupt or missing files are reported | `"true"` |
+| `SMTP_HOST` | SMTP server hostname | `smtp.example.com` |
+| `SMTP_PORT` | SMTP port; port 465 uses implicit TLS | `587` |
+| `SMTP_USE_TLS` | Use STARTTLS for ports other than 465 | `"true"` |
+| `SMTP_USERNAME` | Optional SMTP login name | `alerts@example.com` |
+| `SMTP_PASSWORD` | SMTP password or app password | Set through your deployment secret mechanism |
+| `SMTP_FROM` | Sender address (defaults to `SMTP_USERNAME`) | `alerts@example.com` |
+| `SMTP_TO` | Comma-separated recipient addresses | `owner@example.com` |
+
+Add these variables to the service's `environment` section in `docker-compose.yml`, then recreate the container so the new values take effect. Do not commit real SMTP credentials to source control.
+
+On the Settings page, use **Send test email** to check delivery. The test button bypasses the issue-only filter but does not bypass the master `EMAIL_NOTIFICATIONS` switch. A failed delivery returns a generic message; consult the application logs for diagnostic details. SMTP failures do not stop integrity scans or backups.
+
+Email summaries are currently sent when an integrity scan finishes. Backup and backup-verification email summaries are not implied by this setting.
 
 If a future release supports email notifications, its documentation should specify the exact environment variable names, authentication requirements, TLS settings, and failure behavior.
 
