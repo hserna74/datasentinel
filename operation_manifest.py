@@ -10,6 +10,7 @@ DEFAULT_CACHE_TTL_SECONDS = 24 * 60 * 60
 # the next run performs a full CRC check and refreshes the verified timestamp.
 DEFAULT_BACKUP_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
 _initialized_paths = set()
+_initialization_lock = threading.Lock()
 
 
 def backup_cache_ttl_seconds():
@@ -26,7 +27,6 @@ def backup_cache_ttl_seconds():
         return max(0, min(365 * 24 * 60 * 60, int(raw)))
     except (TypeError, ValueError):
         return DEFAULT_BACKUP_CACHE_TTL_SECONDS
-_initialization_lock = threading.Lock()
 
 
 def ensure_operation_file_state_table(db_path):
