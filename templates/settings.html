@@ -14,6 +14,11 @@
                 <label>{% if ui_language == 'en' %}Excluded folders (comma-separated):{% else %}Carpetas excluidas (separadas por comas):{% endif %}</label>
                 <input type="text" id="cfg-exclude" value="@eaDir,#recycle,@tmp,_cuarentena">
             </div>
+            <div class="form-group">
+                <label for="cfg-exclude-file-extensions">{% if ui_language == 'en' %}Globally excluded file extensions (comma-separated):{% else %}Extensiones de archivo excluidas globalmente (separadas por comas):{% endif %}</label>
+                <input type="text" id="cfg-exclude-file-extensions" placeholder=".xmp, .modd">
+                <small style="color:var(--muted);">{% if ui_language == 'en' %}Optional. Applies to catalog integrity/CRC checks, registry discovery and backups. Leave empty to include every extension. A leading dot is optional.{% else %}Opcional. Se aplica a la comprobación de integridad/CRC, al descubrimiento del catálogo y a las copias de seguridad. Déjalo vacío para incluir todas las extensiones. El punto inicial es opcional.{% endif %}</small>
+            </div>
             </section>
             <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
             <h3>{% if ui_language == 'en' %}Integrity validation{% else %}Validación de integridad{% endif %}</h3>

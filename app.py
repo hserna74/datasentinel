@@ -154,6 +154,7 @@ def init_db():
     # Valores por defecto de configuración
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('webhook_url', '')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('exclude_folders', '@eaDir,#recycle,@tmp,_cuarentena')")
+    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('exclude_file_extensions', '')")
 
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
@@ -212,6 +213,11 @@ def scan_photos(library="photos"):
     }
 
     exclude_list = [f.strip() for f in get_config('exclude_folders').split(',') if f.strip()]
+    excluded_file_extensions = {
+        (value.strip().lower() if value.strip().startswith('.') else '.' + value.strip().lower())
+        for value in get_config('exclude_file_extensions').replace(';', ',').split(',')
+        if value.strip()
+    }
     image_extensions = ('.jpg', '.jpeg', '.png', '.webp', '.tiff', '.bmp', '.cr2', '.nef', '.arw', '.dng', '.heic', '.heif')
     video_extensions = ('.mp4', '.mov', '.mkv', '.avi', '.m4v', '.mts', '.m2ts', '.3gp', '.webm')
     scan_roots = []
@@ -230,7 +236,8 @@ def scan_photos(library="photos"):
                 break
             dirs[:] = [d for d in dirs if d not in exclude_list and not any(ex in os.path.join(root, d) for ex in exclude_list)]
             for file in files:
-                if file.lower().endswith(valid_extensions):
+                if (file.lower().endswith(valid_extensions)
+                        and os.path.splitext(file)[1].lower() not in excluded_file_extensions):
                     files_to_scan.append(os.path.join(root, file))
 
     if cancel_scan_flag.is_set():
