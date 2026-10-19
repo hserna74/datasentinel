@@ -20,7 +20,6 @@ from events import emit_event, query_events, ensure_events_table
 from database import connect_db, configure_database
 from operation_manifest import cache_is_valid, mark_file_state
 
-
 configure_logging()
 logger = logging.getLogger(__name__)
 
