@@ -116,6 +116,17 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(manifest, (target, calculate_crc32(source_file)))
             self.assertFalse(progress[-1]["is_running"])
 
+            # A second run should reuse the per-file result without recalculating
+            # CRCs when source and destination metadata remain unchanged.
+            with patch("filesystem_backup.calculate_crc32",
+                       side_effect=AssertionError("CRC should be cached")):
+                second_result = run_configured_filesystem_backups(db)
+            self.assertEqual(second_result["reused_previous_result"], 1)
+            self.assertEqual(second_result["copied"], 0)
+            from events import query_events
+            messages = [event["message"] for event in query_events(db, limit=20)["events"]]
+            self.assertFalse(any("Fichero copiado al backup" in message for message in messages))
+
     def test_configured_excluded_folders_are_not_backed_up_or_validated(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
