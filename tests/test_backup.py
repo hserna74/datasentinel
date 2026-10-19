@@ -4,6 +4,7 @@ import tempfile
 import threading
 import unittest
 import zlib
+from unittest.mock import patch
 
 from backup import calculate_crc32, run_photo_backup
 
@@ -53,7 +54,10 @@ class BackupIntegrityTests(unittest.TestCase):
             self.assertFalse(any(name.startswith(".photo-checker-") for name in os.listdir(destination)))
 
             second_progress = []
-            run_photo_backup(db_path, media, config.get, lambda: None, second_progress.append)
+            # The second run should hit the metadata cache and avoid rereading file
+            # contents for CRC calculation.
+            with patch("backup.calculate_crc32", side_effect=AssertionError("CRC should be cached")):
+                run_photo_backup(db_path, media, config.get, lambda: None, second_progress.append)
             self.assertEqual(second_progress[-1]["copied"], 0)
             self.assertEqual(second_progress[-1]["skipped"], 1)
             self.assertEqual(second_progress[-1]["errors"], 0)
