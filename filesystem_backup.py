@@ -7,7 +7,10 @@ from datetime import datetime
 
 from backup import calculate_crc32
 from database import connect_db
-from operation_manifest import cache_is_valid, ensure_operation_file_state_table, mark_file_state
+from operation_manifest import (
+    backup_cache_ttl_seconds, cache_is_valid,
+    ensure_operation_file_state_table, mark_file_state,
+)
 from events import emit_event
 
 logger = logging.getLogger(__name__)
@@ -337,7 +340,8 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         # Reuse a recent verified result only when both source and destination
         # metadata still match. Expired/uncertain entries fall through to full CRC checks.
         try:
-            if cache_is_valid(db_path, "backup", relation["id"], src_path, dest_path):
+            if cache_is_valid(db_path, "backup", relation["id"], src_path, dest_path,
+                               max_age_seconds=backup_cache_ttl_seconds()):
                 # A cache hit means this file was already processed and verified in an
                 # earlier run. It is not the same as a file first encountered in the
                 # destination during this run, so keep that statistic separate.
@@ -441,10 +445,9 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 stats["copied"] += 1
                 totals["copied_missing_destination"] += 1
                 stats["copied_missing_destination"] += 1
-                emit_event(db_path, "INFO", "backup",
-                           f"Fichero copiado al backup porque no existía en el destino: {src_path}",
-                           details={"relation_id": relation["id"], "source_path": src_path,
-                                    "destination_path": dest_path, "crc32": src_crc})
+                # File-level INFO events create a separate SQLite transaction for
+                # every copy. The per-catalog summary below records the same totals
+                # with far less database churn; warnings and errors remain per-file.
                 with connect_db(db_path) as conn:
                     conn.execute(
                         """INSERT OR REPLACE INTO backup_manifest
