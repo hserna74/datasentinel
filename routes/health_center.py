@@ -1,4 +1,4 @@
-"""Aggregate read-only health summary for the backup and integrity dashboard."""
+"""Aggregate health summary for the backup and integrity dashboard."""
 
 
 def register_health_center_routes(app, core):
@@ -15,7 +15,11 @@ def register_health_center_routes(app, core):
 
     @app.route("/api/health-center")
     def health_center_status():
-        """Summarize persisted scan and backup evidence without starting work or changing files."""
+        """Summarize persisted scan and backup evidence without starting checks or touching media files."""
+        # The verification tables are created lazily by the verification subsystem.
+        from backup_verification import ensure_verification_tables
+        ensure_verification_tables(DB_PATH)
+
         destination_path = get_config("backup_destination_dir") or "/media/backup"
         with connect_db(DB_PATH) as conn:
             photo_counts = {
