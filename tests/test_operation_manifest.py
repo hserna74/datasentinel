@@ -1,9 +1,13 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from database import connect_db
-from operation_manifest import cache_is_valid, ensure_operation_file_state_table, mark_file_state
+from operation_manifest import (
+    backup_cache_ttl_seconds, cache_is_valid,
+    ensure_operation_file_state_table, mark_file_state,
+)
 
 
 class OperationManifestTests(unittest.TestCase):
@@ -103,6 +107,21 @@ class OperationManifestTests(unittest.TestCase):
                 mark_file_state(db, "backup", 3, source, "",
                                 state=state, source_crc="12345678", verified=True)
                 self.assertFalse(cache_is_valid(db, "backup", 3, source, ""))
+
+
+    def test_backup_cache_ttl_defaults_to_week_and_can_be_configured(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DATASENTINEL_BACKUP_CACHE_TTL_SECONDS", None)
+            self.assertEqual(backup_cache_ttl_seconds(), 7 * 24 * 60 * 60)
+
+        with patch.dict(os.environ, {"DATASENTINEL_BACKUP_CACHE_TTL_SECONDS": "0"}):
+            self.assertEqual(backup_cache_ttl_seconds(), 0)
+
+        with patch.dict(os.environ, {"DATASENTINEL_BACKUP_CACHE_TTL_SECONDS": "172800"}):
+            self.assertEqual(backup_cache_ttl_seconds(), 2 * 24 * 60 * 60)
+
+        with patch.dict(os.environ, {"DATASENTINEL_BACKUP_CACHE_TTL_SECONDS": "invalid"}):
+            self.assertEqual(backup_cache_ttl_seconds(), 7 * 24 * 60 * 60)
 
 
 if __name__ == "__main__":

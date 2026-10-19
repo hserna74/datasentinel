@@ -123,6 +123,7 @@ services:
     environment:
       APP_LANGUAGE: en
       READ_ONLY_MODE: "false"
+      DATASENTINEL_BACKUP_CACHE_TTL_SECONDS: "604800"
 
     volumes:
       # Source photo or data directory.
@@ -205,9 +206,12 @@ Configuration options depend on the installed release.
 |---|---|
 | `APP_LANGUAGE` | Selects the interface language when supported. |
 | `READ_ONLY_MODE` | Controls the application's read-only behavior when implemented by the installed version. |
+| `DATASENTINEL_BACKUP_CACHE_TTL_SECONDS` | Maximum age for reusing incremental backup results when source and destination size and modification time match. Defaults to `604800` (7 days); set to `0` to force full CRC checks on every backup run. Expiry triggers fresh CRC checks the next time a backup runs. |
 | `volumes` | Defines access to source data, backup locations, and persistent application data. |
 | `ports` | Maps the host port to the application's container port. |
 | `restart` | Configures the container restart policy. |
+
+The incremental backup cache avoids rereading file contents while the source and destination file size and modification timestamp remain unchanged. The cache expires after the configured window, and the next backup run performs fresh CRC checks. Because metadata alone cannot detect a change that deliberately preserves both size and timestamp, set `DATASENTINEL_BACKUP_CACHE_TTL_SECONDS: "0"` when full content checks on every run are required.
 
 Do not assume that an environment variable is supported merely because it appears in an example. Confirm its implementation before relying on it.
 

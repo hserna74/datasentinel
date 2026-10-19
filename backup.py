@@ -5,11 +5,12 @@ import tempfile
 import zlib
 import logging
 from database import connect_db
+from operation_manifest import backup_cache_ttl_seconds, cache_is_valid, mark_file_state
 
 logger = logging.getLogger(__name__)
 from datetime import datetime
 
-def calculate_crc32(filepath, chunk_size=65536):
+def calculate_crc32(filepath, chunk_size=1024 * 1024):
     """Calcula el CRC32 de un archivo de manera eficiente por bloques."""
     prev = 0
     try:
@@ -76,6 +77,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     error_count = 0
     processed_count = 0
     total_count = len(healthy_photos)
+    backup_cache_ttl = backup_cache_ttl_seconds()
 
     logger.info("Iniciando copia de seguridad y verificación CRC de las fotos. Total: %s.", total_count)
     report(True, "Preparando copia de seguridad", total=total_count)
@@ -97,6 +99,21 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
             dest_path = os.path.join(dest_dir, rel_path)
             dest_folder = os.path.dirname(dest_path)
             os.makedirs(dest_folder, exist_ok=True)
+
+            # Reuse a recent completed backup result only when source and destination
+            # metadata still match. Cache expiry forces a fresh CRC comparison.
+            try:
+                cache_hit = cache_is_valid(
+                    db_path, "backup", 0, src_path, dest_path,
+                    max_age_seconds=backup_cache_ttl,
+                )
+            except Exception:
+                logger.debug("No se pudo reutilizar el estado incremental de %s",
+                             src_path, exc_info=True)
+                cache_hit = False
+            if cache_hit:
+                skipped_count += 1
+                continue
 
             should_copy = False
             src_crc = None
@@ -173,7 +190,19 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                         "INSERT OR REPLACE INTO backup_manifest (filepath, backup_path, crc32, size, verified_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
                         (src_path, dest_path, verified_crc, os.path.getsize(src_path))
                     )
+                mark_file_state(
+                    db_path, "backup", 0, src_path, dest_path,
+                    state="completed", source_crc=verified_crc,
+                    destination_crc=verified_crc, verified=True,
+                )
         except Exception as e:
+            try:
+                mark_file_state(
+                    db_path, "backup", 0, src_path, dest_path,
+                    state="error", detail=str(e),
+                )
+            except Exception:
+                logger.debug("No se pudo guardar el estado de error de %s", src_path, exc_info=True)
             error_count += 1
             logger.error("Error al copiar/verificar %s: %s", src_path, e)
         finally:
