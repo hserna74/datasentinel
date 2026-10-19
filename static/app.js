@@ -774,6 +774,8 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                 .then(cfg => {
                     if (cfg.webhook_url) document.getElementById('cfg-webhook').value = cfg.webhook_url;
                     if (cfg.exclude_folders) document.getElementById('cfg-exclude').value = cfg.exclude_folders;
+                    const excludedExtensions = document.getElementById('cfg-exclude-file-extensions');
+                    if (excludedExtensions) excludedExtensions.value = cfg.exclude_file_extensions || '';
                     document.getElementById('cfg-backup-enabled').checked = (cfg.backup_enabled === 'true');
                     const integrityValidity = document.getElementById('cfg-integrity-validity-hours');
                     if (integrityValidity) integrityValidity.value = cfg.integrity_validity_hours || '8';
@@ -901,6 +903,7 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
             const payload = {
                 webhook_url: document.getElementById('cfg-webhook').value,
                 exclude_folders: document.getElementById('cfg-exclude').value,
+                exclude_file_extensions: document.getElementById('cfg-exclude-file-extensions').value,
                 backup_enabled: document.getElementById('cfg-backup-enabled').checked ? 'true' : 'false',
                 integrity_validity_hours: document.getElementById('cfg-integrity-validity-hours').value
             };
