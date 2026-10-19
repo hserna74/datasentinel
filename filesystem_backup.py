@@ -318,6 +318,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 all_files.append((relation, src_path, os.path.join(destination, rel_path)))
                 stats["total"] += 1
     total = len(all_files)
+    backup_cache_ttl = backup_cache_ttl_seconds()
     current_relation = ""
     def report(running, step, current_file=""):
         state = {"is_running": running, "step": step, "current_file": current_file,
@@ -335,13 +336,26 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         current_relation = relation["name"]
         if cancel_event is not None and cancel_event.is_set():
             report(False, "Backup cancelado por el usuario", os.path.basename(src_path))
+            # Preserve a compact audit trail even when cancellation interrupts the
+            # loop before the normal end-of-catalog summaries are emitted.
+            for summary_relation in relations:
+                summary_stats = relation_stats[summary_relation["id"]]
+                if summary_stats["processed"] or summary_stats["errors"]:
+                    emit_event(
+                        db_path, "WARNING", "backup",
+                        f"Backup cancelado en «{summary_stats['name']}»: "
+                        f"{summary_stats['processed']}/{summary_stats['total']} archivos procesados, "
+                        f"{summary_stats['copied']} copiados, {summary_stats['skipped']} omitidos y "
+                        f"{summary_stats['errors']} errores.",
+                        details={"relation_id": summary_relation["id"], **summary_stats},
+                    )
             totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
             return totals
         # Reuse a recent verified result only when both source and destination
         # metadata still match. Expired/uncertain entries fall through to full CRC checks.
         try:
             if cache_is_valid(db_path, "backup", relation["id"], src_path, dest_path,
-                               max_age_seconds=backup_cache_ttl_seconds()):
+                               max_age_seconds=backup_cache_ttl):
                 # A cache hit means this file was already processed and verified in an
                 # earlier run. It is not the same as a file first encountered in the
                 # destination during this run, so keep that statistic separate.
