@@ -899,6 +899,27 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
             .catch(() => { message.textContent = UI_LANGUAGE === 'en' ? 'Communication error.' : 'Error de comunicación.'; });
         }
 
+        function testEmailNotification() {
+            const button = document.getElementById('btn-test-email');
+            const message = document.getElementById('email-test-message');
+            if (!button || !message) return;
+            button.disabled = true;
+            message.textContent = UI_LANGUAGE === 'en' ? 'Sending test email…' : 'Enviando correo de prueba…';
+            fetch('/api/notifications/test-email', { method: 'POST' })
+                .then(r => r.json().then(data => ({ ok: r.ok, data })))
+                .then(({ ok, data }) => {
+                    message.textContent = data.message || (ok
+                        ? (UI_LANGUAGE === 'en' ? 'Test email sent.' : 'Correo de prueba enviado.')
+                        : (UI_LANGUAGE === 'en' ? 'Could not send test email.' : 'No se pudo enviar el correo de prueba.'));
+                    message.style.color = ok ? 'var(--success, var(--muted))' : 'var(--danger, var(--muted))';
+                })
+                .catch(() => {
+                    message.textContent = UI_LANGUAGE === 'en' ? 'Communication error.' : 'Error de comunicación.';
+                    message.style.color = 'var(--danger, var(--muted))';
+                })
+                .finally(() => { button.disabled = false; });
+        }
+
         function saveConfig() {
             const payload = {
                 webhook_url: document.getElementById('cfg-webhook').value,
