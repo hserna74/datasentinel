@@ -275,6 +275,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
     }
     all_files = []
     excluded_folders = _configured_excluded_folders(db_path)
+    excluded_extensions = _configured_excluded_extensions(db_path)
     for relation in relations:
         source = relation["source_path"]
         destination = relation["destination_path"]
@@ -314,7 +315,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 src_path = os.path.join(root, filename)
                 if os.path.islink(src_path) or not os.path.isfile(src_path):
                     continue
-                if os.path.splitext(filename)[1].lower() in _configured_excluded_extensions(db_path):
+                if os.path.splitext(filename)[1].lower() in excluded_extensions:
                     continue
                 rel_path = os.path.relpath(src_path, source)
                 all_files.append((relation, src_path, os.path.join(destination, rel_path)))
