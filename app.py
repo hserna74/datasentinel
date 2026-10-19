@@ -774,20 +774,43 @@ def _run_queued_verification(payload, cancel_event):
 
 
 def _run_queued_backup(payload, cancel_event):
+    """Run the manual backup and mirror its live file counter into the task queue."""
     stop_monitor = threading.Event()
-    def monitor_cancel():
-        while not stop_monitor.wait(0.1):
+    task_id = payload.get("_task_id")
+
+    def monitor_cancel_and_progress():
+        while not stop_monitor.wait(0.2):
             if cancel_event.is_set():
                 backup_cancel_flag.set()
-                return
-    monitor = threading.Thread(target=monitor_cancel, daemon=True)
+            if task_id:
+                status = backup_status.copy()
+                processed = int(status.get("processed", 0) or 0)
+                total = int(status.get("total", 0) or 0)
+                percent = status.get("percent", 0)
+                message = f"{processed:,} / {total:,} archivos".replace(",", ".")
+                current_file = status.get("current_file")
+                if current_file:
+                    message += f" · {current_file}"
+                task_manager.update_progress(
+                    task_id,
+                    progress=percent,
+                    message=message,
+                )
+
+    monitor = threading.Thread(target=monitor_cancel_and_progress, daemon=True)
     monitor.start()
     try:
         run_manual_backup()
-        return {"copied": backup_status.get("copied", 0),
-                "skipped": backup_status.get("skipped", 0),
-                "errors": backup_status.get("errors", 0),
-                "step": backup_status.get("step", "")}
+        status = backup_status.copy()
+        processed = int(status.get("processed", 0) or 0)
+        total = int(status.get("total", 0) or 0)
+        message = f"{processed:,} / {total:,} archivos".replace(",", ".")
+        task_manager.update_progress(task_id, progress=status.get("percent", 100), message=message)
+        return {"copied": status.get("copied", 0),
+                "skipped": status.get("skipped", 0),
+                "errors": status.get("errors", 0),
+                "processed": processed, "total": total,
+                "step": status.get("step", "")}
     finally:
         stop_monitor.set()
         monitor.join(timeout=1)
