@@ -509,36 +509,38 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                     const backup = data.backup || {};
                     const backupRunning = !!backup.is_running;
                     const scanRunning = !!data.is_running;
+                    // The integrity page has its own task-aware status poller.
+                    const integrityPage = !!document.querySelector('[data-view="integrity"]');
 
                     if (backupRunning) {
                         btn.disabled = true;
                         btnCancel.style.display = scanRunning ? 'inline-block' : 'none';
                         btnCancel.textContent = T.cancelProcess;
-                        badge.className = "badge badge-running";
-                        badge.innerText = T.copyingBackup;
-                        text.innerText = `${T.backupPrefix}: ${translateStep(backup.step)} (${backup.processed} / ${backup.total}) — ${backup.percent}%`;
-                        fileText.innerText = backup.current_file ? `${T.file}: ${backup.current_file} | ${T.copied}: ${backup.copied} | ${T.skipped}: ${backup.skipped} | ${T.errors}: ${backup.errors}` : '';
-                        fill.style.width = `${backup.percent}%`;
+                        if (!integrityPage) badge.className = "badge badge-running";
+                        if (!integrityPage) badge.innerText = T.copyingBackup;
+                        if (!integrityPage) text.innerText = `${T.backupPrefix}: ${translateStep(backup.step)} (${backup.processed} / ${backup.total}) — ${backup.percent}%`;
+                        if (!integrityPage) fileText.innerText = backup.current_file ? `${T.file}: ${backup.current_file} | ${T.copied}: ${backup.copied} | ${T.skipped}: ${backup.skipped} | ${T.errors}: ${backup.errors}` : '';
+                        if (!integrityPage) fill.style.width = `${backup.percent}%`;
                     } else if (scanRunning) {
                         btn.disabled = true;
                         btnCancel.style.display = 'inline-block';
                         btnCancel.textContent = T.cancelScan;
-                        badge.className = "badge badge-running";
-                        badge.innerText = T.scanning;
-                        text.innerText = `${translateStep(data.step)} (${data.scanned} / ${data.total_estimated})`;
-                        fileText.innerText = data.current_file ? `${T.processing}: ${data.current_file}` : '';
+                        if (!integrityPage) badge.className = "badge badge-running";
+                        if (!integrityPage) badge.innerText = T.scanning;
+                        if (!integrityPage) text.innerText = `${translateStep(data.step)} (${data.scanned} / ${data.total_estimated})`;
+                        if (!integrityPage) fileText.innerText = data.current_file ? `${T.processing}: ${data.current_file}` : '';
                         const pct = data.total_estimated > 0 ? (data.scanned / data.total_estimated) * 100 : 0;
-                        fill.style.width = `${pct}%`;
+                        if (!integrityPage) fill.style.width = `${pct}%`;
                     } else {
                         btn.disabled = false;
                         btnCancel.style.display = 'none';
-                        badge.className = "badge badge-idle";
-                        badge.innerText = T.idle;
-                        text.innerText = backup.step === "Backup finalizado"
+                        if (!integrityPage) badge.className = "badge badge-idle";
+                        if (!integrityPage) badge.innerText = T.idle;
+                        if (!integrityPage) text.innerText = backup.step === "Backup finalizado"
                             ? `${T.backupDone}: ${backup.copied} ${T.copiedCount}, ${backup.skipped} ${T.skippedCount}, ${backup.errors} ${T.errorCount}`
                             : backup.step === "Backup cancelado por el usuario" ? translateStep(backup.step) : data.step;
-                        fileText.innerText = "";
-                        fill.style.width = ['Backup finalizado', 'Backup cancelado por el usuario'].includes(backup.step) ? `${backup.percent}%` : "0%";
+                        if (!integrityPage) fileText.innerText = "";
+                        if (!integrityPage) fill.style.width = ['Backup finalizado', 'Backup cancelado por el usuario'].includes(backup.step) ? `${backup.percent}%` : "0%";
                     }
 
                     const startButton = document.getElementById('btn-backup-start');
