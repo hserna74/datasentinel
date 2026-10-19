@@ -7,7 +7,7 @@ services:
     environment:
       APP_LANGUAGE: es  # es = español, en = inglés
       READ_ONLY_MODE: "false"  # true = deshabilita escrituras sobre fotos y configuración
-      DATASENTINEL_BACKUP_CACHE_TTL_SECONDS: "604800"  # Recalcula CRC completos al menos semanalmente; 0 = siempre
+      DATASENTINEL_BACKUP_CACHE_TTL_SECONDS: "604800"  # Ventana incremental de 7 días; 0 = CRC en cada backup
       BACKUP_KEEP_VERSIONS: "0"  # número de versiones anteriores por archivo (0 = desactivado)
       EMAIL_NOTIFICATIONS: "false"  # activar avisos por SMTP
       EMAIL_ONLY_ON_ISSUES: "true"  # false = enviar también resúmenes sin incidencias
