@@ -9,6 +9,8 @@ def register_configuration_routes(app, core):
     get_config = core.get_config
     render_template = core.render_template
     task_manager = core.task_manager
+    send_email_notification = core.send_email_notification
+    get_ui_language = core.get_ui_language
 
 
     @app.route('/duplicates')
@@ -30,6 +32,31 @@ def register_configuration_routes(app, core):
     @app.route('/settings')
     def settings_page():
         return render_template('settings.html', active_page='settings')
+
+    @app.route('/api/notifications/test-email', methods=['POST'])
+    def test_email_notification():
+        """Send an explicit test message using the SMTP environment configuration."""
+        language = get_ui_language()
+        subject = "DataSentinel — prueba de correo" if language == "es" else "DataSentinel — email test"
+        body = (
+            "Este es un mensaje de prueba de DataSentinel. La configuración SMTP funciona."
+            if language == "es"
+            else "This is a test message from DataSentinel. SMTP configuration is working."
+        )
+        if send_email_notification(subject, body, force=True):
+            return jsonify({
+                "result": "sent",
+                "message": "Correo de prueba enviado." if language == "es" else "Test email sent.",
+            })
+        return jsonify({
+            "result": "error",
+            "message": (
+                "No se pudo enviar el correo. Comprueba EMAIL_NOTIFICATIONS y la configuración SMTP en Docker, y revisa los registros."
+                if language == "es"
+                else "Email could not be sent. Check EMAIL_NOTIFICATIONS and the SMTP Docker settings, then review the logs."
+            ),
+        }), 503
+
 
     @app.route('/api/config', methods=['GET', 'POST'])
     def handle_config():

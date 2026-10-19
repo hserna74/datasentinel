@@ -12,11 +12,15 @@ def _enabled(name, default=False):
     return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
-def send_email_notification(subject, body, has_issues=False):
-    """Send a notification if configured; never raise into a scan/backup job."""
+def send_email_notification(subject, body, has_issues=False, force=False):
+    """Send a notification if configured; never raise into a scan/backup job.
+
+    ``force`` bypasses the issue-only filter for an explicit SMTP test, but never
+    overrides the master EMAIL_NOTIFICATIONS switch.
+    """
     if not _enabled("EMAIL_NOTIFICATIONS", False):
         return False
-    if _enabled("EMAIL_ONLY_ON_ISSUES", True) and not has_issues:
+    if not force and _enabled("EMAIL_ONLY_ON_ISSUES", True) and not has_issues:
         return False
 
     host = os.environ.get("SMTP_HOST", "").strip()

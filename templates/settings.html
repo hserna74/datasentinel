@@ -88,6 +88,12 @@
             <button type="button" onclick="saveFilesystemFileTypes()">{% if ui_language == 'en' %}Save file types{% else %}Guardar tipos de archivo{% endif %}</button>
             <span id="fs-ext-message" role="status" style="margin-left:10px;color:var(--muted);"></span>
             </section>
+            <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
+                <h3>{% if ui_language == 'en' %}Email notifications{% else %}Notificaciones por correo{% endif %}</h3>
+                <p style="color:var(--muted);">{% if ui_language == 'en' %}SMTP is configured through Docker environment variables. After configuring and restarting the container, send a test email to verify delivery.{% else %}SMTP se configura mediante variables de entorno de Docker. Después de configurar y reiniciar el contenedor, envía un correo de prueba para comprobar la entrega.{% endif %}</p>
+                <button type="button" class="button-secondary" id="btn-test-email" onclick="testEmailNotification()">{% if ui_language == 'en' %}Send test email{% else %}Enviar correo de prueba{% endif %}</button>
+                <span id="email-test-message" role="status" aria-live="polite" style="margin-left:10px;color:var(--muted);"></span>
+            </section>
             <div style="margin-top:20px;"><button onclick="saveConfig()">{% if ui_language == 'en' %}Save settings{% else %}Guardar configuración{% endif %}</button></div>
         </div>
 {% endblock %}
