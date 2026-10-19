@@ -63,7 +63,9 @@
 
   function applyTableState(state) {
     const body = state.body;
-    const existingRows = Array.from(body.rows).filter(row => !row.dataset.tableToolsGenerated);
+    // Remove the previous helper-generated empty row before rebuilding the view.
+    Array.from(body.rows).filter(row => row.dataset.tableToolsGenerated).forEach(row => row.remove());
+    const existingRows = Array.from(body.rows);
     const placeholders = existingRows.filter(isPlaceholderRow);
     const dataRows = existingRows.filter(row => !isPlaceholderRow(row));
     const filtersActive = state.filters.some(value => value.trim() !== '');
