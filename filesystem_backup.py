@@ -314,6 +314,8 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 src_path = os.path.join(root, filename)
                 if os.path.islink(src_path) or not os.path.isfile(src_path):
                     continue
+                if os.path.splitext(filename)[1].lower() in _configured_excluded_extensions(db_path):
+                    continue
                 rel_path = os.path.relpath(src_path, source)
                 all_files.append((relation, src_path, os.path.join(destination, rel_path)))
                 stats["total"] += 1
@@ -518,6 +520,29 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
     return totals
 
 
+def _configured_excluded_extensions(db_path):
+    """Read globally excluded file extensions from Settings, normalized to lowercase."""
+    try:
+        with connect_db(db_path) as conn:
+            row = conn.execute(
+                "SELECT value FROM config WHERE key = 'exclude_file_extensions'"
+            ).fetchone()
+    except Exception:
+        logger.warning("No se pudo leer la lista de extensiones excluidas", exc_info=True)
+        return set()
+    values = (row[0] if row and row[0] else "").replace(";", ",").split(",")
+    extensions = set()
+    for value in values:
+        extension = value.strip().lower()
+        if not extension:
+            continue
+        if not extension.startswith("."):
+            extension = "." + extension
+        if extension not in {".", ".."}:
+            extensions.add(extension)
+    return extensions
+
+
 def _configured_excluded_folders(db_path):
     """Read folder names excluded in Settings without changing the database."""
     try:
@@ -552,6 +577,8 @@ def reconcile_catalog_file_registry(db_path):
             for root, dirs, files in os.walk(source):
                 dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
                 for filename in sorted(files):
+                    if os.path.splitext(filename)[1].lower() in excluded_extensions:
+                        continue
                     filepath = os.path.join(root, filename)
                     try:
                         stat = os.stat(filepath)
@@ -631,6 +658,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
               "processed": 0, "errors": 0, "issues": [], "groups": []}
     grouped = defaultdict(list)
     excluded_folders = _configured_excluded_folders(db_path)
+    excluded_extensions = _configured_excluded_extensions(db_path)
     if operation == "integrity":
         reconcile_catalog_file_registry(db_path)
 
@@ -646,6 +674,8 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
         for root, dirs, files in os.walk(source):
             dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
             for filename in sorted(files):
+                if os.path.splitext(filename)[1].lower() in excluded_extensions:
+                    continue
                 src = os.path.join(root, filename)
                 rel = os.path.relpath(src, source)
                 dst = os.path.join(destination, rel) if destination else None
