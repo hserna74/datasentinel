@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}DataSentinel{% endblock %}</title>
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/table-tools.css">
 </head>
 <body data-page="{{ active_page|default('integrity') }}">
 <header class="topbar">
@@ -33,5 +34,6 @@
 <main class="main-content">{% block content %}{% endblock %}</main>
 </div></div>
 <script src="/static/app.js" defer></script>
+<script src="/static/table-tools.js" defer></script>
 {% block scripts %}{% endblock %}
 </body></html>
