@@ -18,4 +18,4 @@ def register_routes(app, core):
     register_backup_verification_routes(app, core)
     register_health_center_routes(app, core)
     register_task_queue_routes(app, core)
-    register_scheduler_routes(app)
+    register_scheduler_routes(app, core)
