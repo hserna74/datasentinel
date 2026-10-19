@@ -6,6 +6,7 @@ def register_health_center_routes(app, core):
     DB_PATH = core.DB_PATH
     jsonify = core.jsonify
     render_template = core.render_template
+    get_config = core.get_config
     os = core.os
 
     @app.route("/health-center")
@@ -15,6 +16,7 @@ def register_health_center_routes(app, core):
     @app.route("/api/health-center")
     def health_center_status():
         """Summarize persisted scan and backup evidence without starting work or changing files."""
+        destination_path = get_config("backup_destination_dir") or "/media/backup"
         with connect_db(DB_PATH) as conn:
             photo_counts = {
                 row[0]: row[1]
@@ -64,10 +66,15 @@ def register_health_center_routes(app, core):
                 int(latest_verification.get(key) or 0)
                 for key in ("missing_count", "mismatch_count", "error_count")
             )
-        destination = os.path.isdir("/media/backup")
-        if corrupt or missing or verification_issues:
+        destination_accessible = os.path.isdir(destination_path)
+        failed_backup = bool(latest_backup and str(latest_backup.get("status", "")).upper() in {"ERROR", "FAILED"})
+        failed_verification = bool(
+            latest_verification
+            and str(latest_verification.get("status", "")).upper() in {"ERROR", "FAILED", "INTERRUPTED", "CANCELLED"}
+        )
+        if corrupt or missing or verification_issues or failed_backup or failed_verification:
             state = "critical"
-        elif not latest_verification or not manifest_count or not destination or backup_errors:
+        elif not latest_verification or not manifest_count or not destination_accessible or backup_errors:
             state = "warning"
         else:
             state = "healthy"
@@ -81,8 +88,9 @@ def register_health_center_routes(app, core):
                 "missing": missing,
             },
             "backup": {
+                "destination_path": destination_path,
                 "manifest_files": int(manifest_count or 0),
-                "destination_accessible": destination,
+                "destination_accessible": destination_accessible,
                 "latest_run": latest_backup,
             },
             "verification": latest_verification,
