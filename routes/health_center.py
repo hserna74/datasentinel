@@ -78,7 +78,7 @@ def register_health_center_routes(app, core):
         )
         if corrupt or missing or verification_issues or failed_backup or failed_verification:
             state = "critical"
-        elif not latest_verification or not manifest_count or not destination_accessible or backup_errors:
+        elif not latest_scan or not latest_verification or not manifest_count or not destination_accessible or backup_errors:
             state = "warning"
         else:
             state = "healthy"
