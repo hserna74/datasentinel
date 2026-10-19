@@ -35,12 +35,14 @@ class RouteRegistrationTests(unittest.TestCase):
             "QUARANTINE_DIR": "/tmp/quarantine", "send_file": object(), "logger": object(),
             "ensure_events_table": object(), "query_events": object(), "LOG_PATH": "/tmp/app.log",
             "get_config": lambda key: "168", "get_ui_language": object(), "send_email_notification": object(),
-            "scheduler": RegistrationOnlyScheduler(), "render_template": object(), "task_manager": RegistrationOnlyTaskManager(), "TaskNotFound": TaskNotFound,
+            "scheduler": RegistrationOnlyScheduler(), "render_template": object(),
+            "task_manager": RegistrationOnlyTaskManager(), "TaskNotFound": TaskNotFound,
         })
         app = Flask(__name__)
         register_routes(app, core)
         expected = {
-            "/api/health", "/api/statistics", "/api/statistics/export.csv",
+            "/api/health", "/api/health-center", "/health-center",
+            "/api/statistics", "/api/statistics/export.csv",
             "/api/duplicates", "/api/duplicates/delete", "/api/photo/restore",
             "/api/scans/<int:scan_id>/details", "/api/photo/preview", "/api/events",
             "/api/logs", "/api/config", "/",
