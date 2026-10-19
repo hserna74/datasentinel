@@ -1,0 +1,70 @@
+/* Column sorting and per-column filters for long DataSentinel tables. */
+table[data-table-tools] .table-sort-button {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 !important;
+  margin: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  color: inherit !important;
+  box-shadow: none !important;
+  font: inherit;
+  font-weight: 750;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+table[data-table-tools] .table-sort-button:hover {
+  color: var(--brand-dark, #2448b8) !important;
+  transform: none;
+}
+table[data-table-tools] .table-sort-button:focus-visible {
+  outline: 2px solid var(--brand, #315ee8);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.table-sort-label { min-width: 0; }
+.table-sort-indicator {
+  flex: 0 0 auto;
+  color: var(--brand, #315ee8);
+  font-size: .78em;
+  white-space: nowrap;
+}
+table[data-table-tools] .table-filter-row th {
+  padding: 7px 8px;
+  background: var(--surface-soft, #f4f6fb);
+}
+table[data-table-tools] .table-column-filter {
+  display: block;
+  width: 100%;
+  min-width: 92px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 7px 8px;
+  border: 1px solid var(--line, #dce5f2);
+  border-radius: 6px;
+  background: var(--surface, #fff);
+  color: var(--ink, #172033);
+  font: inherit;
+  font-size: .8rem;
+  font-weight: 400;
+}
+table[data-table-tools] .table-column-filter:focus {
+  outline: 2px solid var(--brand, #315ee8);
+  outline-offset: 1px;
+  border-color: var(--brand, #315ee8);
+}
+table[data-table-tools] .table-tools-empty td {
+  padding: 18px;
+  color: var(--muted, #667085);
+  text-align: center;
+  font-style: italic;
+}

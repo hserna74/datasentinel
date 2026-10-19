@@ -47,7 +47,7 @@
 </div>
 <div class="card view-card" data-view="integrity" id="run-history">
   <div class="section-heading"><h2>{% if ui_language == 'en' %}Latest executions{% else %}Últimas ejecuciones{% endif %}</h2><a href="/statistics">{% if ui_language == 'en' %}View statistics →{% else %}Ver estadísticas →{% endif %}</a></div>
-  <div class="table-scroll"><table>
+  <div class="table-scroll"><table data-table-tools>
     <thead><tr>
       <th>ID</th><th>{% if ui_language == 'en' %}Started{% else %}Fecha y hora{% endif %}</th><th>{% if ui_language == 'en' %}Finished{% else %}Fin{% endif %}</th><th>{% if ui_language == 'en' %}Files processed{% else %}Archivos procesados{% endif %}</th><th>{% if ui_language == 'en' %}Issues{% else %}Incidencias{% endif %}</th><th>{% if ui_language == 'en' %}Missing{% else %}Ausentes{% endif %}</th><th>{% if ui_language == 'en' %}Backed up{% else %}Copiados{% endif %}</th><th>{% if ui_language == 'en' %}Duration{% else %}Duración{% endif %}</th><th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th>
     </tr></thead>

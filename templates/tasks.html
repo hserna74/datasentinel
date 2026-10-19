@@ -12,7 +12,7 @@
 </div>
 <div class="card">
   <h2>{% if ui_language == 'en' %}History{% else %}Historial{% endif %}</h2>
-  <div style="overflow-x:auto"><table><thead><tr>
+  <div style="overflow-x:auto"><table data-table-tools><thead><tr>
     <th>{% if ui_language == 'en' %}Task{% else %}Tarea{% endif %}</th><th>{% if ui_language == 'en' %}Library{% else %}Biblioteca{% endif %}</th><th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th><th>{% if ui_language == 'en' %}Result / details{% else %}Resultado / detalle{% endif %}</th><th>{% if ui_language == 'en' %}Finished{% else %}Finalizada{% endif %}</th>
   </tr></thead><tbody id="task-history"><tr><td colspan="5">—</td></tr></tbody></table></div>
 </div>
@@ -33,7 +33,7 @@ function taskCell(row, value) { const td=document.createElement('td'); td.textCo
 function taskDate(value) { if(!value) return '—'; const d=new Date(value); return Number.isNaN(d.getTime()) ? value : d.toLocaleString(); }
 function renderTaskRows(target, tasks, active) {
   const body=document.getElementById(target); body.replaceChildren();
-  if(!tasks.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=active?6:5;td.textContent=TASK_EN?'No tasks to show.':'No hay tareas que mostrar.';tr.appendChild(td);body.appendChild(tr);return;}
+  if(!tasks.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=active?6:5;td.textContent=TASK_EN?'No tasks to show.':'No hay tareas que mostrar.';tr.appendChild(td);body.appendChild(tr);if(window.refreshTableTools)window.refreshTableTools(body);return;}
   tasks.forEach(t=>{
     const tr=document.createElement('tr');
     taskCell(tr,t.title || t.task_type);
@@ -41,15 +41,16 @@ function renderTaskRows(target, tasks, active) {
     taskCell(tr,TASK_LABELS[t.status] || t.status);
     if(active){
       const td=taskCell(tr,''); const track=document.createElement('div');track.className='progress-bar-bg';const fill=document.createElement('div');fill.className='progress-bar-fill';fill.style.width=Math.max(0,Math.min(100,Number(t.progress)||0))+'%';track.appendChild(fill);td.appendChild(track);const label=document.createElement('small');label.textContent=(Number(t.progress)||0)+'% · '+(t.message||'');td.appendChild(label);
-      taskCell(tr,taskDate(t.created_at));
+      const createdCell=taskCell(tr,taskDate(t.created_at)); if(t.created_at) createdCell.dataset.sortValue=t.created_at;
       const action=taskCell(tr,'');
       if(t.status==='pending'||t.status==='running'){const btn=document.createElement('button');btn.type='button';btn.className='btn-warning';btn.textContent=TASK_EN?'Cancel':'Cancelar';btn.onclick=()=>cancelTask(t.id);action.appendChild(btn);if(t.cancel_requested){btn.disabled=true;btn.textContent=TASK_EN?'Cancelling…':'Cancelación solicitada';}}
     } else {
       taskCell(tr,t.error || t.message || JSON.stringify(t.result||{}));
-      taskCell(tr,taskDate(t.finished_at));
+      const finishedCell=taskCell(tr,taskDate(t.finished_at)); if(t.finished_at) finishedCell.dataset.sortValue=t.finished_at;
     }
     body.appendChild(tr);
   });
+  if(window.refreshTableTools)window.refreshTableTools(body);
 }
 async function refreshTasks(){
   try{
