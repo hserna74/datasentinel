@@ -34,6 +34,7 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
+          provenance: false
           tags: |
             hserna74/beta:${{ github.run_number }}
             hserna74/beta:latest
