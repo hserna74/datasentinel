@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{% if ui_language == 'en' %}Backup health{% else %}Salud de las copias{% endif %} · DataSentinel{% endblock %}
+{% block content %}
+<h1>{% if ui_language == 'en' %}Backup health{% else %}Salud de las copias de seguridad{% endif %}</h1>
+<p class="page-intro">{% if ui_language == 'en' %}A read-only overview of the latest integrity scan, backup run and backup verification. This page reports saved evidence; it does not run checks automatically.{% else %}Resumen de solo lectura del último escaneo de integridad, la última copia y su verificación. Esta página muestra resultados guardados; no ejecuta comprobaciones automáticamente.{% endif %}</p>
+<section class="card" aria-live="polite">
+  <div class="status-header"><div><h2>{% if ui_language == 'en' %}Overall status{% else %}Estado general{% endif %}</h2><p id="health-message" class="page-intro">{% if ui_language == 'en' %}Loading saved health data…{% else %}Cargando el estado guardado…{% endif %}</p></div><span id="health-state" class="badge badge-idle">—</span></div>
+  <div class="stats">
+    <div class="stat">{% if ui_language == 'en' %}Indexed files{% else %}Archivos indexados{% endif %}<strong id="files-total">—</strong></div>
+    <div class="stat">{% if ui_language == 'en' %}Files OK{% else %}Archivos correctos{% endif %}<strong id="files-ok">—</strong></div>
+    <div class="stat">{% if ui_language == 'en' %}Corrupt{% else %}Dañados{% endif %}<strong id="files-corrupt">—</strong></div>
+    <div class="stat">{% if ui_language == 'en' %}Missing{% else %}Ausentes{% endif %}<strong id="files-missing">—</strong></div>
+  </div>
+</section>
+<div class="card">
+  <h2>{% if ui_language == 'en' %}Backup destination{% else %}Destino de las copias{% endif %}</h2>
+  <p id="destination-state">—</p>
+  <p>{% if ui_language == 'en' %}Files in verification manifest{% else %}Archivos en el manifiesto de verificación{% endif %}: <strong id="manifest-count">—</strong></p>
+  <p>{% if ui_language == 'en' %}Latest backup run{% else %}Última ejecución de copia{% endif %}: <span id="backup-run">—</span></p>
+  <p>{% if ui_language == 'en' %}Latest backup verification{% else %}Última verificación de copias{% endif %}: <span id="verification-run">—</span></p>
+  <p>{% if ui_language == 'en' %}Latest integrity scan{% else %}Último escaneo de integridad{% endif %}: <span id="scan-run">—</span></p>
+</div>
+<div class="card">
+  <h2>{% if ui_language == 'en' %}Recommended next steps{% else %}Siguientes pasos recomendados{% endif %}</h2>
+  <ul id="health-actions"><li>—</li></ul>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="button" href="/backup-verification">{% if ui_language == 'en' %}Open backup verification{% else %}Abrir verificación de copias{% endif %}</a>
+    <a class="button" href="/">{% if ui_language == 'en' %}Open integrity check{% else %}Abrir integridad{% endif %}</a>
+    <a class="button" href="/tasks">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</a>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(async function loadBackupHealth() {
+  const en = document.documentElement.lang === 'en';
+  const fmt = value => Number(value || 0).toLocaleString(en ? 'en-US' : 'es-ES');
+  const date = value => value ? String(value) : (en ? 'Not recorded' : 'Sin registro');
+  const actions = [];
+  try {
+    const response = await fetch('/api/health-center');
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = await response.json();
+    const files = data.files || {}, backup = data.backup || {}, verification = data.verification, scan = data.latest_scan, latestBackup = backup.latest_run;
+    document.getElementById('files-total').textContent = fmt(files.total);
+    document.getElementById('files-ok').textContent = fmt(files.ok);
+    document.getElementById('files-corrupt').textContent = fmt(files.corrupt);
+    document.getElementById('files-missing').textContent = fmt(files.missing);
+    document.getElementById('manifest-count').textContent = fmt(backup.manifest_files);
+    document.getElementById('destination-state').textContent = backup.destination_accessible ? (en ? 'Backup destination is accessible.' : 'El destino de copias está accesible.') : (en ? 'Backup destination is not accessible.' : 'El destino de copias no está accesible.');
+    document.getElementById('backup-run').textContent = latestBackup ? [date(latestBackup.end_time || latestBackup.start_time), latestBackup.status, (en ? 'errors: ' : 'errores: ') + fmt(latestBackup.error_count)].join(' · ') : (en ? 'No backup run recorded' : 'Sin ejecuciones de copia registradas');
+    document.getElementById('verification-run').textContent = verification ? [date(verification.end_time || verification.start_time), verification.status, (en ? 'verified: ' : 'verificadas: ') + fmt(verification.verified_count), (en ? 'missing: ' : 'ausentes: ') + fmt(verification.missing_count), (en ? 'mismatches: ' : 'CRC distintos: ') + fmt(verification.mismatch_count), (en ? 'errors: ' : 'errores: ') + fmt(verification.error_count)].join(' · ') : (en ? 'No verification recorded' : 'Sin verificaciones registradas');
+    document.getElementById('scan-run').textContent = scan ? [date(scan.end_time || scan.start_time), scan.status, (en ? 'scanned: ' : 'examinados: ') + fmt(scan.total_scanned)].join(' · ') : (en ? 'No integrity scan recorded' : 'Sin escaneos registrados');
+    let stateLabel = en ? 'Healthy' : 'Correcto', stateMessage = en ? 'No issues are reported by the latest saved results.' : 'Los últimos resultados guardados no indican incidencias.';
+    if (data.state === 'critical') { stateLabel = en ? 'Critical' : 'Crítico'; stateMessage = en ? 'Saved results contain damaged/missing files or backup verification issues.' : 'Los resultados guardados incluyen archivos dañados/ausentes o problemas en la verificación de copias.'; }
+    else if (data.state === 'warning') { stateLabel = en ? 'Warning' : 'Advertencia'; stateMessage = en ? 'Some evidence is missing or the backup destination needs attention.' : 'Faltan comprobaciones registradas o el destino de copias requiere atención.'; }
+    const badge = document.getElementById('health-state'); badge.textContent = stateLabel; badge.className = 'badge ' + (data.state === 'critical' ? 'badge-error' : data.state === 'warning' ? 'badge-warning' : 'badge-success');
+    document.getElementById('health-message').textContent = stateMessage;
+    if (Number(files.corrupt || 0)) actions.push((en ? 'Review damaged files: ' : 'Revisar archivos dañados: ') + fmt(files.corrupt));
+    if (Number(files.missing || 0)) actions.push((en ? 'Review missing files: ' : 'Revisar archivos ausentes: ') + fmt(files.missing));
+    if (!verification) actions.push(en ? 'Run a backup verification to establish a baseline.' : 'Ejecuta una verificación de copias para establecer una referencia.');
+    if (!backup.destination_accessible) actions.push(en ? 'Check that the backup volume is mounted at /media/backup.' : 'Comprueba que el volumen de copias está montado en /media/backup.');
+    if (verification && (Number(verification.missing_count || 0) + Number(verification.mismatch_count || 0) + Number(verification.error_count || 0))) actions.push(en ? 'Open backup verification and inspect the reported issues.' : 'Abre la verificación de copias y revisa las incidencias.');
+    if (!actions.length) actions.push(en ? 'Keep scheduled checks running and review this page after each verification.' : 'Mantén las comprobaciones programadas y revisa esta página después de cada verificación.');
+    const list = document.getElementById('health-actions'); list.replaceChildren(); actions.forEach(action => { const li = document.createElement('li'); li.textContent = action; list.appendChild(li); });
+  } catch (error) {
+    document.getElementById('health-state').textContent = en ? 'Unavailable' : 'No disponible';
+    document.getElementById('health-message').textContent = en ? 'Could not load health data. Check application logs.' : 'No se pudo cargar el estado. Comprueba los registros de la aplicación.';
+  }
+})();
+</script>
+{% endblock %}
