@@ -77,6 +77,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     error_count = 0
     processed_count = 0
     total_count = len(healthy_photos)
+    backup_cache_ttl = backup_cache_ttl_seconds()
 
     logger.info("Iniciando copia de seguridad y verificación CRC de las fotos. Total: %s.", total_count)
     report(True, "Preparando copia de seguridad", total=total_count)
@@ -104,7 +105,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
             try:
                 cache_hit = cache_is_valid(
                     db_path, "backup", 0, src_path, dest_path,
-                    max_age_seconds=backup_cache_ttl_seconds(),
+                    max_age_seconds=backup_cache_ttl,
                 )
             except Exception:
                 logger.debug("No se pudo reutilizar el estado incremental de %s",
