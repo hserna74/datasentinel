@@ -76,6 +76,25 @@ def hamming_distance(left, right):
     return bin(value).count("1")
 
 
+def get_cached_phash(db_path, path, photo_extensions, excluded_extensions=()):
+    """Return a fingerprint only when its file signature and algorithm are current."""
+    if not is_configured_photo(path, photo_extensions, excluded_extensions):
+        return None
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    ensure_visual_hash_tables(db_path)
+    with connect_db(db_path) as conn:
+        row = conn.execute(
+            "SELECT mtime_ns, size, algorithm, phash FROM visual_hashes WHERE filepath = ?",
+            (os.path.abspath(path),),
+        ).fetchone()
+    if row and row[0] == stat.st_mtime_ns and row[1] == stat.st_size and row[2] == ALGORITHM:
+        return row[3]
+    return None
+
+
 def calculate_phash(path, photo_extensions, excluded_extensions=()):
     """Calculate a 64-bit pHash only for configured, non-excluded photo extensions."""
     if not is_configured_photo(path, photo_extensions, excluded_extensions):
