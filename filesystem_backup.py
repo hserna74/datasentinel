@@ -1,6 +1,7 @@
 """Generic filesystem-to-filesystem backup driven by database relations."""
 import os
 import shutil
+import sqlite3
 import tempfile
 import logging
 from datetime import datetime
@@ -855,8 +856,16 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             from PIL import Image
             from pillow_heif import register_heif_opener
             register_heif_opener()
-            with connect_db(db_path) as conn:
-                row = conn.execute("SELECT value FROM config WHERE key = 'photo_similarity_threshold'").fetchone()
+            try:
+                with connect_db(db_path) as conn:
+                    row = conn.execute(
+                        "SELECT value FROM config WHERE key = 'photo_similarity_threshold'"
+                    ).fetchone()
+            except sqlite3.OperationalError as exc:
+                # Some lightweight/test databases do not initialize general settings.
+                # Visual matching must remain optional and not break CRC duplicate search.
+                logger.debug("Photo similarity setting unavailable; using default 90%%: %s", exc)
+                row = None
             try:
                 configured = int(row[0]) if row else 90
             except (TypeError, ValueError):
