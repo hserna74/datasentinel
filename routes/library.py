@@ -216,11 +216,30 @@ def register_library_routes(app, core):
             rows = conn.execute("SELECT filepath, mtime, size, crc32 FROM photos WHERE status = 'OK' ORDER BY filepath").fetchall()
         finally:
             conn.close()
+
+        # Exact-duplicate CRC scans are photo-only. Reuse the configured photo
+        # extension list and global exclusions without changing integrity/backup.
+        from filesystem_backup import _configured_excluded_extensions, list_file_type_extensions
+        configured_types = list_file_type_extensions(DB_PATH)
+        photo_extensions = {
+            str(extension).strip().lower()
+            for extension in configured_types.get("Fotos", [])
+            if str(extension).strip()
+        }
+        excluded_extensions = _configured_excluded_extensions(DB_PATH)
+        rows = [
+            row for row in rows
+            if os.path.splitext(row[0])[1].lower() in photo_extensions
+            and os.path.splitext(row[0])[1].lower() not in excluded_extensions
+        ]
+
         grouped, errors, crc_updates = {}, 0, []
         total = len(rows)
+        processed = 0
         for index, (filepath, saved_mtime, saved_size, cached_crc) in enumerate(rows, 1):
             if cancel_event.is_set():
                 return {"result": "cancelled", "cancelled": True, "processed": index - 1, "total": total}
+            processed = index
             if not is_path_in_media(filepath) or not os.path.isfile(filepath):
                 continue
             try:
@@ -253,6 +272,7 @@ def register_library_routes(app, core):
         groups.sort(key=lambda item: (-item["count"], -item["size"]))
         return {"result": "success", "cancelled": False, "groups": groups, "group_count": len(groups),
                 "duplicate_files": sum(g["count"] - 1 for g in groups), "errors": errors,
+                "processed": processed, "total": total,
                 "method": "CRC32+size", "read_only": is_read_only_mode()}
 
     task_manager.register_handler("duplicates", run_duplicate_scan)
