@@ -30,7 +30,10 @@
 <a class="nav-item" href="/scheduler" {% if active_page == 'scheduler' %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">◷</span><span>{% if ui_language == 'en' %}Task scheduler{% else %}Programador de tareas{% endif %}</span></a>
 <a class="nav-item" href="/settings" {% if active_page == 'settings' %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">⚙</span><span>{% if ui_language == 'en' %}Settings{% else %}Configuración{% endif %}</span></a>
 </nav>
-<div class="sidebar-about"><span class="nav-icon" aria-hidden="true">ⓘ</span><span>{% if ui_language == 'en' %}About DataSentinel{% else %}Acerca de DataSentinel{% endif %}</span></div>
+<div class="sidebar-about" title="Commit: {{ build_info.commit }} | {% if ui_language == 'en' %}Built{% else %}Compilada{% endif %}: {{ build_info.date }}">
+  <span class="nav-icon" aria-hidden="true">ⓘ</span>
+  <span>{% if ui_language == 'en' %}Build{% else %}Compilación{% endif %} {{ build_info.number }}<small class="build-commit">{{ build_info.commit }}</small></span>
+</div>
 </aside>
 <main class="main-content">{% block content %}{% endblock %}</main>
 </div></div>
