@@ -35,6 +35,10 @@ jobs:
           file: ./Dockerfile
           push: true
           provenance: false
+          build-args: |
+            BUILD_NUMBER=${{ github.run_number }}
+            BUILD_COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ github.run_started_at }}
           tags: |
             hserna74/beta:${{ github.run_number }}
             hserna74/beta:latest
