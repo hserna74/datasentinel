@@ -72,7 +72,8 @@ def _bands(phash):
 
 
 def hamming_distance(left, right):
-    return (int(str(left), 16) ^ int(str(right), 16)).bit_count()
+    value = int(str(left), 16) ^ int(str(right), 16)
+    return bin(value).count("1")
 
 
 def calculate_phash(path, photo_extensions, excluded_extensions=()):
@@ -135,8 +136,9 @@ def get_or_create_phash(db_path, path, photo_extensions, excluded_extensions=())
 def find_similar_photos(db_path, query_path, photo_extensions, excluded_extensions=(),
                         max_distance=DEFAULT_MAX_DISTANCE):
     """Return indexed candidates with exact Hamming distance at or below threshold."""
-    if max_distance < 0 or max_distance > HASH_BITS:
-        raise ValueError("max_distance must be between 0 and 64")
+    # Eight 8-bit bands guarantee recall only for Hamming distances up to 7.
+    if max_distance < 0 or max_distance > DEFAULT_MAX_DISTANCE:
+        raise ValueError("max_distance must be between 0 and 7")
     query_hash = get_or_create_phash(
         db_path, query_path, photo_extensions, excluded_extensions
     )
