@@ -67,9 +67,17 @@ def register_configuration_routes(app, core):
             if is_read_only_mode():
                 # En solo lectura no se cambian los ajustes que afectan a los originales,
                 # pero sí se permite configurar las copias de seguridad (solo leen el origen).
-                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'exclude_file_extensions']:
+                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'exclude_file_extensions', 'photo_similarity_threshold']:
                     if key in data:
                         value = str(data[key])
+                        if key == 'photo_similarity_threshold':
+                            try:
+                                threshold = int(value)
+                                if not 50 <= threshold <= 100:
+                                    raise ValueError()
+                            except (TypeError, ValueError):
+                                conn.close()
+                                return jsonify({"result": "error", "message": "El umbral de similitud debe estar entre 50 y 100."}), 400
                         if key in ('backup_enabled', 'backup_after_scan') and value not in ('true', 'false'):
                             conn.close()
                             return jsonify({"result": "error", "message": "Valor de configuración de backup no válido"}), 400
@@ -85,9 +93,17 @@ def register_configuration_routes(app, core):
                 conn.commit()
                 conn.close()
                 return jsonify({"result": "saved"})
-            for key in ['webhook_url', 'exclude_folders', 'exclude_file_extensions', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours']:
+            for key in ['webhook_url', 'exclude_folders', 'exclude_file_extensions', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'photo_similarity_threshold']:
                 if key in data:
                     value = str(data[key])
+                    if key == 'photo_similarity_threshold':
+                        try:
+                            threshold = int(value)
+                            if not 50 <= threshold <= 100:
+                                raise ValueError()
+                        except (TypeError, ValueError):
+                            conn.close()
+                            return jsonify({"result": "error", "message": "El umbral de similitud debe estar entre 50 y 100."}), 400
                     if key == 'integrity_validity_hours':
                         try:
                             hours = int(value)
