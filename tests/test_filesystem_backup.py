@@ -72,6 +72,9 @@ class FilesystemBackupTests(unittest.TestCase):
                 handle.write(b"same-content")
             with open(os.path.join(source_b, "two.bin"), "wb") as handle:
                 handle.write(b"same-content")
+            # This test uses .bin files as its configured photo format; duplicate
+            # scans must use the explicit Fotos configuration, not all file types.
+            save_file_type_extensions(db, {"Fotos": [".bin"], "Vídeos": [], "Otros": []})
             first = add_filesystem_backup_relation(db, "Catálogo A", source_a, "")
             second = add_filesystem_backup_relation(db, "Catálogo B", source_b, "")
             result = run_catalog_operation(db, "duplicates", [first, second])
