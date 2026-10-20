@@ -5,6 +5,11 @@ _duplicate_scan_cancel = threading.Event()
 _duplicate_scan_lock = threading.Lock()
 
 def register_library_routes(app, core):
+    @app.route('/similarity')
+    def photo_similarity_page():
+        return core.render_template("similarity.html", active_page="similarity")
+
+
     connect_db = core.connect_db
     DB_PATH = core.DB_PATH
     MEDIA_DIR = core.MEDIA_DIR
