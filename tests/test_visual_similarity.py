@@ -54,6 +54,22 @@ class VisualSimilarityTests(unittest.TestCase):
     def test_hamming_distance(self):
         self.assertEqual(similarity.hamming_distance("0000000000000000", "0000000000000007"), 3)
 
+    def test_index_distance_is_limited_to_band_index_guarantee(self):
+        with self.assertRaises(ValueError):
+            similarity.find_similar_photos(
+                self.db, self.photo, [".jpg"], max_distance=8
+            )
+
+    def test_cached_phash_requires_matching_file_signature_and_algorithm(self):
+        with patch.object(similarity, "calculate_phash", return_value="0123456789abcdef"):
+            expected = similarity.get_or_create_phash(self.db, self.photo, [".jpg"])
+        self.assertEqual(
+            similarity.get_cached_phash(self.db, self.photo, [".jpg"]), expected
+        )
+        self.assertIsNone(
+            similarity.get_cached_phash(self.db, self.photo, [".jpg"], [".jpg"])
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
