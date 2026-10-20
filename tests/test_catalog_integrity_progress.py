@@ -81,6 +81,47 @@ class CatalogIntegrityProgressTests(unittest.TestCase):
         self.assertEqual(details["already_registered"], 1)
         self.assertEqual(details["inserted"], 1)
 
+
+    def test_duplicate_scan_hashes_only_configured_photos_and_excluded_extensions(self):
+        import zlib
+
+        photo_one = self._write("one.jpg", b"same photo")
+        photo_two = self._write("two.JPG", b"same photo")
+        self._write("sidecar.MODD", b"same photo")
+        self._write("clip.mp4", b"same photo")
+        with connect_db(self.db_path) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)"
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)",
+                ("exclude_file_extensions", ".modd"),
+            )
+
+        calls = []
+        def tracked_crc(path):
+            calls.append(path)
+            with open(path, "rb") as stream:
+                return "%08X" % (zlib.crc32(stream.read()) & 0xFFFFFFFF)
+
+        import filesystem_backup
+        original_crc = filesystem_backup.calculate_crc32
+        filesystem_backup.calculate_crc32 = tracked_crc
+        try:
+            result = run_catalog_operation(
+                self.db_path, "duplicates", [1], threading.Event()
+            )
+        finally:
+            filesystem_backup.calculate_crc32 = original_crc
+
+        self.assertEqual(result["catalog_total"], 2)
+        self.assertEqual(result["pending_total"], 2)
+        self.assertEqual(result["processed"], 2)
+        self.assertCountEqual(calls, [photo_one, photo_two])
+        self.assertEqual(len(result["groups"]), 1)
+        self.assertEqual(len(result["groups"][0]["files"]), 2)
+        self.assertFalse(any(path.lower().endswith((".modd", ".mp4")) for path in calls))
+
     def test_integrity_progress_counts_only_files_due_for_recheck(self):
         self._write("one.jpg", b"one")
         self._write("two.jpg", b"two")
