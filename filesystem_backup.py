@@ -685,6 +685,21 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 dst = os.path.join(destination, rel) if destination else None
                 catalog_files.append((relation, src, filename, rel, dst))
 
+    if operation == "duplicates":
+        # Both CRC duplicates and perceptual similarity are photo-only. Filter
+        # before totals/progress so videos, sidecars and other formats are never
+        # CRC-hashed as duplicate candidates. Global exclusions were applied above.
+        configured_file_types = list_file_type_extensions(db_path)
+        photo_extensions = {
+            str(extension).strip().lower()
+            for extension in configured_file_types.get("Fotos", [])
+            if str(extension).strip()
+        }
+        catalog_files = [
+            item for item in catalog_files
+            if os.path.splitext(item[1])[1].lower() in photo_extensions
+        ]
+
     catalog_total = len(catalog_files)
     integrity_ttl = _integrity_cache_ttl_seconds(db_path) if operation == "integrity" else None
     files_to_process = []
