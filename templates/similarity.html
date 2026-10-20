@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{% if ui_language == 'en' %}Photo similarity{% else %}Similitud fotográfica{% endif %} · DataSentinel{% endblock %}
+{% block scripts %}<script src="/static/catalog-operations.js" defer></script>{% endblock %}
+{% block content %}
+<h1>{% if ui_language == 'en' %}Photo similarity{% else %}Similitud fotográfica{% endif %} · DataSentinel</h1>
+<div class="card view-card" data-view="similarity">
+  <div class="status-header">
+    <div>
+      <h2>{% if ui_language == 'en' %}Perceptual photo comparison{% else %}Comparación perceptual de fotografías{% endif %}</h2>
+      <p style="color:var(--muted);margin:0;">{% if ui_language == 'en' %}Find visually similar photos even when their file contents differ. Only configured photo extensions are processed; CRC duplicate detection remains separate.{% else %}Busca fotografías visualmente similares aunque su contenido binario sea distinto. Solo se procesan las extensiones configuradas como Fotos; la detección de duplicados CRC sigue siendo independiente.{% endif %}</p>
+    </div>
+    <button data-catalog-operation="similarity">{% if ui_language == 'en' %}Search similar photos{% else %}Buscar fotos similares{% endif %}</button>
+    <button class="btn-secondary" onclick="window.location.href='/tasks'">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>
+  </div>
+  <p style="margin-top:16px;color:var(--muted);">{% if ui_language == 'en' %}Progress and results are available in the task queue. The first search calculates and stores perceptual hashes; later searches reuse valid fingerprints.{% else %}El progreso y los resultados están disponibles en la cola de tareas. La primera búsqueda calcula y guarda las huellas perceptuales; las siguientes reutilizan las huellas vigentes.{% endif %}</p>
+</div>
+{% include "catalog_selection_modal.html" %}
+{% endblock %}

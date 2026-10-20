@@ -639,7 +639,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     """Run a selected operation against currently configured logical catalogs."""
     from collections import defaultdict
 
-    if operation not in {"backup", "backup_verification", "crc", "duplicates", "integrity"}:
+    if operation not in {"backup", "backup_verification", "crc", "duplicates", "integrity", "similarity"}:
         raise ValueError("Operación de catálogo no válida.")
     selected_ids = {int(value) for value in relation_ids}
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
@@ -685,9 +685,103 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 dst = os.path.join(destination, rel) if destination else None
                 catalog_files.append((relation, src, filename, rel, dst))
 
+    if operation == "similarity":
+        # Visual similarity is deliberately separate from CRC duplicate detection.
+        # Only extensions configured in the Fotos category are fingerprinted.
+        from visual_similarity import get_or_create_phash, find_similar_photos
+        configured_file_types = list_file_type_extensions(db_path)
+        photo_extensions = configured_file_types.get("Fotos", [])
+        excluded_photo_extensions = excluded_extensions
+        photo_items = [
+            item for item in catalog_files
+            if os.path.splitext(item[1])[1].lower() in {
+                str(ext).strip().lower() if str(ext).strip().startswith(".")
+                else "." + str(ext).strip().lower()
+                for ext in photo_extensions if str(ext).strip()
+            }
+        ]
+        allowed_paths = {os.path.abspath(item[1]) for item in photo_items}
+        try:
+            with connect_db(db_path) as conn:
+                row = conn.execute(
+                    "SELECT value FROM config WHERE key = 'photo_similarity_threshold'"
+                ).fetchone()
+            configured_threshold = int(row[0]) if row and row[0] else 90
+        except (sqlite3.Error, TypeError, ValueError):
+            configured_threshold = 90
+        threshold = max(50, min(100, configured_threshold))
+        max_distance = min(7, int((100 - threshold) * 64 / 100))
+        result["threshold"] = threshold
+        result["photo_files"] = len(photo_items)
+        fingerprints = {}
+        for index, item in enumerate(photo_items, 1):
+            if cancel_event is not None and cancel_event.is_set():
+                result["cancelled"] = True
+                return result
+            relation, src, filename, rel, dst = item
+            fingerprint = get_or_create_phash(
+                db_path, src, photo_extensions, excluded_photo_extensions
+            )
+            if fingerprint is None:
+                result["errors"] += 1
+                result["issues"].append({
+                    "catalog": relation["name"], "path": rel,
+                    "error": "No se pudo calcular la huella perceptual de la imagen.",
+                })
+            else:
+                fingerprints[os.path.abspath(src)] = {
+                    "catalog": relation["name"], "path": rel, "phash": fingerprint
+                }
+            result["processed"] = index
+            if progress_callback:
+                progress_callback({
+                    "progress": round(index / max(1, len(photo_items)) * 100),
+                    "message": f"Huella de imagen: {filename} ({index}/{len(photo_items)})",
+                    "catalog_total": len(photo_items), "pending_total": len(photo_items),
+                })
+        # Query the band index, then enforce the configured Hamming-distance threshold.
+        # A path pair is emitted once even though both directions are examined.
+        pairs = {}
+        for index, (path, item) in enumerate(sorted(fingerprints.items()), 1):
+            if cancel_event is not None and cancel_event.is_set():
+                result["cancelled"] = True
+                return result
+            matches = find_similar_photos(
+                db_path, path, photo_extensions, excluded_photo_extensions, max_distance
+            )
+            for match in matches:
+                other_path = os.path.abspath(match["filepath"])
+                if other_path not in allowed_paths or other_path not in fingerprints:
+                    continue
+                pair = tuple(sorted((path, other_path)))
+                if pair[0] == pair[1]:
+                    continue
+                pairs[pair] = match["distance"]
+        groups = {}
+        for (left, right), distance in pairs.items():
+            left_item, right_item = fingerprints[left], fingerprints[right]
+            key = (left_item["catalog"], right_item["catalog"])
+            groups.setdefault(key, []).append({
+                "distance": distance,
+                "similarity": round((1 - distance / 64) * 100, 2),
+                "files": [
+                    {"catalog": left_item["catalog"], "path": left_item["path"]},
+                    {"catalog": right_item["catalog"], "path": right_item["path"]},
+                ],
+            })
+        result["groups"] = [
+            {"catalogs": list(key), "matches": sorted(value, key=lambda match: (match["distance"], match["files"][0]["path"]))}
+            for key, value in sorted(groups.items())
+        ]
+        result["match_count"] = len(pairs)
+        return result
+
     catalog_total = len(catalog_files)
     integrity_ttl = _integrity_cache_ttl_seconds(db_path) if operation == "integrity" else None
     files_to_process = []
+    photo_extensions = list_file_type_extensions(db_path).get("Fotos", []) if operation == "integrity" else []
+    if operation == "integrity":
+        from visual_similarity import get_cached_phash, is_configured_photo
     for item in catalog_files:
         relation, src, filename, rel, dst = item
         needs_check = True
@@ -698,6 +792,11 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             )
             if os.path.splitext(src)[1].lower() == ".pdf":
                 needs_check = True
+            # A current CRC result can be reused even if this photo's pHash is
+            # missing or stale; that condition only schedules the pHash work.
+            if is_configured_photo(src, photo_extensions, excluded_extensions):
+                if get_cached_phash(db_path, src, photo_extensions, excluded_extensions) is None:
+                    needs_check = True
         if needs_check:
             files_to_process.append(item)
 
@@ -749,6 +848,10 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                                  dst if operation == "backup_verification" else ""),
                             ).fetchone()
                         src_crc = cached_row[0] if cached_row else None
+                        # A metadata cache hit without a stored CRC is not a
+                        # reusable integrity result; recalculate rather than fail.
+                        if not src_crc:
+                            cached_operation_result = False
                         if operation == "backup_verification" and (
                             not cached_row or str(cached_row[1] or "").upper() != str(src_crc or "").upper()
                         ):
@@ -794,6 +897,28 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                         db_path, "integrity", relation["id"], src, "",
                         state="completed", source_crc=src_crc, verified=True,
                     )
+                # Generate a missing/stale pHash independently of CRC. If the
+                # CRC cache is current, cached_operation_result keeps us from
+                # rereading the file for CRC merely to build its visual hash.
+                try:
+                    from visual_similarity import get_cached_phash, get_or_create_phash, is_configured_photo
+                    photo_extensions = list_file_type_extensions(db_path).get("Fotos", [])
+                    if is_configured_photo(src, photo_extensions, excluded_extensions):
+                        if get_cached_phash(db_path, src, photo_extensions, excluded_extensions) is None:
+                            if get_or_create_phash(db_path, src, photo_extensions, excluded_extensions) is None:
+                                result["errors"] += 1
+                                result["issues"].append({
+                                    "catalog": relation["name"], "path": rel,
+                                    "issue": "perceptual_hash_unavailable",
+                                    "error": "No se pudo calcular la huella perceptual; el CRC32 sí se ha comprobado.",
+                                })
+                except Exception as phash_error:
+                    result["errors"] += 1
+                    result["issues"].append({
+                        "catalog": relation["name"], "path": rel,
+                        "issue": "perceptual_hash_unavailable",
+                        "error": "No se pudo calcular la huella perceptual; el CRC32 sí se ha comprobado: " + str(phash_error),
+                    })
             elif operation == "crc":
                 if destination:
                     if not os.path.isfile(dst):
@@ -849,87 +974,8 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 "catalog_total": catalog_total,
                 "pending_total": total,
             })
-    if operation == "duplicates":
-        # Perceptual hashes detect resized/recompressed photos with different CRCs.
-        try:
-            import imagehash
-            from PIL import Image
-            from pillow_heif import register_heif_opener
-            register_heif_opener()
-            try:
-                with connect_db(db_path) as conn:
-                    row = conn.execute(
-                        "SELECT value FROM config WHERE key = 'photo_similarity_threshold'"
-                    ).fetchone()
-            except sqlite3.OperationalError as exc:
-                # Some lightweight/test databases do not initialize general settings.
-                # Visual matching must remain optional and not break CRC duplicate search.
-                logger.debug("Photo similarity setting unavailable; using default 90%%: %s", exc)
-                row = None
-            try:
-                configured = int(row[0]) if row else 90
-            except (TypeError, ValueError):
-                configured = 90
-            threshold = max(50, min(100, configured))
-            # Only analyse extensions explicitly configured in the Fotos category.
-            # This keeps sidecars (for example .xmp) and unrelated formats out of
-            # perceptual photo matching, while respecting the user's extension settings.
-            configured_file_types = list_file_type_extensions(db_path)
-            image_extensions = {
-                str(ext).strip().lower()
-                for ext in configured_file_types.get("Fotos", [])
-                if str(ext).strip()
-            }
-            image_items = [item for item in catalog_files
-                           if os.path.splitext(item[1])[1].lower() in image_extensions
-                           and item[1] in duplicate_file_crc]
-            hashed_images = []
-            for item in image_items:
-                if cancel_event is not None and cancel_event.is_set():
-                    result["cancelled"] = True
-                    return result
-                relation, src, filename, rel, dst = item
-                try:
-                    with Image.open(src) as image:
-                        perceptual_hash = imagehash.phash(image.convert("RGB"))
-                    hashed_images.append({
-                        "hash": perceptual_hash, "crc32": duplicate_file_crc[src],
-                        "file": {"catalog": relation["name"], "path": rel},
-                    })
-                except Exception as exc:
-                    result["errors"] += 1
-                    result["issues"].append({
-                        "catalog": relation["name"], "path": rel,
-                        "error": "No se pudo calcular la similitud visual: " + str(exc),
-                    })
-            similar_groups = []
-            max_pairs = 5000
-            for left_index, left in enumerate(hashed_images):
-                if cancel_event is not None and cancel_event.is_set():
-                    result["cancelled"] = True
-                    return result
-                for right in hashed_images[left_index + 1:]:
-                    if left["crc32"] == right["crc32"]:
-                        continue
-                    distance = left["hash"] - right["hash"]
-                    similarity = round(100.0 * (1.0 - distance / left["hash"].hash.size), 1)
-                    if similarity >= threshold:
-                        similar_groups.append({"files": [left["file"], right["file"]],
-                                               "similarity": similarity})
-                        if len(similar_groups) >= max_pairs:
-                            result["similarity_truncated"] = True
-                            break
-                if len(similar_groups) >= max_pairs:
-                    break
-            similar_groups.sort(key=lambda item: -item["similarity"])
-            result["similar_groups"] = similar_groups
-            result["similarity_threshold"] = threshold
-        except ImportError as exc:
-            result["similar_groups"] = []
-            result["similarity_threshold"] = 90
-            result["issues"].append({
-                "error": "La búsqueda visual requiere ImageHash/Pillow: " + str(exc)
-            })
+    # Exact duplicate detection is CRC32-only. Perceptual photo matching is
+    # available as its own catalog operation and uses the persistent band index.
     if operation in {"duplicates", "crc"}:
         result["groups"] = [
             {"crc32": crc, "size": size, "files": items}

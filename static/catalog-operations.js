@@ -4,7 +4,8 @@
     integrity: en ? 'Integrity scan' : 'Comprobación de integridad',
     backup: en ? 'Backup' : 'Copia de seguridad',
     backup_verification: en ? 'Backup verification' : 'Verificación de copias',
-    duplicates: en ? 'Duplicate check' : 'Comprobación de duplicados'
+    duplicates: en ? 'Duplicate check' : 'Comprobación de duplicados',
+    similarity: en ? 'Photo similarity verification' : 'Verificación de similitud de fotografías'
   };
   let operation = null;
   const dialog = document.getElementById('catalog-selection-dialog');

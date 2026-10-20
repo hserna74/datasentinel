@@ -9,6 +9,7 @@ from filesystem_backup import (
     ensure_filesystem_backup_table,
     reconcile_catalog_file_registry,
     run_catalog_operation,
+    ensure_file_type_table,
 )
 
 
@@ -27,6 +28,10 @@ class CatalogIntegrityProgressTests(unittest.TestCase):
                    VALUES (?, ?, NULL, 1, 1)""",
                 ("Photos", self.source),
             )
+        # This suite isolates CRC-cache progress from photo pHash work.
+        ensure_file_type_table(self.db_path)
+        with connect_db(self.db_path) as conn:
+            conn.execute("UPDATE filesystem_file_types SET extensions = ? WHERE category = ?", ("", "Fotos"))
 
     def tearDown(self):
         self.temp.cleanup()
