@@ -159,6 +159,7 @@ def init_db():
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('integrity_validity_hours', '8')")
+    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('photo_similarity_threshold', '90')")
     c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
 
     conn.commit()
