@@ -28,6 +28,9 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - name: Set build timestamp
+        run: echo "BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
+
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
@@ -35,6 +38,10 @@ jobs:
           file: ./Dockerfile
           push: true
           provenance: false
+          build-args: |
+            BUILD_NUMBER=${{ github.run_number }}
+            BUILD_COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
           tags: |
             hserna74/beta:${{ github.run_number }}
             hserna74/beta:latest

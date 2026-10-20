@@ -19,6 +19,7 @@ from email_notifications import send_email_notification
 from events import emit_event, query_events, ensure_events_table
 from database import connect_db, configure_database
 from operation_manifest import cache_is_valid, mark_file_state
+from build_info import get_build_info
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ app = Flask(__name__)
 
 @app.context_processor
 def inject_ui_language():
-    return {"ui_language": get_ui_language()}
+    return {"ui_language": get_ui_language(), "build_info": get_build_info()}
 
 MEDIA_DIR = "/media/photos"
 VIDEO_DIR = os.getenv("VIDEO_DIR", "/media/video")
