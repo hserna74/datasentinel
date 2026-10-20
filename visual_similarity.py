@@ -13,6 +13,7 @@ HASH_BITS = 64
 BAND_BITS = 8
 BAND_COUNT = HASH_BITS // BAND_BITS
 DEFAULT_MAX_DISTANCE = 7
+VIDEO_EXTENSIONS = {".3g2", ".3gp", ".asf", ".avi", ".divx", ".f4v", ".flv", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".ogv", ".rm", ".rmvb", ".ts", ".vob", ".webm", ".wmv"}
 
 
 def normalize_extensions(extensions):
@@ -32,6 +33,7 @@ def is_configured_photo(path, photo_extensions, excluded_extensions=()):
     return (
         extension in normalize_extensions(photo_extensions)
         and extension not in normalize_extensions(excluded_extensions)
+        and extension not in VIDEO_EXTENSIONS
     )
 
 
