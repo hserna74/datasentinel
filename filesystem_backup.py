@@ -639,7 +639,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     """Run a selected operation against currently configured logical catalogs."""
     from collections import defaultdict
 
-    if operation not in {"backup", "backup_verification", "crc", "duplicates", "integrity"}:
+    if operation not in {"backup", "backup_verification", "crc", "duplicates", "integrity", "similarity"}:
         raise ValueError("Operación de catálogo no válida.")
     selected_ids = {int(value) for value in relation_ids}
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
@@ -684,6 +684,97 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 rel = os.path.relpath(src, source)
                 dst = os.path.join(destination, rel) if destination else None
                 catalog_files.append((relation, src, filename, rel, dst))
+
+    if operation == "similarity":
+        # Visual similarity is deliberately separate from CRC duplicate detection.
+        # Only extensions configured in the Fotos category are fingerprinted.
+        from visual_similarity import get_or_create_phash, find_similar_photos
+        configured_file_types = list_file_type_extensions(db_path)
+        photo_extensions = configured_file_types.get("Fotos", [])
+        excluded_photo_extensions = excluded_extensions
+        photo_items = [
+            item for item in catalog_files
+            if os.path.splitext(item[1])[1].lower() in {
+                str(ext).strip().lower() if str(ext).strip().startswith(".")
+                else "." + str(ext).strip().lower()
+                for ext in photo_extensions if str(ext).strip()
+            }
+        ]
+        allowed_paths = {os.path.abspath(item[1]) for item in photo_items}
+        try:
+            with connect_db(db_path) as conn:
+                row = conn.execute(
+                    "SELECT value FROM config WHERE key = 'photo_similarity_threshold'"
+                ).fetchone()
+            configured_threshold = int(row[0]) if row and row[0] else 90
+        except (sqlite3.Error, TypeError, ValueError):
+            configured_threshold = 90
+        threshold = max(50, min(100, configured_threshold))
+        max_distance = min(7, int((100 - threshold) * 64 / 100))
+        result["threshold"] = threshold
+        result["photo_files"] = len(photo_items)
+        fingerprints = {}
+        for index, item in enumerate(photo_items, 1):
+            if cancel_event is not None and cancel_event.is_set():
+                result["cancelled"] = True
+                return result
+            relation, src, filename, rel, dst = item
+            fingerprint = get_or_create_phash(
+                db_path, src, photo_extensions, excluded_photo_extensions
+            )
+            if fingerprint is None:
+                result["errors"] += 1
+                result["issues"].append({
+                    "catalog": relation["name"], "path": rel,
+                    "error": "No se pudo calcular la huella perceptual de la imagen.",
+                })
+            else:
+                fingerprints[os.path.abspath(src)] = {
+                    "catalog": relation["name"], "path": rel, "phash": fingerprint
+                }
+            result["processed"] = index
+            if progress_callback:
+                progress_callback({
+                    "progress": round(index / max(1, len(photo_items)) * 100),
+                    "message": f"Huella de imagen: {filename} ({index}/{len(photo_items)})",
+                    "catalog_total": len(photo_items), "pending_total": len(photo_items),
+                })
+        # Query the band index, then enforce the configured Hamming-distance threshold.
+        # A path pair is emitted once even though both directions are examined.
+        pairs = {}
+        for index, (path, item) in enumerate(sorted(fingerprints.items()), 1):
+            if cancel_event is not None and cancel_event.is_set():
+                result["cancelled"] = True
+                return result
+            matches = find_similar_photos(
+                db_path, path, photo_extensions, excluded_photo_extensions, max_distance
+            )
+            for match in matches:
+                other_path = os.path.abspath(match["filepath"])
+                if other_path not in allowed_paths or other_path not in fingerprints:
+                    continue
+                pair = tuple(sorted((path, other_path)))
+                if pair[0] == pair[1]:
+                    continue
+                pairs[pair] = match["distance"]
+        groups = {}
+        for (left, right), distance in pairs.items():
+            left_item, right_item = fingerprints[left], fingerprints[right]
+            key = (left_item["catalog"], right_item["catalog"])
+            groups.setdefault(key, []).append({
+                "distance": distance,
+                "similarity": round((1 - distance / 64) * 100, 2),
+                "files": [
+                    {"catalog": left_item["catalog"], "path": left_item["path"]},
+                    {"catalog": right_item["catalog"], "path": right_item["path"]},
+                ],
+            })
+        result["groups"] = [
+            {"catalogs": list(key), "matches": sorted(value, key=lambda match: (match["distance"], match["files"][0]["path"]))}
+            for key, value in sorted(groups.items())
+        ]
+        result["match_count"] = len(pairs)
+        return result
 
     catalog_total = len(catalog_files)
     integrity_ttl = _integrity_cache_ttl_seconds(db_path) if operation == "integrity" else None
