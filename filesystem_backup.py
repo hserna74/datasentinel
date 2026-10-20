@@ -779,6 +779,9 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     catalog_total = len(catalog_files)
     integrity_ttl = _integrity_cache_ttl_seconds(db_path) if operation == "integrity" else None
     files_to_process = []
+    photo_extensions = list_file_type_extensions(db_path).get("Fotos", []) if operation == "integrity" else []
+    if operation == "integrity":
+        from visual_similarity import get_cached_phash, is_configured_photo
     for item in catalog_files:
         relation, src, filename, rel, dst = item
         needs_check = True
@@ -789,6 +792,11 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             )
             if os.path.splitext(src)[1].lower() == ".pdf":
                 needs_check = True
+            # A current CRC result can be reused even if this photo's pHash is
+            # missing or stale; that condition only schedules the pHash work.
+            if is_configured_photo(src, photo_extensions, excluded_extensions):
+                if get_cached_phash(db_path, src, photo_extensions, excluded_extensions) is None:
+                    needs_check = True
         if needs_check:
             files_to_process.append(item)
 
@@ -840,6 +848,10 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                                  dst if operation == "backup_verification" else ""),
                             ).fetchone()
                         src_crc = cached_row[0] if cached_row else None
+                        # A metadata cache hit without a stored CRC is not a
+                        # reusable integrity result; recalculate rather than fail.
+                        if not src_crc:
+                            cached_operation_result = False
                         if operation == "backup_verification" and (
                             not cached_row or str(cached_row[1] or "").upper() != str(src_crc or "").upper()
                         ):
@@ -885,6 +897,28 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                         db_path, "integrity", relation["id"], src, "",
                         state="completed", source_crc=src_crc, verified=True,
                     )
+                # Generate a missing/stale pHash independently of CRC. If the
+                # CRC cache is current, cached_operation_result keeps us from
+                # rereading the file for CRC merely to build its visual hash.
+                try:
+                    from visual_similarity import get_cached_phash, get_or_create_phash, is_configured_photo
+                    photo_extensions = list_file_type_extensions(db_path).get("Fotos", [])
+                    if is_configured_photo(src, photo_extensions, excluded_extensions):
+                        if get_cached_phash(db_path, src, photo_extensions, excluded_extensions) is None:
+                            if get_or_create_phash(db_path, src, photo_extensions, excluded_extensions) is None:
+                                result["errors"] += 1
+                                result["issues"].append({
+                                    "catalog": relation["name"], "path": rel,
+                                    "issue": "perceptual_hash_unavailable",
+                                    "error": "No se pudo calcular la huella perceptual; el CRC32 sí se ha comprobado.",
+                                })
+                except Exception as phash_error:
+                    result["errors"] += 1
+                    result["issues"].append({
+                        "catalog": relation["name"], "path": rel,
+                        "issue": "perceptual_hash_unavailable",
+                        "error": "No se pudo calcular la huella perceptual; el CRC32 sí se ha comprobado: " + str(phash_error),
+                    })
             elif operation == "crc":
                 if destination:
                     if not os.path.isfile(dst):
