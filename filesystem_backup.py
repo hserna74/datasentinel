@@ -974,87 +974,8 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 "catalog_total": catalog_total,
                 "pending_total": total,
             })
-    if operation == "duplicates":
-        # Perceptual hashes detect resized/recompressed photos with different CRCs.
-        try:
-            import imagehash
-            from PIL import Image
-            from pillow_heif import register_heif_opener
-            register_heif_opener()
-            try:
-                with connect_db(db_path) as conn:
-                    row = conn.execute(
-                        "SELECT value FROM config WHERE key = 'photo_similarity_threshold'"
-                    ).fetchone()
-            except sqlite3.OperationalError as exc:
-                # Some lightweight/test databases do not initialize general settings.
-                # Visual matching must remain optional and not break CRC duplicate search.
-                logger.debug("Photo similarity setting unavailable; using default 90%%: %s", exc)
-                row = None
-            try:
-                configured = int(row[0]) if row else 90
-            except (TypeError, ValueError):
-                configured = 90
-            threshold = max(50, min(100, configured))
-            # Only analyse extensions explicitly configured in the Fotos category.
-            # This keeps sidecars (for example .xmp) and unrelated formats out of
-            # perceptual photo matching, while respecting the user's extension settings.
-            configured_file_types = list_file_type_extensions(db_path)
-            image_extensions = {
-                str(ext).strip().lower()
-                for ext in configured_file_types.get("Fotos", [])
-                if str(ext).strip()
-            }
-            image_items = [item for item in catalog_files
-                           if os.path.splitext(item[1])[1].lower() in image_extensions
-                           and item[1] in duplicate_file_crc]
-            hashed_images = []
-            for item in image_items:
-                if cancel_event is not None and cancel_event.is_set():
-                    result["cancelled"] = True
-                    return result
-                relation, src, filename, rel, dst = item
-                try:
-                    with Image.open(src) as image:
-                        perceptual_hash = imagehash.phash(image.convert("RGB"))
-                    hashed_images.append({
-                        "hash": perceptual_hash, "crc32": duplicate_file_crc[src],
-                        "file": {"catalog": relation["name"], "path": rel},
-                    })
-                except Exception as exc:
-                    result["errors"] += 1
-                    result["issues"].append({
-                        "catalog": relation["name"], "path": rel,
-                        "error": "No se pudo calcular la similitud visual: " + str(exc),
-                    })
-            similar_groups = []
-            max_pairs = 5000
-            for left_index, left in enumerate(hashed_images):
-                if cancel_event is not None and cancel_event.is_set():
-                    result["cancelled"] = True
-                    return result
-                for right in hashed_images[left_index + 1:]:
-                    if left["crc32"] == right["crc32"]:
-                        continue
-                    distance = left["hash"] - right["hash"]
-                    similarity = round(100.0 * (1.0 - distance / left["hash"].hash.size), 1)
-                    if similarity >= threshold:
-                        similar_groups.append({"files": [left["file"], right["file"]],
-                                               "similarity": similarity})
-                        if len(similar_groups) >= max_pairs:
-                            result["similarity_truncated"] = True
-                            break
-                if len(similar_groups) >= max_pairs:
-                    break
-            similar_groups.sort(key=lambda item: -item["similarity"])
-            result["similar_groups"] = similar_groups
-            result["similarity_threshold"] = threshold
-        except ImportError as exc:
-            result["similar_groups"] = []
-            result["similarity_threshold"] = 90
-            result["issues"].append({
-                "error": "La búsqueda visual requiere ImageHash/Pillow: " + str(exc)
-            })
+    # Exact duplicate detection is CRC32-only. Perceptual photo matching is
+    # available as its own catalog operation and uses the persistent band index.
     if operation in {"duplicates", "crc"}:
         result["groups"] = [
             {"crc32": crc, "size": size, "files": items}
