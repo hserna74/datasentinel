@@ -659,6 +659,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     result = {"operation": operation, "catalogs": [r["name"] for r in relations],
               "processed": 0, "errors": 0, "issues": [], "groups": []}
     grouped = defaultdict(list)
+    duplicate_file_crc = {}
     excluded_folders = _configured_excluded_folders(db_path)
     excluded_extensions = _configured_excluded_extensions(db_path)
     if operation == "integrity":
@@ -831,6 +832,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                         )
             elif operation == "duplicates":
                 grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
+                duplicate_file_crc[src] = src_crc
         except (OSError, IOError) as exc:
             result["errors"] += 1
             result["issues"].append({"catalog": relation["name"], "path": rel, "error": str(exc)})
@@ -845,6 +847,72 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 ),
                 "catalog_total": catalog_total,
                 "pending_total": total,
+            })
+    if operation == "duplicates":
+        # Perceptual hashes detect resized/recompressed photos with different CRCs.
+        try:
+            import imagehash
+            from PIL import Image
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+            with connect_db(db_path) as conn:
+                row = conn.execute("SELECT value FROM config WHERE key = 'photo_similarity_threshold'").fetchone()
+            try:
+                configured = int(row[0]) if row else 90
+            except (TypeError, ValueError):
+                configured = 90
+            threshold = max(50, min(100, configured))
+            image_extensions = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff",
+                                ".bmp", ".gif", ".heic", ".heif", ".avif"}
+            image_items = [item for item in catalog_files
+                           if os.path.splitext(item[1])[1].lower() in image_extensions
+                           and item[1] in duplicate_file_crc]
+            hashed_images = []
+            for item in image_items:
+                if cancel_event is not None and cancel_event.is_set():
+                    result["cancelled"] = True
+                    return result
+                relation, src, filename, rel, dst = item
+                try:
+                    with Image.open(src) as image:
+                        perceptual_hash = imagehash.phash(image.convert("RGB"))
+                    hashed_images.append({
+                        "hash": perceptual_hash, "crc32": duplicate_file_crc[src],
+                        "file": {"catalog": relation["name"], "path": rel},
+                    })
+                except Exception as exc:
+                    result["errors"] += 1
+                    result["issues"].append({
+                        "catalog": relation["name"], "path": rel,
+                        "error": "No se pudo calcular la similitud visual: " + str(exc),
+                    })
+            similar_groups = []
+            max_pairs = 5000
+            for left_index, left in enumerate(hashed_images):
+                if cancel_event is not None and cancel_event.is_set():
+                    result["cancelled"] = True
+                    return result
+                for right in hashed_images[left_index + 1:]:
+                    if left["crc32"] == right["crc32"]:
+                        continue
+                    distance = left["hash"] - right["hash"]
+                    similarity = round(100.0 * (1.0 - distance / left["hash"].hash.size), 1)
+                    if similarity >= threshold:
+                        similar_groups.append({"files": [left["file"], right["file"]],
+                                               "similarity": similarity})
+                        if len(similar_groups) >= max_pairs:
+                            result["similarity_truncated"] = True
+                            break
+                if len(similar_groups) >= max_pairs:
+                    break
+            similar_groups.sort(key=lambda item: -item["similarity"])
+            result["similar_groups"] = similar_groups
+            result["similarity_threshold"] = threshold
+        except ImportError as exc:
+            result["similar_groups"] = []
+            result["similarity_threshold"] = 90
+            result["issues"].append({
+                "error": "La búsqueda visual requiere ImageHash/Pillow: " + str(exc)
             })
     if operation in {"duplicates", "crc"}:
         result["groups"] = [
