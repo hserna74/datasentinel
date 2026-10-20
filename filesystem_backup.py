@@ -871,8 +871,15 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             except (TypeError, ValueError):
                 configured = 90
             threshold = max(50, min(100, configured))
-            image_extensions = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff",
-                                ".bmp", ".gif", ".heic", ".heif", ".avif"}
+            # Only analyse extensions explicitly configured in the Fotos category.
+            # This keeps sidecars (for example .xmp) and unrelated formats out of
+            # perceptual photo matching, while respecting the user's extension settings.
+            configured_file_types = list_file_type_extensions(db_path)
+            image_extensions = {
+                str(ext).strip().lower()
+                for ext in configured_file_types.get("Fotos", [])
+                if str(ext).strip()
+            }
             image_items = [item for item in catalog_files
                            if os.path.splitext(item[1])[1].lower() in image_extensions
                            and item[1] in duplicate_file_crc]
