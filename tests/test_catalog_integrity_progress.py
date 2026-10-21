@@ -104,9 +104,11 @@ class CatalogIntegrityProgressTests(unittest.TestCase):
         self.assertEqual(second["catalog_total"], 2)
         self.assertEqual(second["pending_total"], 0)
         self.assertEqual(second["processed"], 0)
-        self.assertEqual(updates[0]["progress"], 100)
+        # The queue now receives an initial catalog-preparation heartbeat;
+        # when there is no work left, the final preparation update is 100%.
+        self.assertEqual(updates[-1]["progress"], 100)
         self.assertIn("Catálogo: 2 archivos; requieren comprobación: 0",
-                      updates[0]["message"])
+                      updates[-1]["message"])
 
 
 if __name__ == "__main__":
