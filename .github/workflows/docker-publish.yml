@@ -45,3 +45,4 @@ jobs:
           tags: |
             hserna74/beta:${{ github.run_number }}
             hserna74/beta:latest
+            hserna74/synology-photo-checker:latest
