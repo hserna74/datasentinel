@@ -68,6 +68,13 @@ def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     configure_database(DB_PATH)
     conn = connect_db(DB_PATH)
+    # Remove legacy photo-similarity state; backups and CRC checks do not use it.
+    try:
+        conn.execute("DELETE FROM config WHERE key = 'photo_similarity_threshold'")
+    except sqlite3.OperationalError:
+        pass  # Fresh databases may not have the config table yet.
+    conn.execute("DROP TABLE IF EXISTS visual_hash_bands")
+    conn.execute("DROP TABLE IF EXISTS visual_hashes")
     c = conn.cursor()
     
     # Tabla para el detalle de fotos
