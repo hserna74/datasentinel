@@ -568,13 +568,16 @@ def run_manual_backup(task_id):
             "current_file": "", "processed": 0, "total": 0,
             "copied": 0, "skipped": 0, "errors": 0, "percent": 0
         }
+    backup_result = None
     try:
         # A configured relation table is authoritative: once the user defines
         # relations, only enabled source/destination pairs are processed.
         from filesystem_backup import list_filesystem_backup_relations, run_configured_filesystem_backups
         relations = list_filesystem_backup_relations(DB_PATH)
         if relations:
-            run_configured_filesystem_backups(DB_PATH, update_backup_progress_global, backup_cancel_flag)
+            backup_result = run_configured_filesystem_backups(
+                DB_PATH, update_backup_progress_global, backup_cancel_flag
+            )
         else:
             # Compatibility for existing installations that have not configured
             # any relation yet; legacy photo backup remains available.
@@ -610,6 +613,37 @@ def run_manual_backup(task_id):
         )
         conn.commit()
         conn.close()
+
+        # SMTP summaries for backups complement scan notifications. Delivery is
+        # opt-in and send_email_notification never raises into the backup worker.
+        if state not in ("SKIPPED",):
+            copied = int((backup_result or {}).get("copied", backup_status.get("copied", 0)) or 0)
+            skipped = int((backup_result or {}).get("skipped", backup_status.get("skipped", 0)) or 0)
+            errors = int((backup_result or {}).get("errors", backup_status.get("errors", 0)) or 0)
+            conflicts = int((backup_result or {}).get("crc_conflicts", backup_status.get("crc_conflicts", 0)) or 0)
+            cancelled = state == "CANCELLED"
+            has_issues = bool(errors or conflicts or cancelled or state == "ERROR")
+            if get_ui_language() == "es":
+                subject = f"DataSentinel — resultado de copia #{run_id}: {state}"
+                body = (
+                    f"Copia de seguridad #{run_id}: {state}\\n"
+                    f"Archivos copiados: {copied}\\n"
+                    f"Archivos omitidos: {skipped}\\n"
+                    f"Errores: {errors}\\n"
+                    f"Conflictos CRC32 pendientes: {conflicts}\\n"
+                    f"Resultado: {step}"
+                )
+            else:
+                subject = f"DataSentinel — backup result #{run_id}: {state}"
+                body = (
+                    f"Backup #{run_id}: {state}\\n"
+                    f"Files copied: {copied}\\n"
+                    f"Files skipped: {skipped}\\n"
+                    f"Errors: {errors}\\n"
+                    f"Pending CRC32 conflicts: {conflicts}\\n"
+                    f"Result: {step}"
+                )
+            send_email_notification(subject, body, has_issues=has_issues)
 
 
 @app.route('/api/status')
