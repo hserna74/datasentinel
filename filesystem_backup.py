@@ -663,9 +663,11 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     duplicate_file_crc = {}
     excluded_folders = _configured_excluded_folders(db_path)
     excluded_extensions = _configured_excluded_extensions(db_path)
-    if operation == "integrity":
-        reconcile_catalog_file_registry(db_path)
-
+    # La integridad recorre los catálogos seleccionados directamente. No hace falta
+    # reconciliar antes el registro del catálogo: eso provoca un escaneo adicional
+    # y mezcla una tarea de catálogo (filesystem_backup) con la comprobación de
+    # integridad. Los archivos nuevos se registran cuando mark_file_state guarda
+    # el resultado; las fotos sin pHash se fuerzan a procesar más abajo.
     catalog_files = []
     for relation in relations:
         source = relation["source_path"]
