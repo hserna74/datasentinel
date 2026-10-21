@@ -358,5 +358,51 @@ class FilesystemBackupTests(unittest.TestCase):
                                 for event in events))
 
 
+    def test_integrity_backfills_empty_visual_hash_tables_without_catalog_reconciliation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "photos")
+            os.mkdir(source)
+            photo_a = os.path.join(source, "one.jpg")
+            photo_b = os.path.join(source, "two.jpeg")
+            for path in (photo_a, photo_b):
+                with open(path, "wb") as handle:
+                    handle.write(b"photo fixture")
+            relation_id = add_filesystem_backup_relation(db, "Fotos personales", source, "")
+
+            # An initial integrity scan must populate perceptual hashes and all
+            # index bands, but it must not run the backup catalog reconciliation.
+            with patch("filesystem_backup.reconcile_catalog_file_registry",
+                       side_effect=AssertionError("La integridad no debe reconciliar el catálogo")) as reconcile:
+                with patch("visual_similarity.calculate_phash", side_effect=[
+                    "0123456789abcdef", "fedcba9876543210"
+                ]) as calculate:
+                    result = run_catalog_operation(db, "integrity", [relation_id])
+
+            reconcile.assert_not_called()
+            self.assertEqual(calculate.call_count, 2)
+            self.assertEqual(result["photo_files_total"], 2)
+            self.assertEqual(result["photo_hashes_pending"], 2)
+            self.assertEqual(result["photo_hashes_created"], 2)
+
+            with connect_db(db) as conn:
+                hashes = conn.execute(
+                    "SELECT filepath, algorithm, phash FROM visual_hashes ORDER BY filepath"
+                ).fetchall()
+                band_counts = dict(conn.execute(
+                    "SELECT filepath, COUNT(*) FROM visual_hash_bands GROUP BY filepath"
+                ).fetchall())
+
+            self.assertEqual(len(hashes), 2)
+            self.assertEqual({row[1] for row in hashes}, {"phash64-v1"})
+            self.assertEqual({row[2] for row in hashes},
+                             {"0123456789abcdef", "fedcba9876543210"})
+            self.assertEqual(band_counts, {
+                os.path.abspath(photo_a): 8,
+                os.path.abspath(photo_b): 8,
+            })
+
+
 if __name__ == "__main__":
     unittest.main()
+
