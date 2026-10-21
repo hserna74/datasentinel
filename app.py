@@ -548,8 +548,10 @@ def update_backup_progress_global(progress):
             emit_event(DB_PATH, "WARNING" if step.startswith("Backup omitido") else "INFO", "backup", ("Copia de seguridad omitida: " + step if get_ui_language() == "es" else "Backup skipped: " + step))
 
 
-def run_manual_backup():
-    """Ejecuta un backup independiente del escaneo y guarda su historial."""
+def run_manual_backup(task_id):
+    """Ejecuta un backup explícito de la cola y guarda su historial."""
+    if not task_id:
+        raise ValueError("Una copia de seguridad requiere una tarea explícita en la cola.")
     global backup_status
     started = datetime.now()
     with backup_lock:
@@ -559,7 +561,7 @@ def run_manual_backup():
         run_id = cursor.lastrowid
         conn.commit()
         conn.close()
-        emit_event(DB_PATH, "INFO", "backup", "Solicitud de copia de seguridad manual aceptada" if get_ui_language() == "es" else "Manual backup request accepted", task_id=run_id)
+        emit_event(DB_PATH, "INFO", "backup", "Solicitud de copia de seguridad manual aceptada" if get_ui_language() == "es" else "Manual backup request accepted", task_id=run_id, details={"queue_task_id": task_id, "backup_run_id": run_id})
         backup_cancel_flag.clear()
         backup_status = {
             "is_running": True, "step": "Preparando copia de seguridad",
@@ -578,7 +580,7 @@ def run_manual_backup():
             # any relation yet; legacy photo backup remains available.
             run_photo_backup(
                 DB_PATH, MEDIA_DIR, get_config, init_db,
-                update_backup_progress_global, backup_cancel_flag, force=True
+                update_backup_progress_global, backup_cancel_flag, force=True, task_id=task_id
             )
     except Exception as exc:
         logger.exception("Error inesperado durante backup manual")
@@ -786,6 +788,8 @@ def _run_queued_backup(payload, cancel_event):
     """Run the manual backup and mirror its live file counter into the task queue."""
     stop_monitor = threading.Event()
     task_id = payload.get("_task_id")
+    if not task_id:
+        raise ValueError("La copia de seguridad requiere un identificador de tarea en la cola.")
 
     def monitor_cancel_and_progress():
         while not stop_monitor.wait(0.2):
@@ -809,7 +813,7 @@ def _run_queued_backup(payload, cancel_event):
     monitor = threading.Thread(target=monitor_cancel_and_progress, daemon=True)
     monitor.start()
     try:
-        run_manual_backup()
+        run_manual_backup(task_id)
         status = backup_status.copy()
         processed = int(status.get("processed", 0) or 0)
         total = int(status.get("total", 0) or 0)
