@@ -71,5 +71,43 @@ class VisualSimilarityTests(unittest.TestCase):
         )
 
 
+    def test_cached_hash_is_pending_when_similarity_bands_are_missing_and_index_is_repaired(self):
+        with patch.object(similarity, "calculate_phash", return_value="0123456789abcdef") as calc:
+            expected = similarity.get_or_create_phash(self.db, self.photo, [".jpg"])
+        calc.assert_called_once()
+
+        with similarity.connect_db(self.db) as conn:
+            conn.execute(
+                "DELETE FROM visual_hash_bands WHERE filepath = ? AND band_index = 3",
+                (os.path.abspath(self.photo),),
+            )
+
+        # A stored pHash without its search-map bands is not a valid cache hit.
+        self.assertIsNone(similarity.get_cached_phash(self.db, self.photo, [".jpg"]))
+
+        # The existing pHash is enough to rebuild the index; decoding the image
+        # and recalculating the fingerprint should not be necessary.
+        with patch.object(
+            similarity, "calculate_phash",
+            side_effect=AssertionError("No debe recalcularse una huella ya válida"),
+        ):
+            repaired = similarity.get_or_create_phash(self.db, self.photo, [".jpg"])
+
+        self.assertEqual(repaired, expected)
+        self.assertEqual(
+            similarity.get_cached_phash(self.db, self.photo, [".jpg"]), expected
+        )
+        with similarity.connect_db(self.db) as conn:
+            rows = conn.execute(
+                """SELECT band_index, band_value FROM visual_hash_bands
+                   WHERE filepath = ? AND algorithm = ? ORDER BY band_index""",
+                (os.path.abspath(self.photo), similarity.ALGORITHM),
+            ).fetchall()
+        self.assertEqual(
+            [(row[0], row[1]) for row in rows],
+            list(enumerate(similarity._bands(expected))),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

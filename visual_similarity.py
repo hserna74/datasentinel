@@ -78,8 +78,37 @@ def hamming_distance(left, right):
     return bin(value).count("1")
 
 
+def _has_complete_band_index(conn, absolute_path, phash):
+    """A cached fingerprint is usable only when all eight search-index bands match it."""
+    try:
+        expected = [(index, band) for index, band in enumerate(_bands(phash))]
+    except (TypeError, ValueError):
+        return False
+    rows = conn.execute(
+        """SELECT band_index, band_value FROM visual_hash_bands
+           WHERE filepath = ? AND algorithm = ? ORDER BY band_index""",
+        (absolute_path, ALGORITHM),
+    ).fetchall()
+    return [(row[0], row[1]) for row in rows] == expected
+
+
+def _replace_band_index(conn, absolute_path, phash):
+    """Rebuild the searchable band index from an existing valid perceptual hash."""
+    bands = _bands(phash)
+    conn.execute(
+        "DELETE FROM visual_hash_bands WHERE filepath = ? AND algorithm = ?",
+        (absolute_path, ALGORITHM),
+    )
+    conn.executemany(
+        """INSERT INTO visual_hash_bands
+           (filepath, algorithm, band_index, band_value) VALUES (?, ?, ?, ?)""",
+        [(absolute_path, ALGORITHM, index, band)
+         for index, band in enumerate(bands)],
+    )
+
+
 def get_cached_phash(db_path, path, photo_extensions, excluded_extensions=()):
-    """Return a fingerprint only when its file signature and algorithm are current."""
+    """Return a current fingerprint only if its full similarity index is present."""
     if not is_configured_photo(path, photo_extensions, excluded_extensions):
         return None
     try:
@@ -87,15 +116,16 @@ def get_cached_phash(db_path, path, photo_extensions, excluded_extensions=()):
     except OSError:
         return None
     ensure_visual_hash_tables(db_path)
+    absolute_path = os.path.abspath(path)
     with connect_db(db_path) as conn:
         row = conn.execute(
             "SELECT mtime_ns, size, algorithm, phash FROM visual_hashes WHERE filepath = ?",
-            (os.path.abspath(path),),
+            (absolute_path,),
         ).fetchone()
-    if row and row[0] == stat.st_mtime_ns and row[1] == stat.st_size and row[2] == ALGORITHM:
-        return row[3]
+        if (row and row[0] == stat.st_mtime_ns and row[1] == stat.st_size
+                and row[2] == ALGORITHM and _has_complete_band_index(conn, absolute_path, row[3])):
+            return row[3]
     return None
-
 
 def calculate_phash(path, photo_extensions, excluded_extensions=()):
     """Calculate a 64-bit pHash only for configured, non-excluded photo extensions."""
@@ -123,19 +153,27 @@ def get_or_create_phash(db_path, path, photo_extensions, excluded_extensions=())
     except OSError:
         return None
     ensure_visual_hash_tables(db_path)
+    absolute_path = os.path.abspath(path)
     with connect_db(db_path) as conn:
         row = conn.execute(
             "SELECT mtime_ns, size, algorithm, phash FROM visual_hashes WHERE filepath = ?",
-            (os.path.abspath(path),),
+            (absolute_path,),
         ).fetchone()
         if row and row[0] == stat.st_mtime_ns and row[1] == stat.st_size and row[2] == ALGORITHM:
-            return row[3]
+            try:
+                if _has_complete_band_index(conn, absolute_path, row[3]):
+                    return row[3]
+                # The hash exists, but its search map is absent or incomplete.
+                # Repair the index without decoding the original image again.
+                _replace_band_index(conn, absolute_path, row[3])
+                return row[3]
+            except (TypeError, ValueError):
+                # Malformed cached hash: fall through and recalculate it.
+                pass
     phash = calculate_phash(path, photo_extensions, excluded_extensions)
     if phash is None:
         return None
-    absolute_path = os.path.abspath(path)
     with connect_db(db_path) as conn:
-        conn.execute("DELETE FROM visual_hash_bands WHERE filepath = ?", (absolute_path,))
         conn.execute(
             """INSERT INTO visual_hashes (filepath, mtime_ns, size, algorithm, phash, updated_at)
                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
@@ -145,12 +183,7 @@ def get_or_create_phash(db_path, path, photo_extensions, excluded_extensions=())
                  updated_at=CURRENT_TIMESTAMP""",
             (absolute_path, stat.st_mtime_ns, stat.st_size, ALGORITHM, phash),
         )
-        conn.executemany(
-            """INSERT INTO visual_hash_bands
-               (filepath, algorithm, band_index, band_value) VALUES (?, ?, ?, ?)""",
-            [(absolute_path, ALGORITHM, index, band)
-             for index, band in enumerate(_bands(phash))],
-        )
+        _replace_band_index(conn, absolute_path, phash)
     return phash
 
 
