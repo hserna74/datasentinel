@@ -63,8 +63,8 @@ def ensure_operation_file_state_table(db_path):
             """)
             columns = {row[1] for row in conn.execute("PRAGMA table_info(operation_file_state)")}
             # Existing installations need these additional identity/change markers.
-            # NULL values deliberately invalidate old cache rows once, then get
-            # populated by mark_file_state after a fresh verification.
+            # Legacy integrity rows with a stored CRC have a compatibility path
+            # in cache_is_valid; other operations require these markers to match.
             for column, declaration in (
                 ("source_ctime_ns", "INTEGER"),
                 ("source_inode", "INTEGER"),
@@ -117,7 +117,7 @@ def cache_is_valid(db_path, operation, relation_id, filepath, destination_path="
             row = conn.execute("""
                 SELECT state, source_size, source_mtime_ns, destination_size,
                        destination_mtime_ns, source_ctime_ns, source_inode,
-                       destination_ctime_ns, destination_inode, verified_at
+                       destination_ctime_ns, destination_inode, verified_at, source_crc
                 FROM operation_file_state
                 WHERE operation=? AND relation_id=? AND filepath=? AND destination_path=?
             """, (operation, int(relation_id or 0), filepath, destination_path or "")).fetchone()
@@ -136,6 +136,20 @@ def cache_is_valid(db_path, operation, relation_id, filepath, destination_path="
                 ttl = DEFAULT_CACHE_TTL_SECONDS
         if time.time() - float(row[9]) > ttl:
             return False
+        # Older integrity manifests predate ctime/inode tracking. Preserve their
+        # verified CRC result when the file's size and mtime still match, the
+        # result is within the configured TTL, and there is no destination.
+        # This compatibility path is deliberately limited to integrity: backup
+        # and backup-verification decisions still require the full signature.
+        if (operation == "integrity" and not destination_path
+                and row[5] is None and row[6] is None
+                and row[10] is not None):
+            return (
+                row[1] == source_signature[0]
+                and row[2] == source_signature[1]
+                and row[3] is None
+                and row[4] is None
+            )
         return (
             row[1] == source_signature[0]
             and row[2] == source_signature[1]

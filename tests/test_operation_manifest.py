@@ -124,6 +124,32 @@ class OperationManifestTests(unittest.TestCase):
             self.assertEqual(backup_cache_ttl_seconds(), 7 * 24 * 60 * 60)
 
 
+    def test_legacy_integrity_cache_without_ctime_or_inode_is_reused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, "state.db")
+            source = os.path.join(temp, "source.bin")
+            with open(source, "wb") as stream:
+                stream.write(b"previously verified content")
+
+            mark_file_state(
+                db, "integrity", 0, source, "",
+                state="completed", source_crc="AABBCCDD", verified=True,
+            )
+            with connect_db(db) as conn:
+                conn.execute("""
+                    UPDATE operation_file_state
+                    SET source_ctime_ns = NULL, source_inode = NULL
+                    WHERE operation = 'integrity'
+                """)
+
+            self.assertTrue(cache_is_valid(
+                db, "integrity", 0, source, "", max_age_seconds=3600
+            ))
+            # The compatibility behavior must not weaken other operation types.
+            self.assertFalse(cache_is_valid(
+                db, "backup", 0, source, "", max_age_seconds=3600
+            ))
+
 if __name__ == "__main__":
     unittest.main()
 
