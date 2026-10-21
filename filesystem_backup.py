@@ -669,6 +669,14 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     # integridad. Los archivos nuevos se registran cuando mark_file_state guarda
     # el resultado; las fotos sin pHash se fuerzan a procesar más abajo.
     catalog_files = []
+    files_discovered = 0
+    if progress_callback:
+        progress_callback({
+            "progress": 0,
+            "message": "Preparando catálogo: iniciando recorrido de ficheros.",
+            "catalog_total": 0,
+            "pending_total": 0,
+        })
     for relation in relations:
         source = relation["source_path"]
         if not os.path.isdir(source):
@@ -677,6 +685,13 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                                      "error": "No existe el directorio de origen."})
             continue
         destination = relation.get("destination_path")
+        if progress_callback:
+            progress_callback({
+                "progress": 0,
+                "message": f"Preparando catálogo {relation['name']}: localizando ficheros.",
+                "catalog_total": files_discovered,
+                "pending_total": 0,
+            })
         for root, dirs, files in os.walk(source):
             dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
             for filename in sorted(files):
@@ -686,6 +701,20 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 rel = os.path.relpath(src, source)
                 dst = os.path.join(destination, rel) if destination else None
                 catalog_files.append((relation, src, filename, rel, dst))
+                files_discovered += 1
+                # Large libraries can spend appreciable time just enumerating their
+                # files. Report periodic heartbeats so the task is visibly alive
+                # before CRC checks or pHash generation begins.
+                if progress_callback and files_discovered % 500 == 0:
+                    progress_callback({
+                        "progress": 0,
+                        "message": (
+                            f"Preparando catálogo {relation['name']}: "
+                            f"{files_discovered} ficheros localizados."
+                        ),
+                        "catalog_total": files_discovered,
+                        "pending_total": 0,
+                    })
 
     if operation == "similarity":
         # Visual similarity is deliberately separate from CRC duplicate detection.

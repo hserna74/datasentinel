@@ -511,6 +511,10 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                     const scanRunning = !!data.is_running;
                     // The integrity page has its own task-aware status poller.
                     const integrityPage = !!document.querySelector('[data-view="integrity"]');
+                    // Catalog integrity is driven by the persistent task queue.
+                    // Do not let this legacy scan poller overwrite its status or
+                    // re-enable the scan button while the queued task is running.
+                    if (integrityPage) return;
 
                     if (backupRunning) {
                         btn.disabled = true;

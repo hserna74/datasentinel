@@ -448,6 +448,33 @@ class FilesystemBackupTests(unittest.TestCase):
             })
 
 
+    def test_integrity_reports_progress_while_catalog_is_being_enumerated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            os.mkdir(source)
+            for index in range(500):
+                with open(os.path.join(source, f"file-{index:04d}.bin"), "wb") as stream:
+                    stream.write(b"x")
+            relation_id = add_filesystem_backup_relation(db, "Catálogo grande", source, "")
+            updates = []
+
+            with patch("filesystem_backup.calculate_crc32", return_value="12345678"):
+                result = run_catalog_operation(
+                    db, "integrity", [relation_id], progress_callback=updates.append
+                )
+
+            self.assertEqual(result["catalog_total"], 500)
+            self.assertTrue(updates)
+            self.assertIn("iniciando recorrido", updates[0]["message"])
+            self.assertTrue(any(
+                "500 ficheros localizados" in update["message"] for update in updates
+            ))
+            self.assertTrue(any(
+                "requieren comprobación: 500" in update["message"] for update in updates
+            ))
+
+
 if __name__ == "__main__":
     unittest.main()
 

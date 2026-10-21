@@ -9,12 +9,16 @@ Python worker threads cannot survive a process restart.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterator, Optional
+
+
+logger = logging.getLogger(__name__)
 
 
 ACTIVE_STATES = ("pending", "running")
@@ -262,6 +266,10 @@ class TaskManager:
                     """, (status, utc_now(), int(cancelled), message,
                           result_json, int(cancelled), task_id))
             except Exception as exc:
+                logger.exception(
+                    "La tarea %s (%s) ha fallado: %s",
+                    task_id, row["task_type"], exc,
+                )
                 with self._connect() as conn:
                     conn.execute("""
                         UPDATE tasks SET status='failed', finished_at=?, message=?, error=?
