@@ -358,6 +358,52 @@ class FilesystemBackupTests(unittest.TestCase):
                                 for event in events))
 
 
+    def test_integrity_rebuilds_missing_photo_hash_even_when_crc_cache_is_current(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "photos")
+            os.mkdir(source)
+            photo = os.path.join(source, "one.jpg")
+            with open(photo, "wb") as handle:
+                handle.write(b"photo fixture")
+            relation_id = add_filesystem_backup_relation(db, "Fotos personales", source, "")
+
+            # Simulate an unexpired CRC/integrity result from a prior run, while
+            # the newly introduced visual-hash tables are still empty.
+            with patch("filesystem_backup.calculate_crc32", wraps=calculate_crc32) as crc:
+                source_crc = calculate_crc32(photo)
+            from operation_manifest import mark_file_state
+            mark_file_state(
+                db, "integrity", relation_id, photo, "",
+                state="completed", source_crc=source_crc, verified=True,
+            )
+
+            with patch("filesystem_backup.calculate_crc32",
+                       side_effect=AssertionError("El CRC vigente no debe recalcularse")) as crc:
+                with patch("visual_similarity.calculate_phash",
+                           return_value="0123456789abcdef") as calculate:
+                    result = run_catalog_operation(db, "integrity", [relation_id])
+
+            crc.assert_not_called()
+            calculate.assert_called_once()
+            self.assertEqual(result["photo_files_total"], 1)
+            self.assertEqual(result["photo_hashes_pending"], 1)
+            self.assertEqual(result["photo_hashes_created"], 1)
+            self.assertEqual(result["processed"], 1)
+
+            with connect_db(db) as conn:
+                stored_hash = conn.execute(
+                    "SELECT phash FROM visual_hashes WHERE filepath = ?",
+                    (os.path.abspath(photo),),
+                ).fetchone()
+                band_count = conn.execute(
+                    "SELECT COUNT(*) FROM visual_hash_bands WHERE filepath = ?",
+                    (os.path.abspath(photo),),
+                ).fetchone()[0]
+            self.assertEqual(stored_hash[0], "0123456789abcdef")
+            self.assertEqual(band_count, 8)
+
+
     def test_integrity_backfills_empty_visual_hash_tables_without_catalog_reconciliation(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
