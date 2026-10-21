@@ -94,6 +94,19 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(second_result["processed"], 2)
             self.assertEqual(len(second_result["groups"]), 1)
 
+            with connect_db(db) as conn:
+                indexes = {row[1] for row in conn.execute(
+                    "PRAGMA index_list(operation_file_state)"
+                )}
+            self.assertIn("idx_operation_file_state_crc_groups", indexes)
+
+            # Removed paths must not survive in SQL grouping just because their
+            # previous CRC is still present in the operation manifest.
+            os.remove(os.path.join(source_b, "two.bin"))
+            third_result = run_catalog_operation(db, "duplicates", [first, second])
+            self.assertEqual(third_result["processed"], 1)
+            self.assertEqual(third_result["groups"], [])
+
     def test_duplicates_reuse_crc_cached_by_integrity(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
