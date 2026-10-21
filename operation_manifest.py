@@ -92,7 +92,7 @@ def ensure_operation_file_state_table(db_path):
 
 def _stat_signature(path):
     if not path or not os.path.isfile(path):
-        return None, None
+        return None, None, None, None
     stat = os.stat(path)
     return (
         stat.st_size,
@@ -134,7 +134,7 @@ def cache_is_valid(db_path, operation, relation_id, filepath, destination_path="
                                            DEFAULT_CACHE_TTL_SECONDS)))
             except (TypeError, ValueError):
                 ttl = DEFAULT_CACHE_TTL_SECONDS
-        if time.time() - float(row[5]) > ttl:
+        if time.time() - float(row[9]) > ttl:
             return False
         return (
             row[1] == source_signature[0]
