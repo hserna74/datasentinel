@@ -466,7 +466,7 @@ def _run_configured_filesystem_backups_impl(
                                f"Conflicto de CRC32 en «{relative_path}» del catálogo «{relation['name']}»: ambos ficheros son válidos; requiere decisión del usuario.",
                                details=conflict)
                 elif destination_validation == "INVALID" and validation == "VALIDATED":
-                    _copy_and_verify_backup_file(src_path, dest_path, src_crc)
+                    _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
                     totals["copied"] += 1
                     stats["copied"] += 1
                     totals["copied_invalid_destination"] += 1
@@ -497,7 +497,7 @@ def _run_configured_filesystem_backups_impl(
                                         "destination_validation": destination_validation,
                                         "source_detail": detail, "destination_detail": destination_detail})
             else:
-                _copy_and_verify_backup_file(src_path, dest_path, src_crc)
+                _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
                 totals["copied"] += 1
                 stats["copied"] += 1
                 totals["copied_missing_destination"] += 1
@@ -1246,7 +1246,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     return result
 
 
-def _copy_and_verify_backup_file(source_path, destination_path, expected_crc):
+def _copy_and_verify_backup_file(source_path, destination_path, expected_crc, crc_calculator=None):
     """Copy to a sibling temporary file, verify it, then atomically replace the destination."""
     fd, temp_path = tempfile.mkstemp(
         prefix=".datasentinel-", suffix=".tmp", dir=os.path.dirname(destination_path)
@@ -1254,7 +1254,7 @@ def _copy_and_verify_backup_file(source_path, destination_path, expected_crc):
     os.close(fd)
     try:
         shutil.copy2(source_path, temp_path)
-        copied_crc = calculate_crc32(temp_path)
+        copied_crc = (crc_calculator or calculate_crc32)(temp_path)
         if copied_crc is None or copied_crc != expected_crc:
             raise IOError("El CRC32 de la copia no coincide con el origen.")
         os.replace(temp_path, destination_path)
