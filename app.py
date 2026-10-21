@@ -644,6 +644,26 @@ def api_start_backup():
     return jsonify({"result": "queued", "task": task})
 
 
+@app.route('/api/backup/audit', methods=['POST'])
+def api_backup_integrity_audit():
+    """Run a non-destructive full audit of selected backup catalogs."""
+    data = request.get_json(silent=True) or {}
+    relation_ids = data.get("relation_ids")
+    if relation_ids is not None:
+        if not isinstance(relation_ids, list):
+            return jsonify({"result": "error", "message": "relation_ids debe ser una lista."}), 400
+        try:
+            relation_ids = [int(value) for value in relation_ids]
+        except (TypeError, ValueError):
+            return jsonify({"result": "error", "message": "relation_ids solo admite identificadores enteros."}), 400
+    try:
+        from filesystem_backup import audit_backup_integrity
+        report = audit_backup_integrity(DB_PATH, relation_ids=relation_ids)
+        return jsonify({"result": "ok", "report": report})
+    except (ValueError, OSError) as exc:
+        return jsonify({"result": "error", "message": str(exc)}), 400
+
+
 @app.route('/api/backup/cancel', methods=['POST'])
 def api_cancel_backup():
     data = request.get_json(silent=True) or {}

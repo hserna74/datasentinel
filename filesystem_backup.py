@@ -597,6 +597,156 @@ def _configured_excluded_extensions(db_path):
     return extensions
 
 
+
+def audit_backup_integrity(db_path, relation_ids=None):
+    """Audit configured backups without writing to source, destination, or manifests.
+
+    Every eligible source file is checked against its destination using file size
+    and CRC32. Destination-only files are reported as extras. No cache or manifest
+    result is trusted, so this is a full on-demand audit rather than an incremental
+    backup operation.
+    """
+    relations = list_filesystem_backup_relations(db_path, enabled_only=True)
+    if relation_ids is not None:
+        selected_ids = {int(value) for value in relation_ids}
+        relations = [relation for relation in relations if relation["id"] in selected_ids]
+
+    excluded_folders = _configured_excluded_folders(db_path)
+    excluded_extensions = _configured_excluded_extensions(db_path)
+    report = {
+        "status": "OK",
+        "catalogs_checked": 0,
+        "files_checked": 0,
+        "verified": 0,
+        "missing": 0,
+        "size_mismatch": 0,
+        "checksum_mismatch": 0,
+        "unreadable": 0,
+        "extra_destination": 0,
+        "catalog_errors": 0,
+        "findings": [],
+        "relations": [],
+    }
+
+    def finding(relation, relative_path, status, source_path=None, destination_path=None, detail=None):
+        report["findings"].append({
+            "relation_id": relation["id"],
+            "relation_name": relation["name"],
+            "relative_path": relative_path,
+            "status": status,
+            "source_path": source_path,
+            "destination_path": destination_path,
+            "detail": detail,
+        })
+        if status in report and isinstance(report[status], int):
+            report[status] += 1
+        if status != "verified":
+            report["status"] = "WARNING"
+
+    for relation in relations:
+        source_root = relation["source_path"]
+        destination_root = relation["destination_path"]
+        if not destination_root:
+            continue
+        relation_result = {
+            "relation_id": relation["id"], "name": relation["name"],
+            "files_checked": 0, "verified": 0, "missing": 0,
+            "size_mismatch": 0, "checksum_mismatch": 0,
+            "unreadable": 0, "extra_destination": 0,
+        }
+        report["relations"].append(relation_result)
+        if not os.path.isdir(source_root) or not os.path.isdir(destination_root):
+            report["status"] = "WARNING"
+            finding(
+                relation, ".", "catalog_errors", source_root, destination_root,
+                "El origen o el destino del catálogo no está disponible.",
+            )
+            continue
+
+        source_relatives = set()
+        destination_relatives = set()
+        for root, dirs, files in os.walk(source_root):
+            dirs[:] = sorted(
+                name for name in dirs
+                if name not in excluded_folders
+                and not os.path.islink(os.path.join(root, name))
+            )
+            for filename in sorted(files):
+                source_path = os.path.join(root, filename)
+                if os.path.islink(source_path):
+                    continue
+                if os.path.splitext(filename)[1].lower() in excluded_extensions:
+                    continue
+                relative = os.path.relpath(source_path, source_root)
+                source_relatives.add(relative)
+                destination_path = os.path.join(destination_root, relative)
+                report["files_checked"] += 1
+                relation_result["files_checked"] += 1
+                if not os.path.isfile(destination_path):
+                    finding(relation, relative, "missing", source_path, destination_path,
+                            "No existe el archivo correspondiente en el destino.")
+                    relation_result["missing"] += 1
+                    continue
+                try:
+                    source_size = os.path.getsize(source_path)
+                    destination_size = os.path.getsize(destination_path)
+                    if source_size != destination_size:
+                        finding(relation, relative, "size_mismatch", source_path, destination_path,
+                                f"Tamaños distintos: origen={source_size}, destino={destination_size}.")
+                        relation_result["size_mismatch"] += 1
+                        continue
+                    source_crc = calculate_crc32(source_path)
+                    destination_crc = calculate_crc32(destination_path)
+                    if source_crc is None or destination_crc is None:
+                        finding(relation, relative, "unreadable", source_path, destination_path,
+                                "No se pudo calcular el CRC32 de uno de los archivos.")
+                        relation_result["unreadable"] += 1
+                    elif str(source_crc).lower() != str(destination_crc).lower():
+                        finding(relation, relative, "checksum_mismatch", source_path, destination_path,
+                                "Los CRC32 del origen y el destino no coinciden.")
+                        relation_result["checksum_mismatch"] += 1
+                    else:
+                        report["verified"] += 1
+                        relation_result["verified"] += 1
+                except OSError as exc:
+                    finding(relation, relative, "unreadable", source_path, destination_path,
+                            f"No se pudo leer el archivo: {type(exc).__name__}")
+                    relation_result["unreadable"] += 1
+
+        for root, dirs, files in os.walk(destination_root):
+            dirs[:] = sorted(
+                name for name in dirs
+                if name not in excluded_folders
+                and not os.path.islink(os.path.join(root, name))
+            )
+            for filename in sorted(files):
+                destination_path = os.path.join(root, filename)
+                if os.path.islink(destination_path):
+                    continue
+                if os.path.splitext(filename)[1].lower() in excluded_extensions:
+                    continue
+                relative = os.path.relpath(destination_path, destination_root)
+                destination_relatives.add(relative)
+                if relative not in source_relatives:
+                    finding(relation, relative, "extra_destination", None, destination_path,
+                            "El archivo existe en destino pero no en el origen.")
+                    relation_result["extra_destination"] += 1
+
+        report["catalogs_checked"] += 1
+
+    summary = (
+        "Auditoría de integridad de backups completada: "
+        f"{report['files_checked']} archivos comprobados, {report['verified']} correctos, "
+        f"{report['missing']} ausentes, {report['size_mismatch']} con tamaño distinto, "
+        f"{report['checksum_mismatch']} con CRC32 distinto, {report['unreadable']} ilegibles, "
+        f"{report['extra_destination']} adicionales en destino y {report['catalog_errors']} errores de catálogo."
+    )
+    emit_event(
+        db_path, "INFO" if report["status"] == "OK" else "WARNING",
+        "backup_audit", summary, details=report,
+    )
+    return report
+
 def _configured_excluded_folders(db_path):
     """Read folder names excluded in Settings without changing the database."""
     try:

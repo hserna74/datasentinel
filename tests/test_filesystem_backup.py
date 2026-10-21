@@ -14,6 +14,7 @@ from filesystem_backup import (
     save_file_type_extensions,
     classify_file_type,
     run_configured_filesystem_backups,
+    audit_backup_integrity,
     run_catalog_operation,
 )
 
@@ -664,6 +665,96 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(second["metrics"]["cache_hits"], 0)
             self.assertEqual(second["metrics"]["cache_misses"], 1)
             self.assertGreater(second["metrics"]["crc_calculations"], 0)
+
+
+    def test_backup_integrity_audit_reports_missing_mismatch_and_extra_without_mutation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            os.makedirs(source)
+            os.makedirs(destination)
+            with open(os.path.join(source, "good.bin"), "wb") as stream:
+                stream.write(b"identical")
+            with open(os.path.join(destination, "good.bin"), "wb") as stream:
+                stream.write(b"identical")
+            with open(os.path.join(source, "changed.bin"), "wb") as stream:
+                stream.write(b"source-content")
+            with open(os.path.join(destination, "changed.bin"), "wb") as stream:
+                stream.write(b"other-content")
+            with open(os.path.join(source, "missing.bin"), "wb") as stream:
+                stream.write(b"not-backed-up")
+            with open(os.path.join(destination, "extra.bin"), "wb") as stream:
+                stream.write(b"destination-only")
+            relation_id = add_filesystem_backup_relation(db, "Audit", source, destination)
+
+            source_before = {
+                name: open(os.path.join(source, name), "rb").read()
+                for name in os.listdir(source)
+            }
+            destination_before = {
+                name: open(os.path.join(destination, name), "rb").read()
+                for name in os.listdir(destination)
+            }
+            result = audit_backup_integrity(db, [relation_id])
+
+            self.assertEqual(result["status"], "WARNING")
+            self.assertEqual(result["files_checked"], 3)
+            self.assertEqual(result["verified"], 1)
+            self.assertEqual(result["missing"], 1)
+            self.assertEqual(result["size_mismatch"], 1)
+            self.assertEqual(result["extra_destination"], 1)
+            self.assertEqual(source_before, {
+                name: open(os.path.join(source, name), "rb").read()
+                for name in os.listdir(source)
+            })
+            self.assertEqual(destination_before, {
+                name: open(os.path.join(destination, name), "rb").read()
+                for name in os.listdir(destination)
+            })
+
+    def test_backup_integrity_audit_detects_same_size_crc_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            os.makedirs(source)
+            os.makedirs(destination)
+            with open(os.path.join(source, "file.bin"), "wb") as stream:
+                stream.write(b"AAAA")
+            with open(os.path.join(destination, "file.bin"), "wb") as stream:
+                stream.write(b"BBBB")
+            add_filesystem_backup_relation(db, "Audit CRC", source, destination)
+
+            result = audit_backup_integrity(db)
+
+            self.assertEqual(result["checksum_mismatch"], 1)
+            self.assertEqual(result["size_mismatch"], 0)
+            self.assertEqual(result["status"], "WARNING")
+
+    def test_backup_integrity_audit_does_not_modify_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            os.makedirs(source)
+            os.makedirs(destination)
+            with open(os.path.join(source, "file.bin"), "wb") as stream:
+                stream.write(b"same")
+            with open(os.path.join(destination, "file.bin"), "wb") as stream:
+                stream.write(b"same")
+            with connect_db(db) as conn:
+                conn.execute(
+                    "INSERT INTO backup_manifest (filepath, backup_path, crc32, size) VALUES (?, ?, ?, ?)",
+                    (os.path.join(source, "file.bin"), os.path.join(destination, "file.bin"), "keep-me", 4),
+                )
+            add_filesystem_backup_relation(db, "Audit manifest", source, destination)
+
+            audit_backup_integrity(db)
+
+            with connect_db(db) as conn:
+                row = conn.execute("SELECT crc32, size FROM backup_manifest").fetchone()
+            self.assertEqual(tuple(row), ("keep-me", 4))
 
 
 if __name__ == "__main__":
