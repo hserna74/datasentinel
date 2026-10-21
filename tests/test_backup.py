@@ -40,7 +40,7 @@ class BackupIntegrityTests(unittest.TestCase):
 
             config = {"backup_enabled": "true", "backup_destination_dir": destination}
             first_progress = []
-            run_photo_backup(db_path, media, config.get, lambda: None, first_progress.append)
+            run_photo_backup(db_path, media, config.get, lambda: None, first_progress.append, task_id="test-backup-1")
             copied_path = os.path.join(destination, "photo.bin")
             self.assertTrue(os.path.isfile(copied_path))
             self.assertEqual(calculate_crc32(source_path), calculate_crc32(copied_path))
@@ -57,7 +57,7 @@ class BackupIntegrityTests(unittest.TestCase):
             # The second run should hit the metadata cache and avoid rereading file
             # contents for CRC calculation.
             with patch("backup.calculate_crc32", side_effect=AssertionError("CRC should be cached")):
-                run_photo_backup(db_path, media, config.get, lambda: None, second_progress.append)
+                run_photo_backup(db_path, media, config.get, lambda: None, second_progress.append, task_id="test-backup-2")
             self.assertEqual(second_progress[-1]["copied"], 0)
             self.assertEqual(second_progress[-1]["skipped"], 1)
             self.assertEqual(second_progress[-1]["errors"], 0)
@@ -82,10 +82,16 @@ class BackupIntegrityTests(unittest.TestCase):
             cancel.set()
             progress = []
             config = {"backup_enabled": "true", "backup_destination_dir": destination}
-            run_photo_backup(db_path, media, config.get, lambda: None, progress.append, cancel)
+            run_photo_backup(db_path, media, config.get, lambda: None, progress.append, cancel, task_id="test-backup-cancel")
             self.assertEqual(progress[-1]["step"], "Backup cancelado por el usuario")
             self.assertFalse(progress[-1]["is_running"])
             self.assertFalse(os.path.exists(os.path.join(destination, "photo.bin")))
+
+    def test_backup_requires_explicit_queue_task(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(ValueError, "tarea explícita"):
+                run_photo_backup(os.path.join(temp, "missing.db"), temp,
+                                 lambda key: "true", lambda: None)
 
     def test_backup_progress_log_includes_queue_task_id(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -112,7 +118,7 @@ class BackupIntegrityTests(unittest.TestCase):
             progress = []
             run_photo_backup(os.path.join(temp, "missing.db"), temp,
                              lambda key: "false" if key == "backup_enabled" else "",
-                             lambda: None, progress.append)
+                             lambda: None, progress.append, task_id="test-backup-disabled")
             self.assertEqual(progress[-1]["step"], "Backup deshabilitado")
             self.assertFalse(progress[-1]["is_running"])
 
