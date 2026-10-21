@@ -319,3 +319,8 @@ The Docker Hub link is the intended location for the DataSentinel image. Confirm
 **DataSentinel — Data Integrity and Availability Toolkit**
 
 *Your data. Verified. Always within reach.*
+
+
+## Backup verification freshness
+
+Set `DATASENTINEL_MAX_VERIFICATION_AGE_HOURS` in the container environment to an integer from `1` to `8760`. The default is `168` hours (seven days). If the latest independent verification exceeds this age, Backup Health reports a warning and recommends running another verification. This does not start tasks or send email automatically.
