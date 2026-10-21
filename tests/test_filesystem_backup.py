@@ -290,7 +290,7 @@ class FilesystemBackupTests(unittest.TestCase):
                 if "archivos comprobados" in event["message"]
             ]
             self.assertTrue(summaries)
-            self.assertEqual(summaries[0]["level"], "WARNING")
+            self.assertEqual(summaries[0]["priority"], "WARNING")
             with open(os.path.join(destination, "bad.jpg"), "rb") as stream:
                 self.assertEqual(stream.read(), b"valid source image")
             with open(os.path.join(destination, "conflict.jpg"), "rb") as stream:
