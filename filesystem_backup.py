@@ -961,7 +961,6 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     # reconciliar antes el registro del catálogo: eso provoca un escaneo adicional
     # y mezcla una tarea de catálogo (filesystem_backup) con la comprobación de
     # integridad. Los archivos nuevos se registran cuando mark_file_state guarda
-    # el resultado; las fotos sin pHash se fuerzan a procesar más abajo.
     catalog_files = []
     files_discovered = 0
     if progress_callback:
@@ -998,7 +997,6 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 files_discovered += 1
                 # Large libraries can spend appreciable time just enumerating their
                 # files. Report periodic heartbeats so the task is visibly alive
-                # before CRC checks or pHash generation begins.
                 if progress_callback and files_discovered % 500 == 0:
                     progress_callback({
                         "progress": 0,
