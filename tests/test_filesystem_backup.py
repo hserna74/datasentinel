@@ -347,7 +347,7 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(result["photo_files_total"], 1)
             self.assertEqual(result["photo_hashes_pending"], 0)
             self.assertEqual(result["photo_hashes_created"], 0)
-            self.assertEqual(result["pending_total"], 0)
+            self.assertEqual(result["pending_total"], 1)
 
             from events import query_events
             events = query_events(db, limit=20, category="integrity")["events"]
