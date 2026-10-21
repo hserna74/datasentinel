@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 
 from backup import calculate_crc32
-from database import connect_db
+from database import collect_sqlite_metrics, connect_db
 from operation_manifest import (
     backup_cache_ttl_seconds, cache_is_valid,
     ensure_operation_file_state_table, mark_file_state,
@@ -257,7 +257,30 @@ def _semantic_validation(path, db_path=None, configured_extensions=None):
         return "UNVALIDATED", str(exc)
 
 def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None, relation_ids=None):
-    """Copy files for each enabled relation, validating CRC and supported formats."""
+    """Copy files and return timing, cache, CRC, and SQLite statement metrics."""
+    started_at = time.perf_counter()
+    metrics = {
+        "files_discovered": 0,
+        "files_processed": 0,
+        "cache_hits": 0,
+        "cache_misses": 0,
+        "crc_calculations": 0,
+        "bytes_hashed": 0,
+    }
+    with collect_sqlite_metrics(metrics):
+        result = _run_configured_filesystem_backups_impl(
+            db_path, progress_callback=progress_callback, cancel_event=cancel_event,
+            relation_ids=relation_ids, _metrics=metrics, _started_at=started_at,
+        )
+    metrics["duration_seconds"] = round(time.perf_counter() - started_at, 4)
+    result["metrics"] = dict(metrics)
+    return result
+
+
+def _run_configured_filesystem_backups_impl(
+        db_path, progress_callback=None, cancel_event=None, relation_ids=None,
+        _metrics=None, _started_at=None):
+    """Implementation for the public measured backup operation."""
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
     if relation_ids is not None:
         selected_ids = {int(value) for value in relation_ids}
@@ -323,8 +346,17 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 all_files.append((relation, src_path, os.path.join(destination, rel_path)))
                 stats["total"] += 1
     total = len(all_files)
+    _metrics["files_discovered"] = total
     backup_cache_ttl = backup_cache_ttl_seconds()
     current_relation = ""
+    def _calculate_crc32(path):
+        _metrics["crc_calculations"] += 1
+        try:
+            _metrics["bytes_hashed"] += os.path.getsize(path)
+        except OSError:
+            pass
+        return calculate_crc32(path)
+
     def report(running, step, current_file=""):
         state = {"is_running": running, "step": step, "current_file": current_file,
                  "processed": totals["processed"], "total": total, "copied": totals["copied"],
@@ -332,6 +364,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                  "unvalidated": totals["unvalidated"],
                  "current_relation": current_relation,
                  "relation_stats": {str(k): dict(v) for k, v in relation_stats.items()},
+                 "metrics": {**_metrics, "duration_seconds": round(time.perf_counter() - _started_at, 4)},
                  "percent": round(totals["processed"] * 100 / total) if total else 100}
         if progress_callback:
             progress_callback(state)
@@ -358,29 +391,34 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             return totals
         # Reuse a recent verified result only when both source and destination
         # metadata still match. Expired/uncertain entries fall through to full CRC checks.
+        cache_hit = False
         try:
-            if cache_is_valid(db_path, "backup", relation["id"], src_path, dest_path,
-                               max_age_seconds=backup_cache_ttl):
-                # A cache hit means this file was already processed and verified in an
-                # earlier run. It is not the same as a file first encountered in the
-                # destination during this run, so keep that statistic separate.
-                totals["skipped"] += 1
-                stats["skipped"] += 1
-                totals.setdefault("reused_previous_result", 0)
-                stats.setdefault("reused_previous_result", 0)
-                totals["reused_previous_result"] += 1
-                stats["reused_previous_result"] += 1
-                totals["processed"] += 1
-                stats["processed"] += 1
-                report(True, "Backup incremental: resultado verificado previamente reutilizado", os.path.basename(src_path))
-                continue
+            cache_hit = cache_is_valid(
+                db_path, "backup", relation["id"], src_path, dest_path,
+                max_age_seconds=backup_cache_ttl,
+            )
         except Exception:
             logger.debug("No se pudo reutilizar el estado incremental de %s", src_path, exc_info=True)
+        if cache_hit:
+            _metrics["cache_hits"] += 1
+            # A cache hit means this file was already processed and verified in an
+            # earlier run. It is not the same as a file first encountered in the
+            # destination during this run, so keep that statistic separate.
+            totals["skipped"] += 1
+            stats["skipped"] += 1
+            totals["reused_previous_result"] += 1
+            stats["reused_previous_result"] += 1
+            totals["processed"] += 1
+            stats["processed"] += 1
+            _metrics["files_processed"] += 1
+            report(True, "Backup incremental: resultado verificado previamente reutilizado", os.path.basename(src_path))
+            continue
+        _metrics["cache_misses"] += 1
         state_result = "completed"
         src_crc = None
         dst_crc = None
         try:
-            src_crc = calculate_crc32(src_path)
+            src_crc = _calculate_crc32(src_path)
             if src_crc is None:
                 raise IOError("No se pudo calcular el CRC32 del origen.")
             validation, detail = _semantic_validation(src_path, db_path, configured_extensions)
@@ -392,7 +430,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 stats["unvalidated"] += 1
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
             destination_exists = os.path.isfile(dest_path)
-            dst_crc = calculate_crc32(dest_path) if destination_exists else None
+            dst_crc = _calculate_crc32(dest_path) if destination_exists else None
             if destination_exists and dst_crc == src_crc:
                 totals["skipped"] += 1
                 stats["skipped"] += 1
@@ -501,6 +539,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         finally:
             totals["processed"] += 1
             stats["processed"] += 1
+            _metrics["files_processed"] += 1
             report(True, "Copiando y verificando", os.path.basename(src_path))
     for relation in relations:
         stats = relation_stats[relation["id"]]
