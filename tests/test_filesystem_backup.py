@@ -314,9 +314,11 @@ class FilesystemBackupTests(unittest.TestCase):
                 with open(path, "wb") as stream:
                     stream.write(b"photo fixture")
             relation_id = add_filesystem_backup_relation(db, "Fotos personales", source, "")
-            with patch("visual_similarity.get_or_create_phash",
-                       side_effect=["0123456789abcdef", "fedcba9876543210"]):
-                result = run_catalog_operation(db, "integrity", [relation_id])
+            with patch("filesystem_backup.run_configured_filesystem_backups",
+                       side_effect=AssertionError("La integridad no debe iniciar un backup")):
+                with patch("visual_similarity.get_or_create_phash",
+                           side_effect=["0123456789abcdef", "fedcba9876543210"]):
+                    result = run_catalog_operation(db, "integrity", [relation_id])
 
             self.assertEqual(result["catalog_total"], 2)
             self.assertEqual(result["photo_files_total"], 2)

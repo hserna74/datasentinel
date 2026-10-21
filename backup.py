@@ -21,8 +21,16 @@ def calculate_crc32(filepath, chunk_size=1024 * 1024):
     except Exception:
         return None
 
-def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress_callback=None, cancel_event=None, force=False):
-    """Copia fotos sanas, verifica integridad y permite cancelar entre archivos."""
+def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress_callback=None, cancel_event=None, force=False, task_id=None):
+    """Copia fotos sanas, verifica integridad y permite cancelar entre archivos.
+
+    A queue task ID is mandatory so every real backup can be correlated with the
+    task history. Integrity scans and verification must never invoke this routine
+    implicitly.
+    """
+    if not task_id:
+        raise ValueError("La copia de seguridad requiere una tarea explícita en la cola.")
+
     def report(is_running, step, current_file="", processed=0, total=0,
                copied=0, skipped=0, errors=0):
         status = {
@@ -43,10 +51,6 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     if not force and enabled != 'true':
         report(False, "Backup deshabilitado")
         return
-    if not force and get_config_func('backup_after_scan') == 'false':
-        report(False, "Backup automático desactivado")
-        return
-
     dest_dir = get_config_func('backup_destination_dir') or '/media/backup'
     media_root_check = os.path.realpath(media_dir)
     destination_real = os.path.realpath(dest_dir)
@@ -79,7 +83,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     total_count = len(healthy_photos)
     backup_cache_ttl = backup_cache_ttl_seconds()
 
-    logger.info("Iniciando copia de seguridad y verificación CRC de las fotos. Total: %s.", total_count)
+    logger.info("Iniciando copia de seguridad y verificación CRC de las fotos. Total: %s. task_id=%s", total_count, task_id or "SIN_TAREA")
     report(True, "Preparando copia de seguridad", total=total_count)
 
     cancelled = False
@@ -208,7 +212,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
         finally:
             processed_count += 1
             if processed_count % 100 == 0 or processed_count == total_count:
-                logger.info("Progreso de copia de seguridad: %s/%s archivos (%.1f%%).", processed_count, total_count, processed_count * 100 / total_count if total_count else 100)
+                logger.info("Progreso de copia de seguridad: %s/%s archivos (%.1f%%). task_id=%s", processed_count, total_count, processed_count * 100 / total_count if total_count else 100, task_id or "SIN_TAREA")
             report(True, "Copiando y verificando", filename, processed_count,
                    total_count, copied_count, skipped_count, error_count)
 
