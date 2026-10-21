@@ -656,7 +656,6 @@ def audit_backup_integrity(db_path, relation_ids=None):
         }
         report["relations"].append(relation_result)
         if not os.path.isdir(source_root) or not os.path.isdir(destination_root):
-            report["catalog_errors"] += 1
             report["status"] = "WARNING"
             finding(
                 relation, ".", "catalog_errors", source_root, destination_root,
