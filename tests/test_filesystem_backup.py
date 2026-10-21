@@ -370,8 +370,7 @@ class FilesystemBackupTests(unittest.TestCase):
 
             # Simulate an unexpired CRC/integrity result from a prior run, while
             # the newly introduced visual-hash tables are still empty.
-            with patch("filesystem_backup.calculate_crc32", wraps=calculate_crc32) as crc:
-                source_crc = calculate_crc32(photo)
+            source_crc = calculate_crc32(photo)
             from operation_manifest import mark_file_state
             mark_file_state(
                 db, "integrity", relation_id, photo, "",
