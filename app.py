@@ -5,6 +5,7 @@ import threading
 import logging
 import time
 import csv
+import json
 import io
 import shutil
 from datetime import datetime, timedelta
@@ -660,6 +661,22 @@ def api_backup_integrity_audit():
         from filesystem_backup import audit_backup_integrity
         report = audit_backup_integrity(DB_PATH, relation_ids=relation_ids)
         return jsonify({"result": "ok", "report": report})
+    except (ValueError, OSError) as exc:
+        return jsonify({"result": "error", "message": str(exc)}), 400
+
+
+@app.route('/api/backup/audit/history', methods=['GET'])
+def api_backup_integrity_audit_history():
+    """Return recent full-integrity audit events for the dashboard."""
+    try:
+        result = query_events(DB_PATH, limit=request.args.get("limit", default=10, type=int),
+                              category="backup_audit")
+        for event in result["events"]:
+            try:
+                event["details"] = json.loads(event["details"]) if event.get("details") else {}
+            except (TypeError, ValueError):
+                event["details"] = {}
+        return jsonify({"result": "ok", **result})
     except (ValueError, OSError) as exc:
         return jsonify({"result": "error", "message": str(exc)}), 400
 
