@@ -274,8 +274,11 @@ class FilesystemBackupTests(unittest.TestCase):
                     return "VALIDATED", ""
                 return "UNVALIDATED", "no semantic validator"
 
+            progress = []
             with patch("filesystem_backup._semantic_validation", side_effect=validate):
-                result = run_configured_filesystem_backups(db)
+                result = run_configured_filesystem_backups(
+                    db, progress_callback=lambda update: progress.append(update)
+                )
 
             stats = result["relation_stats"][str(relation_id)]
             self.assertEqual(stats["copied_missing_destination"], 1)
