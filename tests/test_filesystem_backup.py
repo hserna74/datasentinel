@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from backup import calculate_crc32
 from database import connect_db
+from operation_manifest import cache_is_valid, mark_file_state
 from filesystem_backup import (
     add_filesystem_backup_relation,
     delete_filesystem_backup_relation,
@@ -536,6 +537,133 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertTrue(any(
                 "requieren comprobación: 500" in update["message"] for update in updates
             ))
+
+
+    def test_backup_metrics_compare_cold_and_warm_cache_runs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            os.mkdir(source)
+            os.mkdir(destination)
+            source_file = os.path.join(source, "one.bin")
+            with open(source_file, "wb") as stream:
+                stream.write(b"cold-to-warm-cache")
+            add_filesystem_backup_relation(db, "Cache metrics", source, destination)
+
+            cold = run_configured_filesystem_backups(db)
+            self.assertEqual(cold["metrics"]["files_discovered"], 1)
+            self.assertEqual(cold["metrics"]["files_processed"], 1)
+            self.assertEqual(cold["metrics"]["cache_misses"], 1)
+            self.assertEqual(cold["metrics"]["cache_hits"], 0)
+            self.assertGreater(cold["metrics"]["crc_calculations"], 0)
+            self.assertGreater(cold["metrics"]["bytes_hashed"], 0)
+            self.assertGreater(cold["metrics"]["sqlite_read_statements"], 0)
+            self.assertGreater(cold["metrics"]["sqlite_write_statements"], 0)
+
+            with patch("filesystem_backup.calculate_crc32",
+                       side_effect=AssertionError("La caché caliente no debe calcular CRC")):
+                warm = run_configured_filesystem_backups(db)
+
+            self.assertEqual(warm["metrics"]["cache_hits"], 1)
+            self.assertEqual(warm["metrics"]["cache_misses"], 0)
+            self.assertEqual(warm["metrics"]["crc_calculations"], 0)
+            self.assertEqual(warm["metrics"]["bytes_hashed"], 0)
+            self.assertLess(
+                warm["metrics"]["sqlite_write_statements"],
+                cold["metrics"]["sqlite_write_statements"],
+            )
+            self.assertGreaterEqual(warm["metrics"]["duration_seconds"], 0)
+
+    def test_cache_invalidates_same_size_source_rewrite_with_restored_mtime(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source.bin")
+            destination = os.path.join(temp, "destination.bin")
+            with open(source, "wb") as stream:
+                stream.write(b"original")
+            with open(destination, "wb") as stream:
+                stream.write(b"original")
+            relation_id = add_filesystem_backup_relation(db, "Cache identity", temp, "")
+            # Use a standalone operation-manifest row so this test isolates the
+            # cache signature rather than the backup conflict policy.
+            mark_file_state(
+                db, "backup", relation_id, source, destination,
+                state="completed", source_crc="12345678", destination_crc="12345678",
+                verified=True,
+            )
+            self.assertTrue(cache_is_valid(db, "backup", relation_id, source, destination,
+                                           max_age_seconds=3600))
+            original_stat = os.stat(source)
+            replacement = source + ".replacement"
+            with open(replacement, "wb") as stream:
+                stream.write(b"modified")
+            os.utime(replacement, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+            os.replace(replacement, source)
+            self.assertEqual(os.path.getsize(source), original_stat.st_size)
+            self.assertEqual(os.stat(source).st_mtime_ns, original_stat.st_mtime_ns)
+            self.assertFalse(cache_is_valid(db, "backup", relation_id, source, destination,
+                                            max_age_seconds=3600))
+
+    def test_expired_cache_forces_crc_revalidation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            os.mkdir(source)
+            os.mkdir(destination)
+            with open(os.path.join(source, "one.bin"), "wb") as stream:
+                stream.write(b"same contents")
+            add_filesystem_backup_relation(db, "Expired cache", source, destination)
+            first = run_configured_filesystem_backups(db)
+            self.assertEqual(first["metrics"]["cache_misses"], 1)
+            with patch("filesystem_backup.backup_cache_ttl_seconds", return_value=0):
+                second = run_configured_filesystem_backups(db)
+            self.assertEqual(second["metrics"]["cache_hits"], 0)
+            self.assertEqual(second["metrics"]["cache_misses"], 1)
+            self.assertGreater(second["metrics"]["crc_calculations"], 0)
+
+    def test_read_error_is_not_cached_as_a_verified_result(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            os.mkdir(source)
+            os.mkdir(destination)
+            source_file = os.path.join(source, "one.bin")
+            with open(source_file, "wb") as stream:
+                stream.write(b"first contents")
+            add_filesystem_backup_relation(db, "Read error", source, destination)
+            run_configured_filesystem_backups(db)
+            with open(source_file, "wb") as stream:
+                stream.write(b"changed contents")
+            with patch("filesystem_backup.calculate_crc32", side_effect=OSError("read denied")):
+                result = run_configured_filesystem_backups(db)
+            self.assertEqual(result["metrics"]["cache_hits"], 0)
+            self.assertEqual(result["metrics"]["cache_misses"], 1)
+            self.assertEqual(result["errors"], 1)
+            self.assertEqual(result["metrics"]["files_processed"], 1)
+
+    def test_crc_conflict_is_rechecked_instead_of_reused_from_cache(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            os.mkdir(source)
+            os.mkdir(destination)
+            with open(os.path.join(source, "same.jpg"), "wb") as stream:
+                stream.write(b"new source bytes")
+            with open(os.path.join(destination, "same.jpg"), "wb") as stream:
+                stream.write(b"older destination bytes")
+            add_filesystem_backup_relation(db, "Conflict cache", source, destination)
+            with patch("filesystem_backup._semantic_validation", return_value=("VALIDATED", "")):
+                first = run_configured_filesystem_backups(db)
+                second = run_configured_filesystem_backups(db)
+            self.assertEqual(first["crc_conflicts"], 1)
+            self.assertEqual(second["crc_conflicts"], 1)
+            self.assertEqual(second["metrics"]["cache_hits"], 0)
+            self.assertEqual(second["metrics"]["cache_misses"], 1)
+            self.assertGreater(second["metrics"]["crc_calculations"], 0)
 
 
 if __name__ == "__main__":
