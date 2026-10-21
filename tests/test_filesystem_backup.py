@@ -257,7 +257,8 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(result["errors"], 0)
 
 
-    def test_configurable_extensions_classify_photos_videos_and_other_files(self):        with tempfile.TemporaryDirectory() as temp:
+    def test_configurable_extensions_classify_photos_videos_and_other_files(self):
+        with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
             saved = save_file_type_extensions(db, {
                 "Fotos": "jpg, jpeg, bmp, c2r",
