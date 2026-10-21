@@ -664,6 +664,22 @@ def api_backup_integrity_audit():
         return jsonify({"result": "error", "message": str(exc)}), 400
 
 
+@app.route('/api/backup/audit/history', methods=['GET'])
+def api_backup_integrity_audit_history():
+    """Return recent full-integrity audit events for the dashboard."""
+    try:
+        result = query_events(DB_PATH, limit=request.args.get("limit", default=10, type=int),
+                              category="backup_audit")
+        for event in result["events"]:
+            try:
+                event["details"] = json.loads(event["details"]) if event.get("details") else {}
+            except (TypeError, ValueError):
+                event["details"] = {}
+        return jsonify({"result": "ok", **result})
+    except (ValueError, OSError) as exc:
+        return jsonify({"result": "error", "message": str(exc)}), 400
+
+
 @app.route('/api/backup/cancel', methods=['POST'])
 def api_cancel_backup():
     data = request.get_json(silent=True) or {}
