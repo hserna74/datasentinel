@@ -1,6 +1,28 @@
 """Aggregate health summary for the backup and integrity dashboard."""
 
 
+def verification_freshness(latest_verification, max_age_hours, now=None):
+    """Return freshness metadata for a saved verification without starting work."""
+    from datetime import datetime
+
+    result = {"is_stale": False, "age_hours": None, "max_age_hours": max_age_hours}
+    if not latest_verification:
+        return result
+    timestamp = latest_verification.get("end_time") or latest_verification.get("start_time")
+    if not timestamp:
+        result["is_stale"] = True
+        return result
+    try:
+        verified_at = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+        current = now or (datetime.now(verified_at.tzinfo) if verified_at.tzinfo else datetime.now())
+        result["age_hours"] = round(max(0.0, (current - verified_at).total_seconds() / 3600), 2)
+        result["is_stale"] = result["age_hours"] > max_age_hours
+    except (TypeError, ValueError, OverflowError):
+        # Unparseable dates must never be treated as fresh.
+        result["is_stale"] = True
+    return result
+
+
 def register_health_center_routes(app, core):
     connect_db = core.connect_db
     DB_PATH = core.DB_PATH
@@ -71,6 +93,18 @@ def register_health_center_routes(app, core):
                 for key in ("missing_count", "mismatch_count", "error_count")
             )
         destination_accessible = os.path.isdir(destination_path)
+
+        # A successful but very old verification is not evidence of current backup health.
+        # Configure the threshold in hours; default to one week and fall back safely.
+        try:
+            max_verification_age_hours = int(os.getenv("DATASENTINEL_MAX_VERIFICATION_AGE_HOURS", "168"))
+            if not 1 <= max_verification_age_hours <= 8760:
+                raise ValueError("verification age threshold out of range")
+        except (TypeError, ValueError):
+            max_verification_age_hours = 168
+        freshness = verification_freshness(latest_verification, max_verification_age_hours)
+        verification_age_hours = freshness["age_hours"]
+        verification_is_stale = freshness["is_stale"]
         failed_backup = bool(latest_backup and str(latest_backup.get("status", "")).upper() in {"ERROR", "FAILED"})
         failed_verification = bool(
             latest_verification
@@ -78,7 +112,7 @@ def register_health_center_routes(app, core):
         )
         if corrupt or missing or verification_issues or failed_backup or failed_verification:
             state = "critical"
-        elif not latest_scan or not latest_verification or not manifest_count or not destination_accessible or backup_errors:
+        elif not latest_scan or not latest_verification or not manifest_count or not destination_accessible or backup_errors or verification_is_stale:
             state = "warning"
         else:
             state = "healthy"
@@ -98,5 +132,6 @@ def register_health_center_routes(app, core):
                 "latest_run": latest_backup,
             },
             "verification": latest_verification,
+            "verification_freshness": freshness,
             "latest_scan": latest_scan,
         })

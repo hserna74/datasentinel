@@ -41,7 +41,7 @@
     const response = await fetch('/api/health-center');
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const data = await response.json();
-    const files = data.files || {}, backup = data.backup || {}, verification = data.verification, scan = data.latest_scan, latestBackup = backup.latest_run;
+    const files = data.files || {}, backup = data.backup || {}, verification = data.verification, scan = data.latest_scan, latestBackup = backup.latest_run, freshness = data.verification_freshness || {};
     document.getElementById('files-total').textContent = fmt(files.total);
     document.getElementById('files-ok').textContent = fmt(files.ok);
     document.getElementById('files-corrupt').textContent = fmt(files.corrupt);
@@ -53,12 +53,13 @@
     document.getElementById('scan-run').textContent = scan ? [date(scan.end_time || scan.start_time), scan.status, (en ? 'scanned: ' : 'examinados: ') + fmt(scan.total_scanned)].join(' · ') : (en ? 'No integrity scan recorded' : 'Sin escaneos registrados');
     let stateLabel = en ? 'Healthy' : 'Correcto', stateMessage = en ? 'No issues are reported by the latest saved results.' : 'Los últimos resultados guardados no indican incidencias.';
     if (data.state === 'critical') { stateLabel = en ? 'Critical' : 'Crítico'; stateMessage = en ? 'Saved results contain damaged/missing files or backup verification issues.' : 'Los resultados guardados incluyen archivos dañados/ausentes o problemas en la verificación de copias.'; }
-    else if (data.state === 'warning') { stateLabel = en ? 'Warning' : 'Advertencia'; stateMessage = en ? 'Some evidence is missing or the backup destination needs attention.' : 'Faltan comprobaciones registradas o el destino de copias requiere atención.'; }
+    else if (data.state === 'warning') { stateLabel = en ? 'Warning' : 'Advertencia'; stateMessage = en ? 'Some evidence is missing, the backup destination needs attention, or the last verification is overdue.' : 'Faltan comprobaciones, el destino de copias requiere atención o la última verificación está atrasada.'; }
     const badge = document.getElementById('health-state'); badge.textContent = stateLabel; badge.className = 'badge ' + (data.state === 'critical' ? 'badge-error' : data.state === 'warning' ? 'badge-warning' : 'badge-success');
     document.getElementById('health-message').textContent = stateMessage;
     if (Number(files.corrupt || 0)) actions.push((en ? 'Review damaged files: ' : 'Revisar archivos dañados: ') + fmt(files.corrupt));
     if (Number(files.missing || 0)) actions.push((en ? 'Review missing files: ' : 'Revisar archivos ausentes: ') + fmt(files.missing));
     if (!verification) actions.push(en ? 'Run a backup verification to establish a baseline.' : 'Ejecuta una verificación de copias para establecer una referencia.');
+    if (freshness.is_stale) actions.push(en ? ('Backup verification is overdue (' + (freshness.age_hours == null ? 'unknown age' : fmt(freshness.age_hours) + ' h old') + '; expected within ' + fmt(freshness.max_age_hours) + ' h). Run a new verification.') : ('La verificación de copias está atrasada (' + (freshness.age_hours == null ? 'antigüedad desconocida' : fmt(freshness.age_hours) + ' h') + '; máximo ' + fmt(freshness.max_age_hours) + ' h). Ejecuta una nueva verificación.'));
     if (!backup.destination_accessible) actions.push(en ? 'Check that the backup volume is mounted at /media/backup.' : 'Comprueba que el volumen de copias está montado en /media/backup.');
     if (verification && (Number(verification.missing_count || 0) + Number(verification.mismatch_count || 0) + Number(verification.error_count || 0))) actions.push(en ? 'Open backup verification and inspect the reported issues.' : 'Abre la verificación de copias y revisa las incidencias.');
     if (!actions.length) actions.push(en ? 'Keep scheduled checks running and review this page after each verification.' : 'Mantén las comprobaciones programadas y revisa esta página después de cada verificación.');
