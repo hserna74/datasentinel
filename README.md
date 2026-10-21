@@ -217,7 +217,7 @@ Do not assume that an environment variable is supported merely because it appear
 
 ## 📧 Optional Email Notifications
 
-DataSentinel can email a summary after an integrity scan. Email delivery is disabled by default and is configured through Docker environment variables:
+DataSentinel supports optional SMTP email summaries for integrity scans and backup runs. Email delivery is disabled by default and is configured through Docker environment variables:
 
 | Variable | Purpose | Example |
 |---|---|---|
@@ -235,9 +235,12 @@ Add these variables to the service's `environment` section in `docker-compose.ym
 
 On the Settings page, use **Send test email** to check delivery. The test button bypasses the issue-only filter but does not bypass the master `EMAIL_NOTIFICATIONS` switch. A failed delivery returns a generic message; consult the application logs for diagnostic details. SMTP failures do not stop integrity scans or backups.
 
-Email summaries are currently sent when an integrity scan finishes. Backup and backup-verification email summaries are not implied by this setting.
+Current behavior:
+- Integrity scans send a summary when a scan finishes.
+- Backup runs send a summary unless the run is skipped.
+- The independent, read-only backup-verification operation records its findings in the application and does not currently send its own SMTP summary.
 
-If a future release supports email notifications, its documentation should specify the exact environment variable names, authentication requirements, TLS settings, and failure behavior.
+`EMAIL_ONLY_ON_ISSUES` controls whether routine email summaries are restricted to runs with detected issues, according to the notification helper's classification. Configure and test notifications in a non-critical environment before relying on them for operational alerts.
 
 Never commit real email credentials, API keys, or passwords to a public repository.
 
@@ -256,14 +259,14 @@ DataSentinel should complement, not replace, an independent backup strategy and 
 
 ## 🗺️ Roadmap
 
-Potential future improvements include:
+Potential future improvements under consideration include:
 
-- [ ] Customizable file extension filters.
-- [ ] Optional SMTP email notifications, subject to implementation and testing.
+- [ ] Configurable alerts when the last successful backup verification is older than a user-defined threshold.
+- [ ] Optional email summaries for independent backup-verification runs.
 - [ ] Expanded file integrity validation for additional data types.
 - [ ] Further improvements to backup monitoring and reporting.
 
-Roadmap items are planned or under consideration and are not guaranteed to be available in the current release.
+The application already supports configurable file-extension exclusions and optional SMTP notifications for integrity scans and backup runs. Roadmap items above are proposals, not promises of availability. See the [User Guide](docs/USER_GUIDE.md) for practical operating instructions.
 
 ## 🐛 Troubleshooting
 
