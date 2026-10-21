@@ -20,21 +20,21 @@ def build_backup_email_summary(run_id, state, copied, skipped, errors, conflicts
     if str(language).lower().startswith("es"):
         subject = f"DataSentinel — resultado de copia #{run_id}: {state}"
         body = (
-            f"Copia de seguridad #{run_id}: {state}\\n"
-            f"Archivos copiados: {copied}\\n"
-            f"Archivos omitidos: {skipped}\\n"
-            f"Errores: {errors}\\n"
-            f"Conflictos CRC32 pendientes: {conflicts}\\n"
+            f"Copia de seguridad #{run_id}: {state}\n"
+            f"Archivos copiados: {copied}\n"
+            f"Archivos omitidos: {skipped}\n"
+            f"Errores: {errors}\n"
+            f"Conflictos CRC32 pendientes: {conflicts}\n"
             f"Resultado: {detail}"
         )
     else:
         subject = f"DataSentinel — backup result #{run_id}: {state}"
         body = (
-            f"Backup #{run_id}: {state}\\n"
-            f"Files copied: {copied}\\n"
-            f"Files skipped: {skipped}\\n"
-            f"Errors: {errors}\\n"
-            f"Pending CRC32 conflicts: {conflicts}\\n"
+            f"Backup #{run_id}: {state}\n"
+            f"Files copied: {copied}\n"
+            f"Files skipped: {skipped}\n"
+            f"Errors: {errors}\n"
+            f"Pending CRC32 conflicts: {conflicts}\n"
             f"Result: {detail}"
         )
     return subject, body, has_issues
