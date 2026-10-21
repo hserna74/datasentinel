@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 import tempfile
 import logging
+import time
 from datetime import datetime
 
 from backup import calculate_crc32
@@ -635,6 +636,99 @@ def _integrity_cache_ttl_seconds(db_path):
     return hours * 60 * 60
 
 
+def _find_duplicate_groups_from_cache(db_path, catalog_files, *, max_age_seconds):
+    """Group current catalog files by their persisted CRC using SQLite's CRC index.
+
+    A temporary list of paths from the current filesystem walk prevents old
+    manifest entries (for files that were deleted or are no longer in the
+    selected catalogs) from appearing as duplicates. The recorded size, mtime,
+    and verification time must still match before a checksum can be used.
+    """
+    ensure_operation_file_state_table(db_path)
+    current_rows = []
+    for relation, filepath, _filename, _relative_path, _destination in catalog_files:
+        try:
+            stat = os.stat(filepath)
+        except OSError:
+            continue
+        current_rows.append((
+            relation["id"],
+            filepath,
+            relation["name"],
+            stat.st_size,
+            getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000)),
+        ))
+
+    if not current_rows:
+        return []
+
+    verified_after = time.time() - max(0, int(max_age_seconds))
+    grouped = {}
+    with connect_db(db_path) as conn:
+        conn.execute("""
+            CREATE TEMP TABLE current_duplicate_files (
+                relation_id INTEGER NOT NULL,
+                filepath TEXT NOT NULL,
+                catalog_name TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                file_mtime_ns INTEGER NOT NULL,
+                PRIMARY KEY (relation_id, filepath)
+            ) WITHOUT ROWID
+        """)
+        conn.executemany("""
+            INSERT OR REPLACE INTO current_duplicate_files
+                (relation_id, filepath, catalog_name, file_size, file_mtime_ns)
+            VALUES (?, ?, ?, ?, ?)
+        """, current_rows)
+
+        rows = conn.execute("""
+            WITH valid_files AS (
+                SELECT
+                    state.source_crc AS crc32,
+                    current.file_size AS size,
+                    current.catalog_name AS catalog,
+                    current.filepath AS filepath
+                FROM operation_file_state AS state
+                    INDEXED BY idx_operation_file_state_crc_groups
+                JOIN current_duplicate_files AS current
+                  ON current.relation_id = state.relation_id
+                 AND current.filepath = state.filepath
+                 AND current.file_size = state.source_size
+                 AND current.file_mtime_ns = state.source_mtime_ns
+                WHERE state.operation = 'duplicates'
+                  AND state.state = 'completed'
+                  AND state.destination_path = ''
+                  AND state.source_crc IS NOT NULL
+                  AND LENGTH(TRIM(state.source_crc)) > 0
+                  AND state.verified_at >= ?
+            ),
+            duplicate_groups AS (
+                SELECT crc32, size
+                FROM valid_files
+                GROUP BY crc32, size
+                HAVING COUNT(*) > 1
+            )
+            SELECT valid.crc32, valid.size, valid.catalog, valid.filepath
+            FROM valid_files AS valid
+            JOIN duplicate_groups AS duplicates
+              ON duplicates.crc32 = valid.crc32
+             AND duplicates.size = valid.size
+            ORDER BY valid.crc32, valid.size, valid.filepath
+        """, (verified_after,)).fetchall()
+
+    for row in rows:
+        key = (row[0], row[1])
+        grouped.setdefault(key, []).append({
+            "catalog": row[2],
+            "path": row[3],
+        })
+
+    return [
+        {"crc32": crc32, "size": size, "files": files}
+        for (crc32, size), files in grouped.items()
+    ]
+
+
 def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, progress_callback=None):
     """Run a selected operation against currently configured logical catalogs."""
     from collections import defaultdict
@@ -660,7 +754,6 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     result = {"operation": operation, "catalogs": [r["name"] for r in relations],
               "processed": 0, "errors": 0, "issues": [], "groups": []}
     grouped = defaultdict(list)
-    duplicate_file_crc = {}
     excluded_folders = _configured_excluded_folders(db_path)
     excluded_extensions = _configured_excluded_extensions(db_path)
     # La integridad recorre los catálogos seleccionados directamente. No hace falta
@@ -1025,7 +1118,6 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                                                      "destination_crc": dst_crc})
                 else:
                     grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
-                duplicate_file_crc[src] = src_crc
             elif operation == "backup_verification":
                 if not os.path.isfile(dst):
                     result["issues"].append({"catalog": relation["name"], "path": rel,
@@ -1050,9 +1142,6 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                             state="completed", source_crc=src_crc, destination_crc=dst_crc,
                             verified=True,
                         )
-            elif operation == "duplicates":
-                grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
-                duplicate_file_crc[src] = src_crc
         except (OSError, IOError) as exc:
             result["errors"] += 1
             result["issues"].append({"catalog": relation["name"], "path": rel, "error": str(exc)})
@@ -1070,11 +1159,16 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             })
     # Exact duplicate detection is CRC32-only. Perceptual photo matching is
     # available as its own catalog operation and uses the persistent band index.
-    if operation in {"duplicates", "crc"}:
+    if operation == "duplicates":
+        # CRC groups are calculated in SQLite through the checksum index; only
+        # valid checksums for paths present in this run's catalog walk are used.
+        result["groups"] = _find_duplicate_groups_from_cache(
+            db_path, catalog_files, max_age_seconds=integrity_ttl
+        )
+    elif operation == "crc":
         result["groups"] = [
             {"crc32": crc, "size": size, "files": items}
             for (crc, size), items in grouped.items()
-            if (operation == "duplicates" and len(items) > 1) or operation == "crc"
         ]
     result["issue_count"] = len(result["issues"])
     if operation == "integrity":
