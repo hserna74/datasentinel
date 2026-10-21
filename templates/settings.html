@@ -21,14 +21,6 @@
             </div>
             </section>
             <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
-            <h3>{% if ui_language == 'en' %}Visual duplicate detection{% else %}Detección visual de duplicados{% endif %}</h3>
-            <div class="form-group">
-                <label for="cfg-photo-similarity-threshold">{% if ui_language == 'en' %}Minimum visual photo similarity (%) {% else %}Similitud visual mínima entre fotografías (%) {% endif %}</label>
-                <input type="number" id="cfg-photo-similarity-threshold" min="50" max="100" step="1" value="90">
-                <small style="color:var(--muted);">{% if ui_language == 'en' %}Used by duplicate search to find visually similar images with different CRC32 values. Range: 50–100%; default: 90%. This is a perceptual-hash estimate, not a probability.{% else %}Se usa en la búsqueda de duplicados para encontrar imágenes visualmente similares con CRC32 diferentes. Rango: 50–100 %; valor predeterminado: 90 %. Es una estimación basada en hash perceptual, no una probabilidad.{% endif %}</small>
-            </div>
-            </section>
-            <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
             <h3>{% if ui_language == 'en' %}Integrity validation{% else %}Validación de integridad{% endif %}</h3>
             <div class="form-group">
                 <label for="cfg-integrity-validity-hours">{% if ui_language == 'en' %}Integrity result validity (hours){% else %}Tiempo de validez de la integridad (horas){% endif %}</label>
