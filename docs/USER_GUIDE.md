@@ -186,6 +186,8 @@ Las tareas programadas comparten la cola de tareas de la aplicación. No program
 
 El **Centro de salud** presenta un resumen de los resultados guardados del último análisis de integridad, la última copia y la última verificación. Es una vista informativa: abrir la página no ejecuta automáticamente nuevas comprobaciones.
 
+La antigüedad máxima aceptada para la última verificación independiente se configura con la variable de entorno `DATASENTINEL_MAX_VERIFICATION_AGE_HOURS` (de 1 a 8760 horas; por defecto, 168 horas o siete días). Si la última verificación supera ese umbral, el estado general pasa a advertencia y la página recomienda ejecutar otra. Este indicador no inicia tareas ni envía correo automáticamente.
+
 - **Crítico:** hay archivos dañados o ausentes, o incidencias en la verificación de copias.
 - **Advertencia:** faltan resultados necesarios o hay problemas de disponibilidad, manifiesto o ejecución.
 - **Correcto:** los datos guardados no muestran los problemas que la comprobación reconoce.
