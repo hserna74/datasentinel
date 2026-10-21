@@ -61,6 +61,16 @@ def ensure_operation_file_state_table(db_path):
                 CREATE INDEX IF NOT EXISTS idx_operation_file_state_state
                 ON operation_file_state(operation, relation_id, state)
             """)
+            # Exact-duplicate scans group completed manifest entries by checksum
+            # and size. Keep those columns adjacent so SQLite can satisfy the
+            # grouping order from the index instead of sorting all cached rows.
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_operation_file_state_crc_groups
+                ON operation_file_state(
+                    operation, state, source_crc, source_size,
+                    relation_id, filepath, destination_path, source_mtime_ns, verified_at
+                )
+            """)
         _initialized_paths.add(normalized)
 
 
