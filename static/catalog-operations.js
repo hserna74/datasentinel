@@ -339,12 +339,6 @@
     if (!active && result.operation === 'integrity') {
       details.push((en ? 'Files checked: ' : 'Archivos comprobados: ') +
         Number(result.processed || 0) + '/' + Number(result.catalog_total || 0));
-      details.push((en ? 'Eligible photos: ' : 'Fotos elegibles: ') +
-        Number(result.photo_files_total || 0));
-      details.push((en ? 'Hashes pending at start: ' : 'Huellas pendientes al inicio: ') +
-        Number(result.photo_hashes_pending || 0));
-      details.push((en ? 'Hashes generated: ' : 'Huellas generadas: ') +
-        Number(result.photo_hashes_created || 0));
       details.push((en ? 'Errors: ' : 'Errores: ') +
         Number(result.errors || 0) + ' · ' +
         (en ? 'Incidents: ' : 'Incidencias: ') +
