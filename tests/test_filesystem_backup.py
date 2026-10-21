@@ -257,8 +257,7 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(result["errors"], 0)
 
 
-    def test_configurable_extensions_classify_photos_videos_and_other_files(self):
-        with tempfile.TemporaryDirectory() as temp:
+    def test_configurable_extensions_classify_photos_videos_and_other_files(self):        with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
             saved = save_file_type_extensions(db, {
                 "Fotos": "jpg, jpeg, bmp, c2r",
@@ -300,6 +299,60 @@ class FilesystemBackupTests(unittest.TestCase):
             messages = [event["message"] for event in events]
             self.assertTrue(any("Biblioteca de vídeos" in message and "clip.avi" in message for message in messages))
             self.assertTrue(any("Biblioteca de vídeos" in message and "archivos comprobados" in message for message in messages))
+
+
+
+    def test_integrity_emits_photo_hash_counts_and_final_summary(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "photos")
+            os.mkdir(source)
+            photo_a = os.path.join(source, "one.jpg")
+            photo_b = os.path.join(source, "two.jpeg")
+            for path in (photo_a, photo_b):
+                with open(path, "wb") as stream:
+                    stream.write(b"photo fixture")
+            relation_id = add_filesystem_backup_relation(db, "Fotos personales", source, "")
+            with patch("visual_similarity.get_or_create_phash",
+                       side_effect=["0123456789abcdef", "fedcba9876543210"]):
+                result = run_catalog_operation(db, "integrity", [relation_id])
+
+            self.assertEqual(result["catalog_total"], 2)
+            self.assertEqual(result["photo_files_total"], 2)
+            self.assertEqual(result["photo_hashes_pending"], 2)
+            self.assertEqual(result["photo_hashes_created"], 2)
+            self.assertEqual(result["processed"], 2)
+
+            from events import query_events
+            events = query_events(db, limit=20, category="integrity")["events"]
+            messages = [event["message"] for event in events]
+            self.assertTrue(any("2 archivos en catálogo" in message and
+                                "2 huellas perceptuales pendientes" in message
+                                for message in messages))
+            self.assertTrue(any("2 huellas generadas" in message and
+                                "0 errores" in message for message in messages))
+
+    def test_integrity_emits_zero_pending_hashes_when_photo_hashes_are_cached(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "photos")
+            os.mkdir(source)
+            photo = os.path.join(source, "one.jpg")
+            with open(photo, "wb") as stream:
+                stream.write(b"photo fixture")
+            relation_id = add_filesystem_backup_relation(db, "Fotos personales", source, "")
+            with patch("visual_similarity.get_cached_phash", return_value="0123456789abcdef"):
+                result = run_catalog_operation(db, "integrity", [relation_id])
+
+            self.assertEqual(result["photo_files_total"], 1)
+            self.assertEqual(result["photo_hashes_pending"], 0)
+            self.assertEqual(result["photo_hashes_created"], 0)
+            self.assertEqual(result["pending_total"], 0)
+
+            from events import query_events
+            events = query_events(db, limit=20, category="integrity")["events"]
+            self.assertTrue(any("1 fotos elegibles y 0 huellas perceptuales pendientes" in event["message"]
+                                for event in events))
 
 
 if __name__ == "__main__":
