@@ -87,6 +87,26 @@ class BackupIntegrityTests(unittest.TestCase):
             self.assertFalse(progress[-1]["is_running"])
             self.assertFalse(os.path.exists(os.path.join(destination, "photo.bin")))
 
+    def test_backup_progress_log_includes_queue_task_id(self):
+        with tempfile.TemporaryDirectory() as temp:
+            media = os.path.join(temp, "photos")
+            destination = os.path.join(temp, "backup")
+            os.makedirs(media)
+            os.makedirs(destination)
+            db_path = os.path.join(temp, "photos.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute("CREATE TABLE photos (filepath TEXT, status TEXT)")
+            conn.execute("""CREATE TABLE backup_manifest (
+                filepath TEXT PRIMARY KEY, backup_path TEXT NOT NULL, crc32 TEXT NOT NULL,
+                size INTEGER NOT NULL, verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+            conn.commit()
+            conn.close()
+            config = {"backup_enabled": "true", "backup_destination_dir": destination}
+            with self.assertLogs("backup", level="INFO") as captured:
+                run_photo_backup(db_path, media, config.get, lambda: None,
+                                 task_id="queue-task-123")
+            self.assertTrue(any("task_id=queue-task-123" in line for line in captured.output))
+
     def test_disabled_backup_reports_disabled(self):
         with tempfile.TemporaryDirectory() as temp:
             progress = []
