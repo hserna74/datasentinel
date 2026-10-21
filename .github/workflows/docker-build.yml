@@ -13,3 +13,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build DataSentinel image
         run: docker build --pull -t datasentinel:ci .
+      - name: Smoke-test runtime modules in image
+        run: docker run --rm datasentinel:ci python -c "import visual_similarity; print('visual_similarity import OK')"
