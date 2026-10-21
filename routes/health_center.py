@@ -2,6 +2,28 @@
 from datetime import datetime
 
 
+def verification_freshness(latest_verification, max_age_hours, now=None):
+    """Return freshness metadata for a saved verification without starting work."""
+    from datetime import datetime
+
+    result = {"is_stale": False, "age_hours": None, "max_age_hours": max_age_hours}
+    if not latest_verification:
+        return result
+    timestamp = latest_verification.get("end_time") or latest_verification.get("start_time")
+    if not timestamp:
+        result["is_stale"] = True
+        return result
+    try:
+        verified_at = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+        current = now or (datetime.now(verified_at.tzinfo) if verified_at.tzinfo else datetime.now())
+        result["age_hours"] = round(max(0.0, (current - verified_at).total_seconds() / 3600), 2)
+        result["is_stale"] = result["age_hours"] > max_age_hours
+    except (TypeError, ValueError, OverflowError):
+        # Unparseable dates must never be treated as fresh.
+        result["is_stale"] = True
+    return result
+
+
 def register_health_center_routes(app, core):
     connect_db = core.connect_db
     DB_PATH = core.DB_PATH
@@ -81,19 +103,9 @@ def register_health_center_routes(app, core):
                 raise ValueError("verification age threshold out of range")
         except (TypeError, ValueError):
             max_verification_age_hours = 168
-        verification_age_hours = None
-        verification_is_stale = False
-        if latest_verification:
-            verification_timestamp = latest_verification.get("end_time") or latest_verification.get("start_time")
-            if verification_timestamp:
-                try:
-                    verification_datetime = datetime.fromisoformat(str(verification_timestamp).replace("Z", "+00:00"))
-                    now = datetime.now(verification_datetime.tzinfo) if verification_datetime.tzinfo else datetime.now()
-                    verification_age_hours = max(0.0, (now - verification_datetime).total_seconds() / 3600)
-                    verification_is_stale = verification_age_hours > max_verification_age_hours
-                except (TypeError, ValueError, OverflowError):
-                    # An unreadable timestamp should not be silently treated as recent.
-                    verification_is_stale = True
+        freshness = verification_freshness(latest_verification, max_verification_age_hours)
+        verification_age_hours = freshness["age_hours"]
+        verification_is_stale = freshness["is_stale"]
         failed_backup = bool(latest_backup and str(latest_backup.get("status", "")).upper() in {"ERROR", "FAILED"})
         failed_verification = bool(
             latest_verification
@@ -121,10 +133,6 @@ def register_health_center_routes(app, core):
                 "latest_run": latest_backup,
             },
             "verification": latest_verification,
-            "verification_freshness": {
-                "is_stale": verification_is_stale,
-                "age_hours": round(verification_age_hours, 2) if verification_age_hours is not None else None,
-                "max_age_hours": max_verification_age_hours,
-            },
+            "verification_freshness": freshness,
             "latest_scan": latest_scan,
         })
