@@ -15,7 +15,7 @@ from settings import get_ui_language, is_read_only_mode
 from photo_validation import is_image_corrupt, is_video_corrupt
 from notifications import send_webhook_notification
 from logging_setup import configure_logging, LOG_PATH
-from email_notifications import send_email_notification
+from email_notifications import build_backup_email_summary, send_email_notification
 from events import emit_event, query_events, ensure_events_table
 from database import connect_db, configure_database
 from operation_manifest import cache_is_valid, mark_file_state
@@ -616,33 +616,14 @@ def run_manual_backup(task_id):
 
         # SMTP summaries for backups complement scan notifications. Delivery is
         # opt-in and send_email_notification never raises into the backup worker.
-        if state not in ("SKIPPED",):
+        if state != "SKIPPED":
             copied = int((backup_result or {}).get("copied", backup_status.get("copied", 0)) or 0)
             skipped = int((backup_result or {}).get("skipped", backup_status.get("skipped", 0)) or 0)
             errors = int((backup_result or {}).get("errors", backup_status.get("errors", 0)) or 0)
             conflicts = int((backup_result or {}).get("crc_conflicts", backup_status.get("crc_conflicts", 0)) or 0)
-            cancelled = state == "CANCELLED"
-            has_issues = bool(errors or conflicts or cancelled or state == "ERROR")
-            if get_ui_language() == "es":
-                subject = f"DataSentinel — resultado de copia #{run_id}: {state}"
-                body = (
-                    f"Copia de seguridad #{run_id}: {state}\\n"
-                    f"Archivos copiados: {copied}\\n"
-                    f"Archivos omitidos: {skipped}\\n"
-                    f"Errores: {errors}\\n"
-                    f"Conflictos CRC32 pendientes: {conflicts}\\n"
-                    f"Resultado: {step}"
-                )
-            else:
-                subject = f"DataSentinel — backup result #{run_id}: {state}"
-                body = (
-                    f"Backup #{run_id}: {state}\\n"
-                    f"Files copied: {copied}\\n"
-                    f"Files skipped: {skipped}\\n"
-                    f"Errors: {errors}\\n"
-                    f"Pending CRC32 conflicts: {conflicts}\\n"
-                    f"Result: {step}"
-                )
+            subject, body, has_issues = build_backup_email_summary(
+                run_id, state, copied, skipped, errors, conflicts, step, get_ui_language()
+            )
             send_email_notification(subject, body, has_issues=has_issues)
 
 
