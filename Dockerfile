@@ -42,6 +42,9 @@ COPY operation_manifest.py .
 COPY heif_support.py .
 COPY backup_verification.py .
 COPY build_info.py .
+# Modules imported by app.py / filesystem_backup.py must be included in the image.
+COPY events.py .
+COPY visual_similarity.py .
 COPY templates/ ./templates/
 COPY static/ ./static/
 
