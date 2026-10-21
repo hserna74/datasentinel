@@ -603,6 +603,8 @@ def run_manual_backup(task_id):
             state = "SKIPPED"
         elif errors or step.startswith("Error en backup"):
             state = "ERROR"
+        elif int(backup_status.get("crc_conflicts", 0) or 0) or "conflictos pendientes" in step.lower():
+            state = "WARNING"
         else:
             state = "COMPLETED"
         conn = connect_db(DB_PATH)
