@@ -283,6 +283,14 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(stats["skipped_existing_destination"], 1)
             self.assertEqual(stats["crc_conflicts"], 1)
             self.assertEqual(len(result["conflicts"]), 1)
+            self.assertTrue(progress[-1]["step"].endswith("conflictos pendientes"))
+            from events import query_events
+            summaries = [
+                event for event in query_events(db, limit=30)["events"]
+                if "archivos comprobados" in event["message"]
+            ]
+            self.assertTrue(summaries)
+            self.assertEqual(summaries[0]["level"], "WARNING")
             with open(os.path.join(destination, "bad.jpg"), "rb") as stream:
                 self.assertEqual(stream.read(), b"valid source image")
             with open(os.path.join(destination, "conflict.jpg"), "rb") as stream:

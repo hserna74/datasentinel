@@ -514,11 +514,23 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
             f"{stats.get('reused_previous_result', 0)} resultados incrementales reutilizados, "
             f"{stats['crc_conflicts']} conflictos CRC32 pendientes de decisión."
         )
-        emit_event(db_path, "WARNING" if stats["errors"] else "INFO", "backup", message,
-                   details={"relation_id": relation["id"], "relation_name": stats["name"],
-                            "source_path": relation["source_path"], "destination_path": relation["destination_path"],
-                            **stats})
-    report(False, "Backup finalizado")
+        # Pending CRC conflicts need operator attention even when no I/O error
+        # occurred. Keep the per-relation summary at WARNING so dashboards and
+        # notifications cannot present an unresolved backup as fully clean.
+        emit_event(
+            db_path,
+            "WARNING" if stats["errors"] or stats["crc_conflicts"] else "INFO",
+            "backup",
+            message,
+            details={"relation_id": relation["id"], "relation_name": stats["name"],
+                     "source_path": relation["source_path"],
+                     "destination_path": relation["destination_path"], **stats},
+        )
+    final_step = (
+        "Backup finalizado con conflictos pendientes"
+        if totals["crc_conflicts"] else "Backup finalizado"
+    )
+    report(False, final_step)
     totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
     return totals
 
