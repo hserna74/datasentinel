@@ -8,6 +8,14 @@
     similarity: en ? 'Photo similarity verification' : 'Verificación de similitud de fotografías'
   };
   let operation = null;
+  let lastIntegrityTaskId = null;
+  const integrityUi = document.getElementById('progress-fill') ? {
+    badge: document.getElementById('status-badge'),
+    text: document.getElementById('status-text'),
+    detail: document.getElementById('status-file'),
+    fill: document.getElementById('progress-fill'),
+    button: document.getElementById('btn-scan')
+  } : null;
   const dialog = document.getElementById('catalog-selection-dialog');
   if (!dialog) return;
   const list = document.getElementById('catalog-selection-list');
@@ -347,6 +355,82 @@
     } catch (_) { /* Keep the last known UI state if the queue is temporarily unavailable. */ }
   }
   if (duplicatesUi) { refreshDuplicatesStatus(); setInterval(refreshDuplicatesStatus, 1500); }
+  function renderIntegrityTask(task) {
+    if (!integrityUi) return;
+    const active = task.status === 'pending' || task.status === 'running';
+    const statuses = {
+      pending: en ? 'Queued' : 'En cola',
+      running: en ? 'Running' : 'En ejecución',
+      completed: en ? 'Completed' : 'Completada',
+      completed_with_errors: en ? 'Completed with issues' : 'Completada con incidencias',
+      failed: en ? 'Failed' : 'Fallida',
+      cancelled: en ? 'Cancelled' : 'Cancelada',
+      interrupted: en ? 'Interrupted by restart' : 'Interrumpida por reinicio'
+    };
+    integrityUi.badge.textContent = statuses[task.status] || task.status;
+    integrityUi.badge.className = 'badge ' + (active ? 'badge-running' : 'badge-idle');
+    integrityUi.text.textContent = task.error || task.message || task.title || '';
+    const progress = Math.max(0, Math.min(100, Number(task.progress) || 0));
+    integrityUi.fill.style.width = progress + '%';
+    if (integrityUi.button) integrityUi.button.disabled = active;
+    const details = [];
+    if (task.catalog_name) details.push((en ? 'Catalogs: ' : 'Catálogos: ') + task.catalog_name);
+    const result = task.result || {};
+    if (!active && result.operation === 'integrity') {
+      details.push((en ? 'Files checked: ' : 'Archivos comprobados: ') +
+        Number(result.processed || 0) + '/' + Number(result.catalog_total || 0));
+      details.push((en ? 'Eligible photos: ' : 'Fotos elegibles: ') +
+        Number(result.photo_files_total || 0));
+      details.push((en ? 'Hashes pending at start: ' : 'Huellas pendientes al inicio: ') +
+        Number(result.photo_hashes_pending || 0));
+      details.push((en ? 'Hashes generated: ' : 'Huellas generadas: ') +
+        Number(result.photo_hashes_created || 0));
+      details.push((en ? 'Errors: ' : 'Errores: ') +
+        Number(result.errors || 0) + ' · ' +
+        (en ? 'Incidents: ' : 'Incidencias: ') +
+        Number(result.issue_count ?? (result.issues || []).length));
+    }
+    integrityUi.detail.textContent = details.join(' — ');
+  }
+
+  async function refreshIntegrityStatus() {
+    if (!integrityUi) return;
+    try {
+      const response = await fetch('/api/tasks?limit=200', {cache:'no-store'});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      const tasks = [...(data.active || []), ...(data.history || [])]
+        .filter(item => item.task_type === 'catalog_operation' && item.payload?.operation === 'integrity');
+      const task = (lastIntegrityTaskId && tasks.find(item => item.id === lastIntegrityTaskId))
+        || tasks.find(item => item.status === 'running' || item.status === 'pending')
+        || tasks[0];
+      if (task) {
+        renderIntegrityTask(task);
+        return;
+      }
+      integrityUi.badge.textContent = en ? 'No task found' : 'Sin tarea en la cola';
+      integrityUi.badge.className = 'badge badge-idle';
+      integrityUi.fill.style.width = '0%';
+      if (integrityUi.button) integrityUi.button.disabled = false;
+      integrityUi.text.textContent = lastIntegrityTaskId
+        ? (en
+            ? 'The server accepted the request, but the task is not visible in the task queue. Check the server logs and /api/tasks.'
+            : 'El servidor aceptó la solicitud, pero la tarea no aparece en la cola. Hay que revisar los logs del servidor y /api/tasks.')
+        : (en
+            ? 'No integrity task is currently recorded. Click Scan now to start one.'
+            : 'No hay ninguna comprobación de integridad registrada. Pulsa Escanear ahora para iniciar una.');
+      integrityUi.detail.textContent = '';
+    } catch (error) {
+      integrityUi.badge.textContent = en ? 'Status unavailable' : 'Estado no disponible';
+      integrityUi.badge.className = 'badge badge-idle';
+      integrityUi.text.textContent = (en ? 'Could not read the task queue: ' : 'No se pudo consultar la cola de tareas: ') + error.message;
+    }
+  }
+  if (integrityUi) {
+    refreshIntegrityStatus();
+    setInterval(refreshIntegrityStatus, 1500);
+  }
+
   cancel.addEventListener('click', () => { dialog.close(); operation = null; list.replaceChildren(); message.textContent = ''; });
   confirm.addEventListener('click', async () => {
     const ids = [...list.querySelectorAll('input:checked')].map(input => Number(input.value));
@@ -354,9 +438,14 @@
     confirm.disabled = true;
     message.textContent = en ? 'Adding task to queue…' : 'Añadiendo tarea a la cola…';
     try {
-      const response = await fetch('/api/catalog-operations/enqueue', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,catalog_ids:ids})});
+      const submittedOperation = operation;
+      const response = await fetch('/api/catalog-operations/enqueue', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:submittedOperation,catalog_ids:ids})});
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || (en ? 'Could not queue operation.' : 'No se pudo encolar la operación.'));
+      if (submittedOperation === 'integrity') {
+        lastIntegrityTaskId = data.task?.id || null;
+        if (integrityUi) refreshIntegrityStatus();
+      }
       dialog.close();
       const host = document.getElementById('catalog-operation-message');
       if (host) host.textContent = en ? 'Operation added to the task queue.' : 'Operación añadida a la cola de tareas.';
