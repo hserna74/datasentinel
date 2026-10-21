@@ -3,6 +3,8 @@ import logging
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 # SQLite's busy handler waits for a writer to finish before raising "database is locked".
 SQLITE_TIMEOUT_SECONDS = 30
@@ -13,12 +15,46 @@ _sql_logger = logging.getLogger("database")
 _sql_logger.setLevel(logging.DEBUG)
 _configuration_lock = threading.Lock()
 _configured_paths = set()
+_active_sql_metrics = ContextVar("datasentinel_sql_metrics", default=None)
+
+
+def _record_sql_statement(sql):
+    metrics = _active_sql_metrics.get()
+    if metrics is None:
+        return
+    metrics["sqlite_statements"] += 1
+    verb = sql.lstrip().split(None, 1)[0].upper() if sql.strip() else ""
+    if verb in {"SELECT", "EXPLAIN", "WITH"}:
+        metrics["sqlite_read_statements"] += 1
+    elif verb in {"INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER",
+                  "DROP", "REINDEX", "VACUUM"}:
+        metrics["sqlite_write_statements"] += 1
+
+
+@contextmanager
+def collect_sqlite_metrics(metrics=None):
+    """Count SQL statements by read/write class within a measured operation.
+
+    These are statement counts (a useful I/O proxy), not physical disk-operation
+    counters. PRAGMA and transaction-control statements are included only in the
+    total because they do not map cleanly to reads or writes.
+    """
+    target = metrics if metrics is not None else {}
+    target.setdefault("sqlite_statements", 0)
+    target.setdefault("sqlite_read_statements", 0)
+    target.setdefault("sqlite_write_statements", 0)
+    token = _active_sql_metrics.set(target)
+    try:
+        yield target
+    finally:
+        _active_sql_metrics.reset(token)
 
 
 class _DebugCursor(sqlite3.Cursor):
     """Log failed SQL statements (without bound parameter values) at DEBUG only."""
 
     def execute(self, sql, parameters=()):
+        _record_sql_statement(sql)
         try:
             return super().execute(sql, parameters)
         except sqlite3.Error as exc:
@@ -26,6 +62,7 @@ class _DebugCursor(sqlite3.Cursor):
             raise
 
     def executemany(self, sql, seq_of_parameters):
+        _record_sql_statement(sql)
         try:
             return super().executemany(sql, seq_of_parameters)
         except sqlite3.Error as exc:
@@ -33,6 +70,7 @@ class _DebugCursor(sqlite3.Cursor):
             raise
 
     def executescript(self, sql_script):
+        _record_sql_statement(sql_script)
         try:
             return super().executescript(sql_script)
         except sqlite3.Error as exc:
