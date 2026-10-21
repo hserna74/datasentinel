@@ -47,8 +47,12 @@ def ensure_operation_file_state_table(db_path):
                     state TEXT NOT NULL,
                     source_size INTEGER,
                     source_mtime_ns INTEGER,
+                    source_ctime_ns INTEGER,
+                    source_inode INTEGER,
                     destination_size INTEGER,
                     destination_mtime_ns INTEGER,
+                    destination_ctime_ns INTEGER,
+                    destination_inode INTEGER,
                     source_crc TEXT,
                     destination_crc TEXT,
                     detail TEXT,
@@ -57,6 +61,18 @@ def ensure_operation_file_state_table(db_path):
                     PRIMARY KEY (operation, relation_id, filepath, destination_path)
                 )
             """)
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(operation_file_state)")}
+            # Existing installations need these additional identity/change markers.
+            # NULL values deliberately invalidate old cache rows once, then get
+            # populated by mark_file_state after a fresh verification.
+            for column, declaration in (
+                ("source_ctime_ns", "INTEGER"),
+                ("source_inode", "INTEGER"),
+                ("destination_ctime_ns", "INTEGER"),
+                ("destination_inode", "INTEGER"),
+            ):
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE operation_file_state ADD COLUMN {column} {declaration}")
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_operation_file_state_state
                 ON operation_file_state(operation, relation_id, state)
@@ -76,9 +92,14 @@ def ensure_operation_file_state_table(db_path):
 
 def _stat_signature(path):
     if not path or not os.path.isfile(path):
-        return None, None
+        return None, None, None, None
     stat = os.stat(path)
-    return stat.st_size, getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000))
+    return (
+        stat.st_size,
+        getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000)),
+        getattr(stat, "st_ctime_ns", int(stat.st_ctime * 1_000_000_000)),
+        getattr(stat, "st_ino", None),
+    )
 
 
 def cache_is_valid(db_path, operation, relation_id, filepath, destination_path="",
@@ -86,20 +107,25 @@ def cache_is_valid(db_path, operation, relation_id, filepath, destination_path="
     """Reuse a recent completed result only while source/destination metadata match."""
     ensure_operation_file_state_table(db_path)
     try:
-        source_size, source_mtime_ns = _stat_signature(filepath)
-        if source_size is None:
+        source_signature = _stat_signature(filepath)
+        if source_signature[0] is None:
             return False
-        destination_size, destination_mtime_ns = _stat_signature(destination_path)
-        if destination_path and destination_size is None:
+        destination_signature = _stat_signature(destination_path)
+        if destination_path and destination_signature[0] is None:
             return False
         with connect_db(db_path) as conn:
             row = conn.execute("""
                 SELECT state, source_size, source_mtime_ns, destination_size,
-                       destination_mtime_ns, verified_at
+                       destination_mtime_ns, source_ctime_ns, source_inode,
+                       destination_ctime_ns, destination_inode, verified_at
                 FROM operation_file_state
                 WHERE operation=? AND relation_id=? AND filepath=? AND destination_path=?
             """, (operation, int(relation_id or 0), filepath, destination_path or "")).fetchone()
-        if not row or row[0] != "completed" or row[5] is None:
+        if not row or row[0] != "completed" or row[9] is None:
+            return False
+        # Reject a cache decision if either file changed while the DB row was read.
+        if (_stat_signature(filepath) != source_signature
+                or _stat_signature(destination_path) != destination_signature):
             return False
         ttl = max_age_seconds
         if ttl is None:
@@ -108,10 +134,18 @@ def cache_is_valid(db_path, operation, relation_id, filepath, destination_path="
                                            DEFAULT_CACHE_TTL_SECONDS)))
             except (TypeError, ValueError):
                 ttl = DEFAULT_CACHE_TTL_SECONDS
-        if time.time() - float(row[5]) > ttl:
+        if time.time() - float(row[9]) > ttl:
             return False
-        return (row[1] == source_size and row[2] == source_mtime_ns
-                and row[3] == destination_size and row[4] == destination_mtime_ns)
+        return (
+            row[1] == source_signature[0]
+            and row[2] == source_signature[1]
+            and row[5] == source_signature[2]
+            and row[6] == source_signature[3]
+            and row[3] == destination_signature[0]
+            and row[4] == destination_signature[1]
+            and row[7] == destination_signature[2]
+            and row[8] == destination_signature[3]
+        )
     except (OSError, ValueError, TypeError):
         return False
 
@@ -122,32 +156,38 @@ def mark_file_state(db_path, operation, relation_id, filepath, destination_path=
     """Persist one file's result after I/O has completed."""
     ensure_operation_file_state_table(db_path)
     try:
-        source_size, source_mtime_ns = _stat_signature(filepath)
+        source_size, source_mtime_ns, source_ctime_ns, source_inode = _stat_signature(filepath)
     except OSError:
-        source_size, source_mtime_ns = None, None
+        source_size, source_mtime_ns, source_ctime_ns, source_inode = None, None, None, None
     try:
-        destination_size, destination_mtime_ns = _stat_signature(destination_path)
+        destination_size, destination_mtime_ns, destination_ctime_ns, destination_inode = _stat_signature(destination_path)
     except OSError:
-        destination_size, destination_mtime_ns = None, None
+        destination_size, destination_mtime_ns, destination_ctime_ns, destination_inode = None, None, None, None
     verified_at = time.time() if verified and state == "completed" else None
     with connect_db(db_path) as conn:
         conn.execute("""
             INSERT INTO operation_file_state (
                 operation, relation_id, filepath, destination_path, state,
-                source_size, source_mtime_ns, destination_size, destination_mtime_ns,
+                source_size, source_mtime_ns, source_ctime_ns, source_inode,
+                destination_size, destination_mtime_ns, destination_ctime_ns, destination_inode,
                 source_crc, destination_crc, detail, verified_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             ON CONFLICT(operation, relation_id, filepath, destination_path) DO UPDATE SET
                 state=excluded.state,
                 source_size=excluded.source_size,
                 source_mtime_ns=excluded.source_mtime_ns,
+                source_ctime_ns=excluded.source_ctime_ns,
+                source_inode=excluded.source_inode,
                 destination_size=excluded.destination_size,
                 destination_mtime_ns=excluded.destination_mtime_ns,
+                destination_ctime_ns=excluded.destination_ctime_ns,
+                destination_inode=excluded.destination_inode,
                 source_crc=COALESCE(excluded.source_crc, operation_file_state.source_crc),
                 destination_crc=COALESCE(excluded.destination_crc, operation_file_state.destination_crc),
                 detail=excluded.detail,
                 verified_at=excluded.verified_at,
                 updated_at=CURRENT_TIMESTAMP
         """, (operation, int(relation_id or 0), filepath, destination_path or "", state,
-              source_size, source_mtime_ns, destination_size, destination_mtime_ns,
+              source_size, source_mtime_ns, source_ctime_ns, source_inode,
+              destination_size, destination_mtime_ns, destination_ctime_ns, destination_inode,
               source_crc, destination_crc, detail, verified_at))
