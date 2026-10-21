@@ -477,7 +477,8 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
                 db_path, "backup", relation["id"], src_path, dest_path,
                 state=state_result, source_crc=src_crc,
                 destination_crc=(src_crc if state_result == "completed" else dst_crc),
-                detail=None if state_result == "completed" else "Conflicto entre origen y destino",                verified=(state_result == "completed"),
+                detail=None if state_result == "completed" else "Conflicto entre origen y destino",
+                verified=(state_result == "completed"),
             )
         except Exception as exc:
             try:
@@ -959,7 +960,8 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                                                      "issue": "crc_mismatch", "source_crc": src_crc,
                                                      "destination_crc": dst_crc})
                 else:
-                    grouped[(src_crc, size)].append({"catalog": relation["name"], "path": rel})
+                    grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
+                duplicate_file_crc[src] = src_crc
             elif operation == "backup_verification":
                 if not os.path.isfile(dst):
                     result["issues"].append({"catalog": relation["name"], "path": rel,
