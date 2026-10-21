@@ -987,7 +987,8 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                             verified=True,
                         )
             elif operation == "duplicates":
-                grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})                duplicate_file_crc[src] = src_crc
+                grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
+                duplicate_file_crc[src] = src_crc
         except (OSError, IOError) as exc:
             result["errors"] += 1
             result["issues"].append({"catalog": relation["name"], "path": rel, "error": str(exc)})
