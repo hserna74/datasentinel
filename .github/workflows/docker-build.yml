@@ -14,4 +14,4 @@ jobs:
       - name: Build DataSentinel image
         run: docker build --pull -t datasentinel:ci .
       - name: Smoke-test runtime modules in image
-        run: docker run --rm datasentinel:ci python -c "import visual_similarity; print('visual_similarity import OK')"
+        run: docker run --rm datasentinel:ci python -c "import app, filesystem_backup; print('runtime modules import OK')"

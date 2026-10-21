@@ -5,7 +5,6 @@
     backup: en ? 'Backup' : 'Copia de seguridad',
     backup_verification: en ? 'Backup verification' : 'Verificación de copias',
     duplicates: en ? 'Duplicate check' : 'Comprobación de duplicados',
-    similarity: en ? 'Photo similarity verification' : 'Verificación de similitud de fotografías'
   };
   let operation = null;
   let lastIntegrityTaskId = null;
@@ -266,45 +265,6 @@
         card.appendChild(list);
         duplicatesUi.results.appendChild(card);
       }
-    }
-    const similarGroups = Array.isArray(result.similar_groups) ? result.similar_groups : [];
-    const visualHeading = document.createElement('h3');
-    visualHeading.textContent = en
-      ? 'Visually similar photos (' + similarGroups.length + ') · threshold ' + (result.similarity_threshold ?? 90) + '%'
-      : 'Fotografías visualmente similares (' + similarGroups.length + ') · umbral ' + (result.similarity_threshold ?? 90) + '%';
-    duplicatesUi.results.appendChild(visualHeading);
-    const visualNote = document.createElement('p');
-    visualNote.style.color = 'var(--muted)';
-    visualNote.textContent = en
-      ? 'These pairs have different CRC32 values. Similarity is estimated from perceptual hashes; review them manually. They are not added to exact-duplicate deletion candidates.'
-      : 'Estas parejas tienen CRC32 diferentes. La similitud se estima mediante hashes perceptuales; revísalas manualmente. No se incluyen en las candidatas de borrado de duplicados exactos.';
-    duplicatesUi.results.appendChild(visualNote);
-    if (!similarGroups.length) {
-      const emptyVisual = document.createElement('p');
-      emptyVisual.textContent = en ? 'No visually similar photo pairs were found.' : 'No se encontraron parejas de fotografías visualmente similares.';
-      duplicatesUi.results.appendChild(emptyVisual);
-    } else {
-      for (const pair of similarGroups) {
-        const card = document.createElement('section');
-        card.style.cssText = 'border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0;';
-        const heading = document.createElement('strong');
-        heading.textContent = (pair.similarity ?? 0) + '% ' + (en ? 'similarity' : 'de similitud');
-        card.appendChild(heading);
-        const list = document.createElement('ul');
-        list.style.cssText = 'margin:8px 0 0;padding-left:22px;overflow-wrap:anywhere;';
-        for (const file of (pair.files || [])) {
-          const item = document.createElement('li');
-          item.textContent = [file.catalog, file.path].filter(Boolean).join(' — ');
-          list.appendChild(item);
-        }
-        card.appendChild(list);
-        duplicatesUi.results.appendChild(card);
-      }
-    }
-    if (result.similarity_truncated) {
-      const capped = document.createElement('p');
-      capped.textContent = en ? 'Display limited to the first 5,000 similar pairs.' : 'Se muestran como máximo las primeras 5.000 parejas similares.';
-      duplicatesUi.results.appendChild(capped);
     }
     if ((result.issues || []).length) {
       const issues = document.createElement('details');

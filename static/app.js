@@ -783,8 +783,6 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                     document.getElementById('cfg-backup-enabled').checked = (cfg.backup_enabled === 'true');
                     const integrityValidity = document.getElementById('cfg-integrity-validity-hours');
                     if (integrityValidity) integrityValidity.value = cfg.integrity_validity_hours || '8';
-                    const similarityThreshold = document.getElementById('cfg-photo-similarity-threshold');
-                    if (similarityThreshold) similarityThreshold.value = cfg.photo_similarity_threshold || '90';
                 });
         }
 
@@ -933,7 +931,6 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                 exclude_file_extensions: document.getElementById('cfg-exclude-file-extensions').value,
                 backup_enabled: document.getElementById('cfg-backup-enabled').checked ? 'true' : 'false',
                 integrity_validity_hours: document.getElementById('cfg-integrity-validity-hours').value,
-                photo_similarity_threshold: document.getElementById('cfg-photo-similarity-threshold').value
             };
 
             fetch('/api/config', {

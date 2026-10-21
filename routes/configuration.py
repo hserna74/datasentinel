@@ -67,17 +67,9 @@ def register_configuration_routes(app, core):
             if is_read_only_mode():
                 # En solo lectura no se cambian los ajustes que afectan a los originales,
                 # pero sí se permite configurar las copias de seguridad (solo leen el origen).
-                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'exclude_file_extensions', 'photo_similarity_threshold']:
+                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'exclude_file_extensions']:
                     if key in data:
                         value = str(data[key])
-                        if key == 'photo_similarity_threshold':
-                            try:
-                                threshold = int(value)
-                                if not 50 <= threshold <= 100:
-                                    raise ValueError()
-                            except (TypeError, ValueError):
-                                conn.close()
-                                return jsonify({"result": "error", "message": "El umbral de similitud debe estar entre 50 y 100."}), 400
                         if key in ('backup_enabled', 'backup_after_scan') and value not in ('true', 'false'):
                             conn.close()
                             return jsonify({"result": "error", "message": "Valor de configuración de backup no válido"}), 400
@@ -93,17 +85,9 @@ def register_configuration_routes(app, core):
                 conn.commit()
                 conn.close()
                 return jsonify({"result": "saved"})
-            for key in ['webhook_url', 'exclude_folders', 'exclude_file_extensions', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'photo_similarity_threshold']:
+            for key in ['webhook_url', 'exclude_folders', 'exclude_file_extensions', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours']:
                 if key in data:
                     value = str(data[key])
-                    if key == 'photo_similarity_threshold':
-                        try:
-                            threshold = int(value)
-                            if not 50 <= threshold <= 100:
-                                raise ValueError()
-                        except (TypeError, ValueError):
-                            conn.close()
-                            return jsonify({"result": "error", "message": "El umbral de similitud debe estar entre 50 y 100."}), 400
                     if key == 'integrity_validity_hours':
                         try:
                             hours = int(value)
@@ -177,7 +161,7 @@ def register_configuration_routes(app, core):
     def catalog_operation_catalogs():
         from filesystem_backup import ensure_filesystem_backup_table, list_filesystem_backup_relations
         operation = (request.args.get('operation') or '').strip()
-        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates', 'integrity', 'similarity'):
+        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates', 'integrity'):
             return jsonify({"result": "error", "message": "Operación no válida."}), 400
         ensure_filesystem_backup_table(DB_PATH)
         relations = list_filesystem_backup_relations(DB_PATH, enabled_only=True)
@@ -194,7 +178,7 @@ def register_configuration_routes(app, core):
         data = request.get_json(silent=True) or {}
         operation = str(data.get('operation') or '').strip()
         raw_ids = data.get('catalog_ids')
-        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates', 'integrity', 'similarity'):
+        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates', 'integrity'):
             return jsonify({"result": "error", "message": "Operación no válida."}), 400
         if not isinstance(raw_ids, list) or not raw_ids:
             return jsonify({"result": "error", "message": "Selecciona al menos un catálogo."}), 400
@@ -217,7 +201,6 @@ def register_configuration_routes(app, core):
             "crc": "Comprobación CRC de catálogos",
             "duplicates": "Búsqueda de duplicados en catálogos",
             "integrity": "Comprobación de integridad por catálogo",
-            "similarity": "Verificación de similitud visual de fotografías",
         }
         try:
             task = task_manager.submit(
