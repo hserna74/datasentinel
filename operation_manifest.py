@@ -63,8 +63,8 @@ def ensure_operation_file_state_table(db_path):
             """)
             columns = {row[1] for row in conn.execute("PRAGMA table_info(operation_file_state)")}
             # Existing installations need these additional identity/change markers.
-            # NULL values deliberately invalidate old cache rows once, then get
-            # populated by mark_file_state after a fresh verification.
+            # Legacy integrity rows with a stored CRC have a compatibility path
+            # in cache_is_valid; other operations require these markers to match.
             for column, declaration in (
                 ("source_ctime_ns", "INTEGER"),
                 ("source_inode", "INTEGER"),
