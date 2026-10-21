@@ -28,7 +28,7 @@ class CatalogIntegrityProgressTests(unittest.TestCase):
                    VALUES (?, ?, NULL, 1, 1)""",
                 ("Photos", self.source),
             )
-        # This suite isolates CRC-cache progress from photo pHash work.
+        # Keep this suite focused on CRC-cache progress for an empty photo category.
         ensure_file_type_table(self.db_path)
         with connect_db(self.db_path) as conn:
             conn.execute("UPDATE filesystem_file_types SET extensions = ? WHERE category = ?", ("", "Fotos"))
