@@ -1,5 +1,4 @@
 """Aggregate health summary for the backup and integrity dashboard."""
-from datetime import datetime
 
 
 def verification_freshness(latest_verification, max_age_hours, now=None):
