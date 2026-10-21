@@ -80,6 +80,45 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(len(result["groups"]), 1)
             self.assertEqual({item["catalog"] for item in result["groups"][0]["files"]},
                              {"Catálogo A", "Catálogo B"})
+            with connect_db(db) as conn:
+                cached = conn.execute(
+                    "SELECT COUNT(*) FROM operation_file_state "
+                    "WHERE operation='duplicates' AND state='completed' AND source_crc IS NOT NULL"
+                ).fetchone()[0]
+            self.assertEqual(cached, 2)
+
+            # The second duplicate scan should read cached CRCs, not file contents.
+            with patch("filesystem_backup.calculate_crc32",
+                       side_effect=AssertionError("No debería recalcular los CRC almacenados")):
+                second_result = run_catalog_operation(db, "duplicates", [first, second])
+            self.assertEqual(second_result["processed"], 2)
+            self.assertEqual(len(second_result["groups"]), 1)
+
+    def test_duplicates_reuse_crc_cached_by_integrity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            os.mkdir(source)
+            source_file = os.path.join(source, "one.bin")
+            with open(source_file, "wb") as handle:
+                handle.write(b"contents")
+            relation_id = add_filesystem_backup_relation(db, "Catalog", source, "")
+            run_catalog_operation(db, "integrity", [relation_id])
+
+            with patch("filesystem_backup.calculate_crc32",
+                       side_effect=AssertionError("Debe reutilizar el CRC de integridad")):
+                result = run_catalog_operation(db, "duplicates", [relation_id])
+
+            self.assertEqual(result["processed"], 1)
+            self.assertEqual(result["errors"], 0)
+            with connect_db(db) as conn:
+                cached = conn.execute(
+                    "SELECT source_crc FROM operation_file_state "
+                    "WHERE operation='duplicates' AND relation_id=? AND filepath=?",
+                    (relation_id, source_file),
+                ).fetchone()
+            self.assertIsNotNone(cached)
+            self.assertTrue(cached[0])
 
     def test_catalog_backup_operation_rejects_missing_destination(self):
         with tempfile.TemporaryDirectory() as temp:

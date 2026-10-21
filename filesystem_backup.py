@@ -808,7 +808,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
         return result
 
     catalog_total = len(catalog_files)
-    integrity_ttl = _integrity_cache_ttl_seconds(db_path) if operation == "integrity" else None
+    integrity_ttl = _integrity_cache_ttl_seconds(db_path) if operation in {"integrity", "duplicates"} else None
     files_to_process = []
     photo_extensions = list_file_type_extensions(db_path).get("Fotos", []) if operation == "integrity" else []
     photo_files_total = 0
@@ -877,15 +877,17 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             size = os.path.getsize(src)
             src_crc = None
             cached_operation_result = False
-            # Integrity and backup verification keep independent per-catalog
-            # state. Reuse only recent results whose source and destination
-            # signatures still match; otherwise recalculate the source CRC.
-            if operation in {"integrity", "backup_verification"}:
+            # Reuse persisted CRCs whenever the source's size/mtime signature
+            # and cache TTL are still valid. Exact-duplicate detection can also
+            # reuse the CRC created by a recent integrity scan, avoiding a full
+            # read of every file on its first run after an integrity check.
+            cache_duplicate_crc = False
+            if operation in {"integrity", "backup_verification", "duplicates"}:
                 try:
                     cached_operation_result = cache_is_valid(
                         db_path, operation, relation["id"], src,
                         dst if operation == "backup_verification" else "",
-                        max_age_seconds=integrity_ttl if operation == "integrity" else None,
+                        max_age_seconds=integrity_ttl if operation in {"integrity", "duplicates"} else None,
                     )
                     # A prior integrity result predates the PDF structural check.
                     # Until validator-versioning is persisted, always revalidate PDFs
@@ -903,20 +905,51 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                                  dst if operation == "backup_verification" else ""),
                             ).fetchone()
                         src_crc = cached_row[0] if cached_row else None
-                        # A metadata cache hit without a stored CRC is not a
-                        # reusable integrity result; recalculate rather than fail.
+                        # A metadata cache hit without a stored CRC is not reusable.
                         if not src_crc:
                             cached_operation_result = False
                         if operation == "backup_verification" and (
                             not cached_row or str(cached_row[1] or "").upper() != str(src_crc or "").upper()
                         ):
                             cached_operation_result = False
+                    if operation == "duplicates" and not cached_operation_result:
+                        # Integrity CRCs use their own operation key and a
+                        # configurable, shorter TTL. Reuse one only if the
+                        # source signature is still current and the result is fresh.
+                        if cache_is_valid(
+                            db_path, "integrity", relation["id"], src, "",
+                            max_age_seconds=integrity_ttl,
+                        ):
+                            with connect_db(db_path) as conn:
+                                integrity_row = conn.execute(
+                                    """SELECT source_crc FROM operation_file_state
+                                       WHERE operation='integrity' AND relation_id=?
+                                         AND filepath=? AND destination_path=''""",
+                                    (relation["id"], src),
+                                ).fetchone()
+                            if integrity_row and integrity_row[0]:
+                                src_crc = integrity_row[0]
+                                cached_operation_result = True
+                                cache_duplicate_crc = True
                 except Exception:
                     cached_operation_result = False
             if not cached_operation_result:
                 src_crc = calculate_crc32(src)
+                if operation == "duplicates":
+                    cache_duplicate_crc = True
             if not src_crc:
                 raise IOError("No se pudo calcular CRC32.")
+            if operation == "duplicates" and cache_duplicate_crc:
+                # Seed/refresh the duplicate-operation cache after obtaining a
+                # trustworthy CRC, so subsequent duplicate scans need only stat
+                # files and read the cached checksums from SQLite.
+                try:
+                    mark_file_state(
+                        db_path, "duplicates", relation["id"], src, "",
+                        state="completed", source_crc=src_crc, verified=True,
+                    )
+                except Exception:
+                    logger.debug("No se pudo guardar el CRC reutilizable de %s", src, exc_info=True)
             result["processed"] += 1
             if operation == "integrity":
                 # PDFs need a structural read check in addition to CRC32.
