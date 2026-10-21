@@ -15,7 +15,7 @@ from settings import get_ui_language, is_read_only_mode
 from photo_validation import is_image_corrupt, is_video_corrupt
 from notifications import send_webhook_notification
 from logging_setup import configure_logging, LOG_PATH
-from email_notifications import send_email_notification
+from email_notifications import build_backup_email_summary, send_email_notification
 from events import emit_event, query_events, ensure_events_table
 from database import connect_db, configure_database
 from operation_manifest import cache_is_valid, mark_file_state
@@ -568,13 +568,16 @@ def run_manual_backup(task_id):
             "current_file": "", "processed": 0, "total": 0,
             "copied": 0, "skipped": 0, "errors": 0, "percent": 0
         }
+    backup_result = None
     try:
         # A configured relation table is authoritative: once the user defines
         # relations, only enabled source/destination pairs are processed.
         from filesystem_backup import list_filesystem_backup_relations, run_configured_filesystem_backups
         relations = list_filesystem_backup_relations(DB_PATH)
         if relations:
-            run_configured_filesystem_backups(DB_PATH, update_backup_progress_global, backup_cancel_flag)
+            backup_result = run_configured_filesystem_backups(
+                DB_PATH, update_backup_progress_global, backup_cancel_flag
+            )
         else:
             # Compatibility for existing installations that have not configured
             # any relation yet; legacy photo backup remains available.
@@ -600,6 +603,8 @@ def run_manual_backup(task_id):
             state = "SKIPPED"
         elif errors or step.startswith("Error en backup"):
             state = "ERROR"
+        elif int(backup_status.get("crc_conflicts", 0) or 0) or "conflictos pendientes" in step.lower():
+            state = "WARNING"
         else:
             state = "COMPLETED"
         conn = connect_db(DB_PATH)
@@ -610,6 +615,18 @@ def run_manual_backup(task_id):
         )
         conn.commit()
         conn.close()
+
+        # SMTP summaries for backups complement scan notifications. Delivery is
+        # opt-in and send_email_notification never raises into the backup worker.
+        if state != "SKIPPED":
+            copied = int((backup_result or {}).get("copied", backup_status.get("copied", 0)) or 0)
+            skipped = int((backup_result or {}).get("skipped", backup_status.get("skipped", 0)) or 0)
+            errors = int((backup_result or {}).get("errors", backup_status.get("errors", 0)) or 0)
+            conflicts = int((backup_result or {}).get("crc_conflicts", backup_status.get("crc_conflicts", 0)) or 0)
+            subject, body, has_issues = build_backup_email_summary(
+                run_id, state, copied, skipped, errors, conflicts, step, get_ui_language()
+            )
+            send_email_notification(subject, body, has_issues=has_issues)
 
 
 @app.route('/api/status')
