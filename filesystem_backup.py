@@ -1219,12 +1219,10 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
         ]
     result["issue_count"] = len(result["issues"])
     if operation == "integrity":
-        result["photo_hashes_created"] = photo_hashes_created
         summary = (
             f"Integridad finalizada para {', '.join(result['catalogs'])}: "
             f"{result['processed']} archivos procesados de {catalog_total}; "
-            f"{photo_files_total} fotos elegibles, {photo_hashes_pending} huellas pendientes al inicio, "
-            f"{photo_hashes_created} huellas generadas y {result['errors']} errores."
+            f"{result['errors']} errores."
         )
         logger.info(summary)
         emit_event(db_path, "WARNING" if result["errors"] else "INFO", "integrity", summary, details={
@@ -1232,9 +1230,6 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             "catalog_total": catalog_total,
             "pending_total": total,
             "processed": result["processed"],
-            "photo_files_total": photo_files_total,
-            "photo_hashes_pending": photo_hashes_pending,
-            "photo_hashes_created": photo_hashes_created,
             "errors": result["errors"],
             "issue_count": result["issue_count"],
             "cancelled": bool(result.get("cancelled")),
