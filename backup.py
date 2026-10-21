@@ -22,7 +22,15 @@ def calculate_crc32(filepath, chunk_size=1024 * 1024):
         return None
 
 def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress_callback=None, cancel_event=None, force=False, task_id=None):
-    """Copia fotos sanas, verifica integridad y permite cancelar entre archivos."""
+    """Copia fotos sanas, verifica integridad y permite cancelar entre archivos.
+
+    A queue task ID is mandatory so every real backup can be correlated with the
+    task history. Integrity scans and verification must never invoke this routine
+    implicitly.
+    """
+    if not task_id:
+        raise ValueError("La copia de seguridad requiere una tarea explícita en la cola.")
+
     def report(is_running, step, current_file="", processed=0, total=0,
                copied=0, skipped=0, errors=0):
         status = {
@@ -43,10 +51,6 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     if not force and enabled != 'true':
         report(False, "Backup deshabilitado")
         return
-    if not force and get_config_func('backup_after_scan') == 'false':
-        report(False, "Backup automático desactivado")
-        return
-
     dest_dir = get_config_func('backup_destination_dir') or '/media/backup'
     media_root_check = os.path.realpath(media_dir)
     destination_real = os.path.realpath(dest_dir)
