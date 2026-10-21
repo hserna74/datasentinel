@@ -780,6 +780,9 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     integrity_ttl = _integrity_cache_ttl_seconds(db_path) if operation == "integrity" else None
     files_to_process = []
     photo_extensions = list_file_type_extensions(db_path).get("Fotos", []) if operation == "integrity" else []
+    photo_files_total = 0
+    photo_hashes_pending = 0
+    photo_hashes_created = 0
     if operation == "integrity":
         from visual_similarity import get_cached_phash, is_configured_photo
     for item in catalog_files:
@@ -795,7 +798,9 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             # A current CRC result can be reused even if this photo's pHash is
             # missing or stale; that condition only schedules the pHash work.
             if is_configured_photo(src, photo_extensions, excluded_extensions):
+                photo_files_total += 1
                 if get_cached_phash(db_path, src, photo_extensions, excluded_extensions) is None:
+                    photo_hashes_pending += 1
                     needs_check = True
         if needs_check:
             files_to_process.append(item)
@@ -803,8 +808,27 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     total = len(files_to_process)
     result["catalog_total"] = catalog_total
     result["pending_total"] = total
+    if operation == "integrity":
+        result["photo_files_total"] = photo_files_total
+        result["photo_hashes_pending"] = photo_hashes_pending
     logger.info("Operación %s: catálogo=%s archivos; requieren comprobación=%s.",
                 operation, catalog_total, total)
+    if operation == "integrity":
+        summary = (
+            f"Integridad preparada para {', '.join(result['catalogs'])}: "
+            f"{catalog_total} archivos en catálogo, {total} pendientes de comprobación; "
+            f"{photo_files_total} fotos elegibles y {photo_hashes_pending} huellas perceptuales pendientes."
+        )
+        logger.info(summary)
+        emit_event(db_path, "INFO", "integrity", summary, details={
+            "catalogs": result["catalogs"],
+            "catalog_total": catalog_total,
+            "pending_total": total,
+            "photo_files_total": photo_files_total,
+            "photo_hashes_pending": photo_hashes_pending,
+            "photo_extensions": photo_extensions,
+            "excluded_extensions": sorted(excluded_extensions),
+        })
     if progress_callback:
         progress_callback({
             "progress": 0 if total else 100,
@@ -905,13 +929,18 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                     photo_extensions = list_file_type_extensions(db_path).get("Fotos", [])
                     if is_configured_photo(src, photo_extensions, excluded_extensions):
                         if get_cached_phash(db_path, src, photo_extensions, excluded_extensions) is None:
-                            if get_or_create_phash(db_path, src, photo_extensions, excluded_extensions) is None:
+                            fingerprint = get_or_create_phash(
+                                db_path, src, photo_extensions, excluded_extensions
+                            )
+                            if fingerprint is None:
                                 result["errors"] += 1
                                 result["issues"].append({
                                     "catalog": relation["name"], "path": rel,
                                     "issue": "perceptual_hash_unavailable",
                                     "error": "No se pudo calcular la huella perceptual; el CRC32 sí se ha comprobado.",
                                 })
+                            else:
+                                photo_hashes_created += 1
                 except Exception as phash_error:
                     result["errors"] += 1
                     result["issues"].append({
@@ -931,7 +960,8 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                                                      "issue": "crc_mismatch", "source_crc": src_crc,
                                                      "destination_crc": dst_crc})
                 else:
-                    grouped[(src_crc, size)].append({"catalog": relation["name"], "path": rel})
+                    grouped[(src_crc, size)].append({"catalog": relation["name"], "path": src})
+                duplicate_file_crc[src] = src_crc
             elif operation == "backup_verification":
                 if not os.path.isfile(dst):
                     result["issues"].append({"catalog": relation["name"], "path": rel,
@@ -983,6 +1013,27 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             if (operation == "duplicates" and len(items) > 1) or operation == "crc"
         ]
     result["issue_count"] = len(result["issues"])
+    if operation == "integrity":
+        result["photo_hashes_created"] = photo_hashes_created
+        summary = (
+            f"Integridad finalizada para {', '.join(result['catalogs'])}: "
+            f"{result['processed']} archivos procesados de {catalog_total}; "
+            f"{photo_files_total} fotos elegibles, {photo_hashes_pending} huellas pendientes al inicio, "
+            f"{photo_hashes_created} huellas generadas y {result['errors']} errores."
+        )
+        logger.info(summary)
+        emit_event(db_path, "WARNING" if result["errors"] else "INFO", "integrity", summary, details={
+            "catalogs": result["catalogs"],
+            "catalog_total": catalog_total,
+            "pending_total": total,
+            "processed": result["processed"],
+            "photo_files_total": photo_files_total,
+            "photo_hashes_pending": photo_hashes_pending,
+            "photo_hashes_created": photo_hashes_created,
+            "errors": result["errors"],
+            "issue_count": result["issue_count"],
+            "cancelled": bool(result.get("cancelled")),
+        })
     return result
 
 
