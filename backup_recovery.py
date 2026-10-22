@@ -8,8 +8,8 @@ from backup import calculate_crc32
 from database import connect_db
 
 
-MAX_DRILL_FILES = 100
-MAX_DRILL_BYTES = 1024 * 1024 * 1024
+MAX_DRILL_FILES = 25
+MAX_DRILL_BYTES = 256 * 1024 * 1024
 
 
 def run_recovery_drill(db_path, max_files=25):
