@@ -55,7 +55,7 @@ Designed for Docker environments, including Synology NAS, DataSentinel aims to s
 - Helps reduce the risk of restoring damaged or unverified copies.
 - Provides recovery-related information where supported by the installed version.
 
-Always maintain an independent backup before performing restoration or recovery operations.
+Always maintain an independent backup before performing restoration or recovery operations. See [Recovery drill](docs/RECOVERY_DRILL.md) for the bounded, isolated recovery test available from the health center.
 
 ### Duplicate Detection
 

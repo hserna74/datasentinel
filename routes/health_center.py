@@ -117,8 +117,40 @@ def register_health_center_routes(app, core):
         else:
             state = "healthy"
 
+        # Machine-readable diagnostic codes let the UI and future alert channels share
+        # the same evidence without triggering any scans or touching media files.
+        diagnostics = []
+        def diagnose(code, severity, detail):
+            diagnostics.append({"code": code, "severity": severity, "detail": detail})
+
+        if corrupt or missing:
+            diagnose("integrity_issues", "critical",
+                     {"corrupt": corrupt, "missing": missing})
+        if verification_issues:
+            diagnose("verification_issues", "critical", {"count": verification_issues})
+        if failed_backup or backup_errors:
+            diagnose("backup_run_issues", "critical" if failed_backup else "warning",
+                     {"status": (latest_backup or {}).get("status"),
+                      "errors": backup_errors})
+        if not destination_accessible:
+            diagnose("destination_unavailable", "warning", {"path": destination_path})
+        if not latest_scan:
+            diagnose("no_integrity_scan", "warning", {})
+        if not latest_backup:
+            diagnose("no_backup_run", "warning", {})
+        if not manifest_count:
+            diagnose("empty_manifest", "warning", {})
+        if not latest_verification:
+            diagnose("no_backup_verification", "warning", {})
+        elif verification_is_stale:
+            diagnose("verification_overdue", "warning", {
+                "age_hours": verification_age_hours,
+                "max_age_hours": max_verification_age_hours,
+            })
+
         return jsonify({
             "state": state,
+            "diagnostics": diagnostics,
             "files": {
                 "total": sum(int(value or 0) for value in photo_counts.values()),
                 "ok": int(photo_counts.get("OK", 0)),

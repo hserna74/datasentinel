@@ -27,6 +27,8 @@
     <a class="button" href="/backup-verification">{% if ui_language == 'en' %}Open backup verification{% else %}Abrir verificación de copias{% endif %}</a>
     <a class="button" href="/">{% if ui_language == 'en' %}Open integrity check{% else %}Abrir integridad{% endif %}</a>
     <a class="button" href="/tasks">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</a>
+    <button class="button" type="button" id="recovery-drill">{% if ui_language == 'en' %}Run isolated recovery test{% else %}Probar recuperación aislada{% endif %}</button>
+    <p id="recovery-drill-result" role="status" aria-live="polite"></p>
   </div>
 </div>
 {% endblock %}
@@ -62,6 +64,15 @@
     if (freshness.is_stale) actions.push(en ? ('Backup verification is overdue (' + (freshness.age_hours == null ? 'unknown age' : fmt(freshness.age_hours) + ' h old') + '; expected within ' + fmt(freshness.max_age_hours) + ' h). Run a new verification.') : ('La verificación de copias está atrasada (' + (freshness.age_hours == null ? 'antigüedad desconocida' : fmt(freshness.age_hours) + ' h') + '; máximo ' + fmt(freshness.max_age_hours) + ' h). Ejecuta una nueva verificación.'));
     if (!backup.destination_accessible) actions.push(en ? 'Check that the backup volume is mounted at /media/backup.' : 'Comprueba que el volumen de copias está montado en /media/backup.');
     if (verification && (Number(verification.missing_count || 0) + Number(verification.mismatch_count || 0) + Number(verification.error_count || 0))) actions.push(en ? 'Open backup verification and inspect the reported issues.' : 'Abre la verificación de copias y revisa las incidencias.');
+    const diagnosticActions = {
+      no_integrity_scan: en ? 'No integrity scan is recorded yet. Run an integrity scan.' : 'No hay escaneos de integridad registrados. Ejecuta un escaneo.',
+      no_backup_run: en ? 'No backup run is recorded yet. Check the backup configuration and run a backup.' : 'No hay copias registradas. Revisa la configuración y ejecuta una copia.',
+      empty_manifest: en ? 'The backup manifest is empty; verify that the backup workflow has populated it.' : 'El manifiesto de copias está vacío; comprueba que el flujo de copia lo haya rellenado.',
+      backup_run_issues: en ? 'The latest backup run reported errors or a failed status. Inspect its details before relying on the copy.' : 'La última copia registró errores o falló. Revisa sus detalles antes de confiar en ella.'
+    };
+    (data.diagnostics || []).forEach(item => {
+      if (diagnosticActions[item.code] && !actions.includes(diagnosticActions[item.code])) actions.push(diagnosticActions[item.code]);
+    });
     if (!actions.length) actions.push(en ? 'Keep scheduled checks running and review this page after each verification.' : 'Mantén las comprobaciones programadas y revisa esta página después de cada verificación.');
     const list = document.getElementById('health-actions'); list.replaceChildren(); actions.forEach(action => { const li = document.createElement('li'); li.textContent = action; list.appendChild(li); });
   } catch (error) {
@@ -69,5 +80,35 @@
     document.getElementById('health-message').textContent = en ? 'Could not load health data. Check application logs.' : 'No se pudo cargar el estado. Comprueba los registros de la aplicación.';
   }
 })();
+document.getElementById('recovery-drill').addEventListener('click', async function () {
+  const button = this;
+  const output = document.getElementById('recovery-drill-result');
+  const en = document.documentElement.lang === 'en';
+  button.disabled = true;
+  output.textContent = en ? 'Running an isolated recovery test…' : 'Ejecutando una prueba de recuperación aislada…';
+  try {
+    const response = await fetch('/api/backup/recovery-test', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({max_files: 10})
+    });
+    const data = await response.json();
+    const summary = (en ? 'Result: ' : 'Resultado: ') + data.result +
+      ' · ' + (en ? 'verified recoveries: ' : 'recuperaciones verificadas: ') + Number(data.restored_and_verified || 0) +
+      ' · ' + (en ? 'missing: ' : 'ausentes: ') + Number(data.missing || 0) +
+      ' · ' + (en ? 'mismatches: ' : 'CRC distintos: ') + Number(data.mismatched || 0) +
+      ' · ' + (en ? 'errors: ' : 'errores: ') + Number(data.errors || 0);
+    output.textContent = summary;
+    if (data.issues && data.issues.length) {
+      output.textContent += ' — ' + data.issues.slice(0, 5).map(issue =>
+        issue.status + ': ' + issue.filepath + (issue.detail ? ' (' + issue.detail + ')' : '')
+      ).join('; ');
+    }
+  } catch (error) {
+    output.textContent = en ? 'Recovery test failed. Check application logs.' : 'La prueba falló. Comprueba los registros de la aplicación.';
+  } finally {
+    button.disabled = false;
+  }
+});
 </script>
 {% endblock %}
