@@ -22,8 +22,6 @@ RUN apk update && apk upgrade --no-cache && \
     musl-dev
 
 COPY requirements.txt .
-
-# Forzar la actualización absoluta de pip, herramientas y todas las dependencias a su última versión
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
     pip install --no-cache-dir --upgrade --upgrade-strategy eager -r requirements.txt
 
@@ -32,6 +30,7 @@ COPY task_manager.py .
 COPY routes/ ./routes/
 COPY database.py .
 COPY backup.py .
+COPY backup_recovery.py .
 COPY settings.py .
 COPY photo_validation.py .
 COPY filesystem_backup.py .
@@ -47,5 +46,4 @@ COPY templates/ ./templates/
 COPY static/ ./static/
 
 EXPOSE 5000
-
 CMD ["python", "app.py"]
