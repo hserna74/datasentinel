@@ -27,6 +27,8 @@
     <a class="button" href="/backup-verification">{% if ui_language == 'en' %}Open backup verification{% else %}Abrir verificación de copias{% endif %}</a>
     <a class="button" href="/">{% if ui_language == 'en' %}Open integrity check{% else %}Abrir integridad{% endif %}</a>
     <a class="button" href="/tasks">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</a>
+    <button class="button" type="button" id="recovery-drill">{% if ui_language == 'en' %}Run isolated recovery test{% else %}Probar recuperación aislada{% endif %}</button>
+    <p id="recovery-drill-result" role="status" aria-live="polite"></p>
   </div>
 </div>
 {% endblock %}
@@ -69,5 +71,35 @@
     document.getElementById('health-message').textContent = en ? 'Could not load health data. Check application logs.' : 'No se pudo cargar el estado. Comprueba los registros de la aplicación.';
   }
 })();
+document.getElementById('recovery-drill').addEventListener('click', async function () {
+  const button = this;
+  const output = document.getElementById('recovery-drill-result');
+  const en = document.documentElement.lang === 'en';
+  button.disabled = true;
+  output.textContent = en ? 'Running an isolated recovery test…' : 'Ejecutando una prueba de recuperación aislada…';
+  try {
+    const response = await fetch('/api/backup/recovery-test', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({max_files: 10})
+    });
+    const data = await response.json();
+    const summary = (en ? 'Result: ' : 'Resultado: ') + data.result +
+      ' · ' + (en ? 'verified recoveries: ' : 'recuperaciones verificadas: ') + Number(data.restored_and_verified || 0) +
+      ' · ' + (en ? 'missing: ' : 'ausentes: ') + Number(data.missing || 0) +
+      ' · ' + (en ? 'mismatches: ' : 'CRC distintos: ') + Number(data.mismatched || 0) +
+      ' · ' + (en ? 'errors: ' : 'errores: ') + Number(data.errors || 0);
+    output.textContent = summary;
+    if (data.issues && data.issues.length) {
+      output.textContent += ' — ' + data.issues.slice(0, 5).map(issue =>
+        issue.status + ': ' + issue.filepath + (issue.detail ? ' (' + issue.detail + ')' : '')
+      ).join('; ');
+    }
+  } catch (error) {
+    output.textContent = en ? 'Recovery test failed. Check application logs.' : 'La prueba falló. Comprueba los registros de la aplicación.';
+  } finally {
+    button.disabled = false;
+  }
+});
 </script>
 {% endblock %}
