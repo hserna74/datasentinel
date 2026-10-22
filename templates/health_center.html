@@ -64,6 +64,15 @@
     if (freshness.is_stale) actions.push(en ? ('Backup verification is overdue (' + (freshness.age_hours == null ? 'unknown age' : fmt(freshness.age_hours) + ' h old') + '; expected within ' + fmt(freshness.max_age_hours) + ' h). Run a new verification.') : ('La verificación de copias está atrasada (' + (freshness.age_hours == null ? 'antigüedad desconocida' : fmt(freshness.age_hours) + ' h') + '; máximo ' + fmt(freshness.max_age_hours) + ' h). Ejecuta una nueva verificación.'));
     if (!backup.destination_accessible) actions.push(en ? 'Check that the backup volume is mounted at /media/backup.' : 'Comprueba que el volumen de copias está montado en /media/backup.');
     if (verification && (Number(verification.missing_count || 0) + Number(verification.mismatch_count || 0) + Number(verification.error_count || 0))) actions.push(en ? 'Open backup verification and inspect the reported issues.' : 'Abre la verificación de copias y revisa las incidencias.');
+    const diagnosticActions = {
+      no_integrity_scan: en ? 'No integrity scan is recorded yet. Run an integrity scan.' : 'No hay escaneos de integridad registrados. Ejecuta un escaneo.',
+      no_backup_run: en ? 'No backup run is recorded yet. Check the backup configuration and run a backup.' : 'No hay copias registradas. Revisa la configuración y ejecuta una copia.',
+      empty_manifest: en ? 'The backup manifest is empty; verify that the backup workflow has populated it.' : 'El manifiesto de copias está vacío; comprueba que el flujo de copia lo haya rellenado.',
+      backup_run_issues: en ? 'The latest backup run reported errors or a failed status. Inspect its details before relying on the copy.' : 'La última copia registró errores o falló. Revisa sus detalles antes de confiar en ella.'
+    };
+    (data.diagnostics || []).forEach(item => {
+      if (diagnosticActions[item.code] && !actions.includes(diagnosticActions[item.code])) actions.push(diagnosticActions[item.code]);
+    });
     if (!actions.length) actions.push(en ? 'Keep scheduled checks running and review this page after each verification.' : 'Mantén las comprobaciones programadas y revisa esta página después de cada verificación.');
     const list = document.getElementById('health-actions'); list.replaceChildren(); actions.forEach(action => { const li = document.createElement('li'); li.textContent = action; list.appendChild(li); });
   } catch (error) {
