@@ -41,7 +41,7 @@ class RouteRegistrationTests(unittest.TestCase):
         app = Flask(__name__)
         register_routes(app, core)
         expected = {
-            "/api/health", "/api/health-center", "/health-center",
+            "/api/health", "/api/health-center", "/health-center", "/api/backup/recovery-test",
             "/api/statistics", "/api/statistics/export.csv",
             "/api/duplicates", "/api/duplicates/delete", "/api/photo/restore",
             "/api/scans/<int:scan_id>/details", "/api/photo/preview", "/api/events",
