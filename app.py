@@ -572,12 +572,16 @@ def reconcile_media_catalog_registry():
              for relation in _configured_source_roots()]
     discovered = inserted = errors = 0
     metadata_repairs = []
+    # Reuse the same filesystem walk for media registration and the broader
+    # filesystem catalog registry, avoiding a second full traversal per catalog.
+    catalog_inventory = {}
     conn = connect_db(DB_PATH)
     try:
         for scan_root, valid_extensions, relation in roots:
             if not os.path.isdir(scan_root):
                 logger.warning("No se puede reconciliar el catálogo multimedia: ruta no accesible: %s", scan_root)
                 continue
+            inventory = catalog_inventory.setdefault(int(relation["id"]), [])
             for root, dirs, files in os.walk(scan_root):
                 dirs[:] = sorted(
                     directory for directory in dirs
@@ -586,13 +590,17 @@ def reconcile_media_catalog_registry():
                 )
                 for filename in sorted(files):
                     extension = os.path.splitext(filename)[1].lower()
-                    if extension not in valid_extensions or extension in excluded_extensions:
+                    if extension in excluded_extensions:
                         continue
                     filepath = os.path.join(root, filename)
                     try:
                         stat = os.stat(filepath)
                     except OSError:
-                        errors += 1
+                        if extension in valid_extensions:
+                            errors += 1
+                        continue
+                    inventory.append((filepath, stat))
+                    if extension not in valid_extensions:
                         continue
                     discovered += 1
                     cursor = conn.execute(
@@ -635,7 +643,7 @@ def reconcile_media_catalog_registry():
     registry = {"discovered": 0, "already_registered": 0, "inserted": 0}
     try:
         from filesystem_backup import reconcile_catalog_file_registry
-        registry = reconcile_catalog_file_registry(DB_PATH)
+        registry = reconcile_catalog_file_registry(DB_PATH, inventory_by_relation=catalog_inventory)
     except Exception:
         errors += 1
         logger.exception("No se pudo reconciliar el registro de catálogos de filesystem")
