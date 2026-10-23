@@ -11,36 +11,29 @@ logger = logging.getLogger(__name__)
 from datetime import datetime
 
 
-def recent_verified_destination_crc(db_path, destination_path, max_age_seconds):
-    """Return a recently independently verified destination CRC, if still valid.
-
-    The operation manifest validates the destination's current filesystem
-    signature and verification age before its stored checksum is trusted.
-    """
+def recent_integrity_crc(db_path, destination_path, max_age_seconds):
+    """Return the destination's CRC from a still-valid integrity check, if present."""
     if not os.path.isfile(destination_path):
         return None
     try:
         if not cache_is_valid(
-            db_path, "backup_verification", 0, destination_path, "",
+            db_path, "integrity", 0, destination_path, "",
             max_age_seconds=max_age_seconds,
         ):
             return None
         with connect_db(db_path) as conn:
             row = conn.execute(
-                """SELECT source_crc, destination_crc
+                """SELECT source_crc
                    FROM operation_file_state
-                   WHERE operation='backup_verification'
+                   WHERE operation='integrity'
                      AND relation_id=0 AND filepath=? AND destination_path=''""",
                 (destination_path,),
             ).fetchone()
-        if not row or not row[0] or not row[1]:
+        if not row or not row[0]:
             return None
-        expected_crc, actual_crc = str(row[0]).upper(), str(row[1]).upper()
-        if expected_crc != actual_crc:
-            return None
-        return actual_crc
+        return str(row[0]).upper()
     except Exception:
-        logger.debug("No se pudo reutilizar el CRC verificado de %s", destination_path, exc_info=True)
+        logger.debug("No se pudo reutilizar el CRC de integridad de %s", destination_path, exc_info=True)
         return None
 
 
@@ -173,7 +166,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
                 # Reuse a recent independent destination verification within the
                 # global integrity-validity window, but only if its filesystem
                 # signature still matches the operation manifest.
-                dest_crc = recent_verified_destination_crc(
+                dest_crc = recent_integrity_crc(
                     db_path, dest_path, integrity_validity_seconds(get_config_func)
                 )
                 if dest_crc is None:
