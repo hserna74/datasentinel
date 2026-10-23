@@ -11,6 +11,7 @@ def register_configuration_routes(app, core):
     task_manager = core.task_manager
     send_email_notification = core.send_email_notification
     get_ui_language = core.get_ui_language
+    set_debug_mode = core.set_debug_mode
 
 
     @app.route('/duplicates')
@@ -67,7 +68,7 @@ def register_configuration_routes(app, core):
             if is_read_only_mode():
                 # En solo lectura no se cambian los ajustes que afectan a los originales,
                 # pero sí se permite configurar las copias de seguridad (solo leen el origen).
-                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'exclude_file_extensions']:
+                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'exclude_file_extensions', 'debug_mode']:
                     if key in data:
                         value = str(data[key])
                         if key in ('backup_enabled', 'backup_after_scan') and value not in ('true', 'false'):
@@ -82,10 +83,16 @@ def register_configuration_routes(app, core):
                                 conn.close()
                                 return jsonify({"result": "error", "message": "El periodo de validez debe estar entre 1 y 8760 horas."}), 400
                         c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, value))
+                debug_value = str(data.get('debug_mode', '')).lower() if 'debug_mode' in data else None
+                if debug_value is not None and debug_value not in ('true', 'false'):
+                    conn.close()
+                    return jsonify({"result": "error", "message": "Valor de modo debug no válido"}), 400
                 conn.commit()
                 conn.close()
+                if debug_value is not None:
+                    set_debug_mode(debug_value == 'true')
                 return jsonify({"result": "saved"})
-            for key in ['webhook_url', 'exclude_folders', 'exclude_file_extensions', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours']:
+            for key in ['webhook_url', 'exclude_folders', 'exclude_file_extensions', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'debug_mode']:
                 if key in data:
                     value = str(data[key])
                     if key == 'integrity_validity_hours':
@@ -97,10 +104,18 @@ def register_configuration_routes(app, core):
                             conn.close()
                             return jsonify({"result": "error", "message": "El periodo de validez debe estar entre 1 y 8760 horas."}), 400
                     c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, value))
+            if 'debug_mode' in data:
+                debug_value = str(data['debug_mode']).lower()
+                if debug_value not in ('true', 'false'):
+                    conn.close()
+                    return jsonify({"result": "error", "message": "Valor de modo debug no válido"}), 400
+                c.execute("INSERT OR REPLACE INTO config (key, value) VALUES ('debug_mode', ?)", (debug_value,))
             # Legacy interval settings are no longer accepted; weekly schedules live in /scheduler.
             c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
             conn.commit()
             conn.close()
+            if 'debug_mode' in data:
+                set_debug_mode(debug_value == 'true')
             return jsonify({"result": "saved"})
         else:
             c.execute("SELECT key, value FROM config")
