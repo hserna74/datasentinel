@@ -22,6 +22,10 @@ def register_task_queue_routes(app, core):
                    if task["status"] not in ("pending", "running")]
         return jsonify({"active": active, "history": history})
 
+    @app.route("/api/tasks/cancel-all", methods=["POST"])
+    def api_cancel_all_tasks():
+        return jsonify(manager.cancel_all())
+
     @app.route("/api/tasks/<task_id>/cancel", methods=["POST"])
     def api_cancel_task(task_id):
         try:

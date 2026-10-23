@@ -599,14 +599,21 @@ def reconcile_media_catalog_registry():
     return summary
 
 
-def _catalog_reconciliation_interval_hours():
-    """Return the configured catalog refresh interval, defaulting to 24 hours."""
+def _catalog_reconciliation_interval_minutes():
+    """Return the catalog refresh interval in minutes, migrating legacy hour settings."""
     try:
-        configured = get_config("catalog_reconcile_interval_hours")
-        value = configured or os.getenv("DATASENTINEL_CATALOG_RECONCILE_INTERVAL_HOURS", "24")
-        return max(1, min(8760, int(value)))
+        configured = get_config("catalog_reconcile_interval_minutes")
+        if configured:
+            value = int(configured)
+        else:
+            legacy_hours = get_config("catalog_reconcile_interval_hours")
+            if legacy_hours:
+                value = int(legacy_hours) * 60
+            else:
+                value = int(os.getenv("DATASENTINEL_CATALOG_RECONCILE_INTERVAL_MINUTES", "1440"))
+        return max(1, min(525600, value))
     except (TypeError, ValueError):
-        return 24
+        return 1440
 
 
 # Inicializar la base de datos y las tablas de verificación antes de registrar rutas.
@@ -621,7 +628,7 @@ scheduler = BackgroundScheduler(daemon=True)
 scheduler.add_job(
     reconcile_media_catalog_registry,
     trigger="interval",
-    hours=_catalog_reconciliation_interval_hours(),
+    minutes=_catalog_reconciliation_interval_minutes(),
     id="periodic_catalog_reconciliation",
     name="Sincronización periódica de catálogos",
     replace_existing=True,

@@ -166,6 +166,44 @@ class TaskManager:
             self._condition.notify_all()
         return self.get(task_id)
 
+    def cancel_all(self) -> dict[str, Any]:
+        """Request cancellation for every queued or running task in one transaction."""
+        with self._condition:
+            cancelled_pending = 0
+            cancellation_requested = 0
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT id, status FROM tasks WHERE status IN ('pending', 'running')"
+                ).fetchall()
+                now = utc_now()
+                for row in rows:
+                    task_id, status = row["id"], row["status"]
+                    if status == "pending":
+                        changed = conn.execute(
+                            """UPDATE tasks SET status='cancelled', finished_at=?, message=?,
+                                      cancel_requested=1
+                               WHERE id=? AND status='pending'""",
+                            (now, "Cancelado antes de comenzar", task_id),
+                        ).rowcount
+                        cancelled_pending += int(changed > 0)
+                    elif status == "running":
+                        event = self._cancel_events.get(task_id)
+                        if event:
+                            event.set()
+                        changed = conn.execute(
+                            """UPDATE tasks SET cancel_requested=1, message=?
+                               WHERE id=? AND status='running'""",
+                            ("Cancelación solicitada; esperando una parada segura", task_id),
+                        ).rowcount
+                        cancellation_requested += int(changed > 0)
+            self._condition.notify_all()
+        return {
+            "result": "cancellation_requested",
+            "pending_cancelled": cancelled_pending,
+            "running_cancellation_requested": cancellation_requested,
+            "total": cancelled_pending + cancellation_requested,
+        }
+
     def update_progress(self, task_id: str, *, progress: Optional[float] = None,
                         message: Optional[str] = None) -> None:
         fields, values = [], []
