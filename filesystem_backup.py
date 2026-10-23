@@ -1086,12 +1086,12 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     for item in catalog_files:
         relation, src, filename, rel, dst = item
         needs_check = True
-        if operation == "integrity":
+        if operation in {"integrity", "crc"}:
             needs_check = not cache_is_valid(
                 db_path, "integrity", relation["id"], src, "",
                 max_age_seconds=integrity_ttl,
             )
-            if os.path.splitext(src)[1].lower() == ".pdf":
+            if operation == "integrity" and os.path.splitext(src)[1].lower() == ".pdf":
                 needs_check = True
         if needs_check:
             files_to_process.append(item)
@@ -1279,6 +1279,9 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             progress_callback({
                 "progress": min(99, percent) if total else 100,
                 "message": (
+                    f"Refrescando CRCs de catálogo: {relation['name']} "
+                    f"({processed}/{total} pendientes; catálogo: {catalog_total})"
+                    if operation == "crc" else
                     f"{relation['name']}: {filename} ({processed}/{total} pendientes; "
                     f"catálogo: {catalog_total})"
                 ),
