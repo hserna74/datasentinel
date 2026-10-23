@@ -808,6 +808,8 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                     if (debugMode) debugMode.checked = (cfg.debug_mode === 'true');
                     const integrityValidity = document.getElementById('cfg-integrity-validity-hours');
                     if (integrityValidity) integrityValidity.value = cfg.integrity_validity_hours || '8';
+                    const catalogRefreshInterval = document.getElementById('cfg-catalog-reconcile-interval-hours');
+                    if (catalogRefreshInterval) catalogRefreshInterval.value = cfg.catalog_reconcile_interval_hours || '24';
                 });
         }
 
@@ -957,6 +959,7 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                 backup_enabled: document.getElementById('cfg-backup-enabled').checked ? 'true' : 'false',
                 debug_mode: document.getElementById('cfg-debug-mode').checked ? 'true' : 'false',
                 integrity_validity_hours: document.getElementById('cfg-integrity-validity-hours').value,
+                catalog_reconcile_interval_hours: document.getElementById('cfg-catalog-reconcile-interval-hours').value,
             };
 
             fetch('/api/config', {
