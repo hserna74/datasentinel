@@ -52,6 +52,54 @@ class TaskManagerTests(unittest.TestCase):
         self.assertEqual(self.manager.get(second["id"])["status"], "completed")
         self.assertEqual(self.manager.get(second["id"])["result"], {"processed": 2})
 
+    def test_idempotency_key_reuses_active_task(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def handler(payload, cancel_event):
+            started.set()
+            release.wait(2)
+            return {"ok": True}
+
+        self.manager.register_handler("test", handler)
+        running = self.manager.submit(
+            "test", "same file", payload={"filepath": "/media/a.jpg"},
+            idempotency_key="/media/a.jpg",
+        )
+        self.assertTrue(started.wait(2))
+        duplicate_running = self.manager.submit(
+            "test", "same file again", payload={"filepath": "/media/a.jpg"},
+            idempotency_key="/media/a.jpg",
+        )
+        self.assertEqual(duplicate_running["id"], running["id"])
+
+        pending = self.manager.submit(
+            "test", "another file", payload={"filepath": "/media/b.jpg"},
+            idempotency_key="/media/b.jpg",
+        )
+        duplicate_pending = self.manager.submit(
+            "test", "another file again", payload={"filepath": "/media/b.jpg"},
+            idempotency_key="/media/b.jpg",
+        )
+        self.assertEqual(duplicate_pending["id"], pending["id"])
+        release.set()
+
+    def test_idempotency_key_can_be_reused_after_task_finishes(self):
+        def handler(payload, cancel_event):
+            return {"ok": True}
+
+        self.manager.register_handler("test", handler)
+        first = self.manager.submit("test", "first", idempotency_key="/media/a.jpg")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if self.manager.get(first["id"])["status"] == "completed":
+                break
+            time.sleep(0.01)
+        self.assertEqual(self.manager.get(first["id"])["status"], "completed")
+
+        second = self.manager.submit("test", "second", idempotency_key="/media/a.jpg")
+        self.assertNotEqual(first["id"], second["id"])
+
     def test_pending_task_can_be_cancelled(self):
         gate = threading.Event()
         started = threading.Event()
