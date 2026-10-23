@@ -108,12 +108,37 @@ def register_photo_routes(app, core):
         details = []
         for filepath, status, error in rows:
             backup_path, backup_crc, verification_error = get_verified_backup(filepath)
+            photo_conn = connect_db(DB_PATH)
+            photo_row = photo_conn.execute(
+                "SELECT crc32 FROM photos WHERE filepath = ?", (filepath,)
+            ).fetchone()
+            photo_conn.close()
+            source_crc = photo_row[0] if photo_row else None
+            crc_mismatch = bool(source_crc and backup_crc and source_crc.upper() != str(backup_crc).upper())
+            # If source and backup disagree, neither copy can be assumed correct.
+            # Do not offer a one-click restore until the user has assessed the evidence.
+            restore_available = verification_error is None and not crc_mismatch
+            if crc_mismatch:
+                discrepancy_type = "SOURCE_BACKUP_CRC_MISMATCH"
+            elif status == "MISSING":
+                discrepancy_type = "SOURCE_MISSING"
+            elif status == "CORRUPT":
+                discrepancy_type = "SOURCE_CORRUPT"
+            else:
+                discrepancy_type = "OTHER"
             details.append({
                 "filepath": filepath,
                 "status": status,
                 "error": error,
-                "restore_available": verification_error is None,
-                "restore_unavailable_reason": verification_error
+                "source_crc": source_crc,
+                "backup_crc": backup_crc,
+                "backup_path": backup_path if verification_error is None else None,
+                "crc_mismatch": crc_mismatch,
+                "discrepancy_type": discrepancy_type,
+                "restore_available": restore_available,
+                "restore_unavailable_reason": (
+                    "source_backup_crc_mismatch" if crc_mismatch else verification_error
+                )
             })
         return jsonify(details)
     
