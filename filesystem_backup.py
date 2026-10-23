@@ -807,8 +807,12 @@ def _configured_excluded_folders(db_path):
     }
 
 
-def reconcile_catalog_file_registry(db_path):
-    """Register new source files and return their metadata for queued CRC calculation."""
+def reconcile_catalog_file_registry(db_path, inventory_by_relation=None):
+    """Register source files, reusing a caller's inventory when supplied.
+
+    inventory_by_relation maps relation IDs to (filepath, stat_result) pairs.
+    This avoids walking and stat-ing each catalog twice during reconciliation.
+    """
     ensure_filesystem_backup_table(db_path)
     ensure_operation_file_state_table(db_path)
     excluded_folders = _configured_excluded_folders(db_path)
@@ -819,58 +823,76 @@ def reconcile_catalog_file_registry(db_path):
     with connect_db(db_path) as conn:
         for relation in relations:
             source = relation["source_path"]
-            if not os.path.isdir(source):
-                logger.warning("No se puede reconciliar el catálogo '%s': origen no accesible: %s",
-                               relation["name"], source)
-                continue
-            for root, dirs, files in os.walk(source):
-                dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
-                for filename in sorted(files):
-                    if os.path.splitext(filename)[1].lower() in excluded_extensions:
-                        continue
-                    filepath = os.path.join(root, filename)
-                    try:
-                        stat = os.stat(filepath)
-                    except OSError:
-                        continue
-                    discovered += 1
-                    mtime_ns = getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000))
-                    cursor = conn.execute(
-                        """INSERT OR IGNORE INTO operation_file_state
-                           (operation, relation_id, filepath, destination_path, state,
-                            source_size, source_mtime_ns, detail)
-                           VALUES ('integrity', ?, ?, '', 'pending', ?, ?, 'CRC pendiente de cálculo')""",
-                        (relation["id"], filepath, stat.st_size, mtime_ns),
+            if inventory_by_relation is not None:
+                candidates = iter(inventory_by_relation.get(int(relation["id"]), []))
+            else:
+                if not os.path.isdir(source):
+                    logger.warning(
+                        "No se puede reconciliar el catálogo '%s': origen no accesible: %s",
+                        relation["name"], source,
                     )
-                    if cursor.rowcount > 0:
-                        inserted += 1
-                        new_files.append({
-                            "relation_id": relation["id"], "catalog_name": relation["name"],
-                            "filepath": filepath, "mtime": stat.st_mtime,
-                            "size": stat.st_size, "mtime_ns": mtime_ns,
-                        })
-                    else:
-                        existing = conn.execute(
-                            """SELECT source_size, source_mtime_ns FROM operation_file_state
+                    continue
+
+                def walk_candidates(source_path=source):
+                    for root, dirs, files in os.walk(source_path):
+                        dirs[:] = sorted(
+                            directory for directory in dirs
+                            if directory not in excluded_folders
+                            and not os.path.islink(os.path.join(root, directory))
+                        )
+                        for filename in sorted(files):
+                            filepath = os.path.join(root, filename)
+                            try:
+                                stat = os.stat(filepath)
+                            except OSError:
+                                continue
+                            yield filepath, stat
+
+                candidates = walk_candidates()
+
+            for filepath, stat in candidates:
+                if os.path.splitext(filepath)[1].lower() in excluded_extensions:
+                    continue
+                discovered += 1
+                mtime_ns = getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000))
+                cursor = conn.execute(
+                    """INSERT OR IGNORE INTO operation_file_state
+                       (operation, relation_id, filepath, destination_path, state,
+                        source_size, source_mtime_ns, detail)
+                       VALUES ('integrity', ?, ?, '', 'pending', ?, ?, 'CRC pendiente de cálculo')""",
+                    (relation["id"], filepath, stat.st_size, mtime_ns),
+                )
+                if cursor.rowcount > 0:
+                    inserted += 1
+                    new_files.append({
+                        "relation_id": relation["id"], "catalog_name": relation["name"],
+                        "filepath": filepath, "mtime": stat.st_mtime,
+                        "size": stat.st_size, "mtime_ns": mtime_ns,
+                    })
+                else:
+                    existing = conn.execute(
+                        """SELECT source_size, source_mtime_ns FROM operation_file_state
+                           WHERE operation='integrity' AND relation_id=?
+                             AND filepath=? AND destination_path=''""",
+                        (relation["id"], filepath),
+                    ).fetchone()
+                    if existing and (existing[0] != stat.st_size or existing[1] != mtime_ns):
+                        conn.execute(
+                            """UPDATE operation_file_state
+                               SET source_size=?, source_mtime_ns=?, state='pending',
+                                   source_crc=NULL, destination_crc=NULL,
+                                   detail='Metadatos cambiados; CRC pendiente de refresco',
+                                   verified_at=NULL, updated_at=CURRENT_TIMESTAMP
                                WHERE operation='integrity' AND relation_id=?
                                  AND filepath=? AND destination_path=''""",
-                            (relation["id"], filepath),
-                        ).fetchone()
-                        if existing and (existing[0] != stat.st_size or existing[1] != mtime_ns):
-                            conn.execute(
-                                """UPDATE operation_file_state
-                                   SET source_size=?, source_mtime_ns=?, state='pending',
-                                       source_crc=NULL, destination_crc=NULL,
-                                       detail='Metadatos cambiados; CRC pendiente de refresco',
-                                       verified_at=NULL, updated_at=CURRENT_TIMESTAMP
-                                   WHERE operation='integrity' AND relation_id=?
-                                     AND filepath=? AND destination_path=''""",
-                                (stat.st_size, mtime_ns, relation["id"], filepath),
-                            )
+                            (stat.st_size, mtime_ns, relation["id"], filepath),
+                        )
+
     already_registered = max(0, discovered - inserted)
     summary = {
         "catalogs": [relation["name"] for relation in relations],
-        "discovered": discovered, "already_registered": already_registered,
+        "discovered": discovered,
+        "already_registered": already_registered,
         "inserted": inserted,
     }
     message = (
@@ -880,8 +902,13 @@ def reconcile_catalog_file_registry(db_path):
     )
     logger.info(message)
     emit_event(db_path, "INFO", "catalog", message, details=summary)
-    return {"discovered": discovered, "already_registered": already_registered,
-            "inserted": inserted, "new_files": new_files}
+    return {
+        "discovered": discovered,
+        "already_registered": already_registered,
+        "inserted": inserted,
+        "new_files": new_files,
+    }
+
 
 def _integrity_cache_ttl_seconds(db_path):
     """Use the configured integrity validity window, with a safe default."""

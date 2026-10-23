@@ -15,6 +15,7 @@ from filesystem_backup import (
     classify_file_type,
     run_configured_filesystem_backups,
     audit_backup_integrity,
+    reconcile_catalog_file_registry,
     run_catalog_operation,
 )
 
@@ -659,6 +660,35 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(result["errors"], 0)
             # Source and destination must both be hashed when the destination result is stale.
             self.assertGreaterEqual(crc_spy.call_count, 2)
+
+    def test_catalog_registry_reuses_inventory_without_walking_again(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            os.makedirs(source)
+            path = os.path.join(source, "document.bin")
+            with open(path, "wb") as handle:
+                handle.write(b"catalog data")
+            relation_id = add_filesystem_backup_relation(db, "Catalog", source, "")
+            inventory = {relation_id: [(path, os.stat(path))]}
+
+            with patch("filesystem_backup.os.walk",
+                       side_effect=AssertionError("No debe repetirse el recorrido del catálogo")):
+                result = reconcile_catalog_file_registry(
+                    db, inventory_by_relation=inventory
+                )
+
+            self.assertEqual(result["discovered"], 1)
+            self.assertEqual(result["inserted"], 1)
+            with connect_db(db) as conn:
+                row = conn.execute(
+                    """SELECT source_size, source_mtime_ns, state
+                       FROM operation_file_state
+                       WHERE operation='integrity' AND relation_id=? AND filepath=?""",
+                    (relation_id, path),
+                ).fetchone()
+            self.assertEqual(row[0], os.path.getsize(path))
+            self.assertEqual(row[2], "pending")
+
 if __name__ == "__main__":
     unittest.main()
-
