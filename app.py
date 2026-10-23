@@ -515,7 +515,8 @@ def _enqueue_discovered_catalog_files(files):
             f"Refrescando información: {catalog_name} — {filepath}",
             catalog_name=catalog_name,
             payload={"relation_id": int(relation_id), "filepath": filepath,
-                     "catalog_name": catalog_name},
+                     "catalog_name": catalog_name,
+                     "repair_photo_metadata": bool(item.get("repair_photo_metadata"))},
             idempotency_key=os.path.normcase(os.path.abspath(filepath)),
         )
 
@@ -600,6 +601,7 @@ def reconcile_media_catalog_registry():
                                 "catalog_name": "Fotos" if scan_root == MEDIA_DIR else "Vídeos",
                                 "filepath": filepath,
                                 "relation_id": 0,
+                                "repair_photo_metadata": True,
                             })
         conn.commit()
     finally:
@@ -1101,22 +1103,49 @@ def _run_queued_catalog_operation(payload, cancel_event):
 
 
 def _run_queued_catalog_file_refresh(payload, cancel_event):
-    """Calculate and persist the CRC for one discovered or repaired file."""
+    """Calculate CRC and persist it, including repaired metadata in photos."""
     from backup import calculate_crc32
     from operation_manifest import mark_file_state
     relation_id = int(payload.get("relation_id", 0) or 0)
     filepath = str(payload["filepath"])
+    repair_photo_metadata = bool(payload.get("repair_photo_metadata"))
     if cancel_event.is_set():
         return {"cancelled": True, "filepath": filepath}
     try:
+        # Capture the current filesystem metadata immediately before hashing.
+        # The repaired photos row must describe the same file version we hash.
+        stat_before = os.stat(filepath)
         crc = calculate_crc32(filepath)
         if not crc:
             raise IOError("No se pudo calcular el CRC32.")
+        stat_after = os.stat(filepath)
+        if ((stat_before.st_mtime, stat_before.st_size) !=
+                (stat_after.st_mtime, stat_after.st_size)):
+            raise RuntimeError("El archivo cambió durante el recálculo del CRC32; se requiere otro intento.")
+        if repair_photo_metadata:
+            with connect_db(DB_PATH) as conn:
+                cursor = conn.execute(
+                    """UPDATE photos
+                       SET mtime = ?, size = ?, crc32 = ?, status = 'PENDING',
+                           error = 'CRC regenerado; pendiente de validación de integridad',
+                           last_checked = CURRENT_TIMESTAMP
+                       WHERE filepath = ?""",
+                    (stat_after.st_mtime, stat_after.st_size, crc, filepath),
+                )
+                if cursor.rowcount == 0:
+                    raise RuntimeError(f"No existe registro en photos para reparar: {filepath}")
         mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
                         state="completed", source_crc=crc, verified=True)
         return {"filepath": filepath, "crc32": crc, "state": "completed"}
     except Exception as exc:
         try:
+            if repair_photo_metadata:
+                with connect_db(DB_PATH) as conn:
+                    conn.execute(
+                        """UPDATE photos SET status = 'PENDING', error = ?
+                           WHERE filepath = ?""",
+                        (f"Error al regenerar CRC: {exc}", filepath),
+                    )
             mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
                             state="error", detail=str(exc))
         except Exception:
