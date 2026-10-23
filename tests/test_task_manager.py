@@ -93,6 +93,37 @@ class TaskManagerTests(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(self.manager.get(task["id"])["status"], "cancelled")
 
+    def test_cancel_all_cancels_pending_and_requests_running_stop(self):
+        started = threading.Event()
+        observed_cancel = threading.Event()
+        release = threading.Event()
+
+        def handler(payload, cancel_event):
+            started.set()
+            if cancel_event.wait(2):
+                observed_cancel.set()
+            release.wait(1)
+            return {"ok": True}
+
+        self.manager.register_handler("test", handler)
+        running = self.manager.submit("test", "running")
+        self.assertTrue(started.wait(2))
+        pending = self.manager.submit("test", "pending")
+
+        result = self.manager.cancel_all()
+
+        self.assertEqual(result["pending_cancelled"], 1)
+        self.assertEqual(result["running_cancellation_requested"], 1)
+        self.assertEqual(self.manager.get(pending["id"])["status"], "cancelled")
+        self.assertTrue(self.manager.get(running["id"])["cancel_requested"])
+        self.assertTrue(observed_cancel.wait(2))
+        release.set()
+
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and self.manager.get(running["id"])["status"] == "running":
+            time.sleep(0.01)
+        self.assertEqual(self.manager.get(running["id"])["status"], "cancelled")
+
     def test_restart_marks_orphaned_running_tasks_interrupted(self):
         self.manager.close()
         with self.manager._connect() as conn:
