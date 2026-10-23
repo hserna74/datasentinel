@@ -483,16 +483,120 @@ def scan_photos(library="photos"):
         has_issues=bool(corrupt_in_this_scan or missing_count),
     )
 
+def reconcile_media_catalog_registry():
+    """Register newly discovered media paths without running integrity validation.
+
+    Existing rows are deliberately left untouched: this routine only inserts
+    missing paths, so it cannot reset a prior status, CRC, or scan history.
+    """
+    init_db()
+    exclude_list = {
+        value.strip() for value in get_config("exclude_folders").split(",")
+        if value.strip()
+    }
+    excluded_extensions = {
+        (value.strip().lower() if value.strip().startswith(".") else "." + value.strip().lower())
+        for value in get_config("exclude_file_extensions").replace(";", ",").split(",")
+        if value.strip()
+    }
+    image_extensions = (
+        ".jpg", ".jpeg", ".png", ".webp", ".tiff", ".bmp", ".cr2",
+        ".nef", ".arw", ".dng", ".heic", ".heif"
+    )
+    video_extensions = (
+        ".mp4", ".mov", ".mkv", ".avi", ".m4v", ".mts", ".m2ts", ".3gp", ".webm"
+    )
+    roots = ((MEDIA_DIR, image_extensions), (VIDEO_DIR, video_extensions))
+    discovered = inserted = errors = 0
+    conn = connect_db(DB_PATH)
+    try:
+        for scan_root, valid_extensions in roots:
+            if not os.path.isdir(scan_root):
+                logger.warning("No se puede reconciliar el catálogo multimedia: ruta no accesible: %s", scan_root)
+                continue
+            for root, dirs, files in os.walk(scan_root):
+                dirs[:] = sorted(
+                    directory for directory in dirs
+                    if directory not in exclude_list
+                    and not os.path.islink(os.path.join(root, directory))
+                )
+                for filename in sorted(files):
+                    extension = os.path.splitext(filename)[1].lower()
+                    if extension not in valid_extensions or extension in excluded_extensions:
+                        continue
+                    filepath = os.path.join(root, filename)
+                    try:
+                        stat = os.stat(filepath)
+                    except OSError:
+                        errors += 1
+                        continue
+                    discovered += 1
+                    cursor = conn.execute(
+                        """INSERT OR IGNORE INTO photos
+                           (filepath, status, error, mtime, size, last_scan_id, crc32)
+                           VALUES (?, 'PENDING', 'Pendiente de primera validación', ?, ?, NULL, NULL)""",
+                        (filepath, stat.st_mtime, stat.st_size),
+                    )
+                    inserted += max(0, cursor.rowcount)
+        conn.commit()
+    finally:
+        conn.close()
+
+    registry = {"discovered": 0, "already_registered": 0, "inserted": 0}
+    try:
+        from filesystem_backup import reconcile_catalog_file_registry
+        registry = reconcile_catalog_file_registry(DB_PATH)
+    except Exception:
+        errors += 1
+        logger.exception("No se pudo reconciliar el registro de catálogos de filesystem")
+
+    summary = {
+        "discovered_media": discovered,
+        "inserted_media": inserted,
+        "already_registered_media": max(0, discovered - inserted),
+        "filesystem_registry": registry,
+        "errors": errors,
+    }
+    message = (
+        "Sincronización del catálogo multimedia completada: "
+        f"{discovered} archivos encontrados, {inserted} nuevos registrados, "
+        f"{max(0, discovered - inserted)} ya registrados y {errors} errores."
+    )
+    logger.info(message)
+    emit_event(
+        DB_PATH, "WARNING" if errors else "INFO", "catalog",
+        message, details=summary,
+    )
+    return summary
+
+
+def _catalog_reconciliation_interval_hours():
+    """Return the periodic catalog reconciliation interval, defaulting to 24 hours."""
+    try:
+        return max(1, min(8760, int(os.getenv("DATASENTINEL_CATALOG_RECONCILE_INTERVAL_HOURS", "24"))))
+    except (TypeError, ValueError):
+        return 24
+
+
 # Inicializar la base de datos y las tablas de verificación antes de registrar rutas.
 init_db()
 from backup_verification import ensure_verification_tables
 ensure_verification_tables(DB_PATH)
-from filesystem_backup import reconcile_catalog_file_registry
-reconcile_catalog_file_registry(DB_PATH)
+reconcile_media_catalog_registry()
 cleanup_orphaned_scans()
 
 # Programador: las tareas se cargan desde SQLite al registrar las rutas.
 scheduler = BackgroundScheduler(daemon=True)
+scheduler.add_job(
+    reconcile_media_catalog_registry,
+    trigger="interval",
+    hours=_catalog_reconciliation_interval_hours(),
+    id="periodic_catalog_reconciliation",
+    name="Sincronización periódica de catálogos",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+)
 scheduler.start()
 
 # ENDPOINTS API Y FUNCIONALIDADES
