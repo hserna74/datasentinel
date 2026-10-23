@@ -808,10 +808,10 @@ def _configured_excluded_folders(db_path):
 
 
 def reconcile_catalog_file_registry(db_path, inventory_by_relation=None):
-    """Register source files, optionally reusing metadata from an existing catalog walk.
+    """Register source files, reusing a caller's inventory when supplied.
 
     inventory_by_relation maps relation IDs to (filepath, stat_result) pairs.
-    Supplying it avoids walking and stat-ing the same catalog twice.
+    This avoids walking and stat-ing each catalog twice during reconciliation.
     """
     ensure_filesystem_backup_table(db_path)
     ensure_operation_file_state_table(db_path)
@@ -827,15 +827,18 @@ def reconcile_catalog_file_registry(db_path, inventory_by_relation=None):
                 candidates = iter(inventory_by_relation.get(int(relation["id"]), []))
             else:
                 if not os.path.isdir(source):
-                    logger.warning("No se puede reconciliar el catálogo '%s': origen no accesible: %s",
-                                   relation["name"], source)
+                    logger.warning(
+                        "No se puede reconciliar el catálogo '%s': origen no accesible: %s",
+                        relation["name"], source,
+                    )
                     continue
+
                 def walk_candidates(source_path=source):
                     for root, dirs, files in os.walk(source_path):
                         dirs[:] = sorted(
-                            d for d in dirs
-                            if d not in excluded_folders
-                            and not os.path.islink(os.path.join(root, d))
+                            directory for directory in dirs
+                            if directory not in excluded_folders
+                            and not os.path.islink(os.path.join(root, directory))
                         )
                         for filename in sorted(files):
                             filepath = os.path.join(root, filename)
@@ -844,7 +847,9 @@ def reconcile_catalog_file_registry(db_path, inventory_by_relation=None):
                             except OSError:
                                 continue
                             yield filepath, stat
+
                 candidates = walk_candidates()
+
             for filepath, stat in candidates:
                 if os.path.splitext(filepath)[1].lower() in excluded_extensions:
                     continue
@@ -882,21 +887,28 @@ def reconcile_catalog_file_registry(db_path, inventory_by_relation=None):
                                  AND filepath=? AND destination_path=''""",
                             (stat.st_size, mtime_ns, relation["id"], filepath),
                         )
-already_registered = max(0, discovered - inserted)
-summary = {
-    "catalogs": [relation["name"] for relation in relations],
-    "discovered": discovered, "already_registered": already_registered,
-    "inserted": inserted,
-}
-message = (
-    "Actualización del catálogo de ficheros completada: "
-    f"{discovered} presentes en origen, {already_registered} ya registrados "
-    f"y {inserted} nuevos añadidos a la base de datos."
-)
-logger.info(message)
-emit_event(db_path, "INFO", "catalog", message, details=summary)
-return {"discovered": discovered, "already_registered": already_registered,
-        "inserted": inserted, "new_files": new_files}
+
+    already_registered = max(0, discovered - inserted)
+    summary = {
+        "catalogs": [relation["name"] for relation in relations],
+        "discovered": discovered,
+        "already_registered": already_registered,
+        "inserted": inserted,
+    }
+    message = (
+        "Actualización del catálogo de ficheros completada: "
+        f"{discovered} presentes en origen, {already_registered} ya registrados "
+        f"y {inserted} nuevos añadidos a la base de datos."
+    )
+    logger.info(message)
+    emit_event(db_path, "INFO", "catalog", message, details=summary)
+    return {
+        "discovered": discovered,
+        "already_registered": already_registered,
+        "inserted": inserted,
+        "new_files": new_files,
+    }
+
 
 def _integrity_cache_ttl_seconds(db_path):
     """Use the configured integrity validity window, with a safe default."""
