@@ -45,7 +45,8 @@ def register_observability_routes(app, core):
             return jsonify({"error": "invalid log level"}), 400
         try:
             with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as log_file:
-                lines = log_file.readlines()
+                # Keep the endpoint bounded even when the log file has grown large.
+                lines = log_file.readlines()[-limit:]
         except OSError:
             lines = []
 
