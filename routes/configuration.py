@@ -11,7 +11,7 @@ def register_configuration_routes(app, core):
     task_manager = core.task_manager
     send_email_notification = core.send_email_notification
     get_ui_language = core.get_ui_language
-    set_debug_mode = core.set_debug_mode
+    set_debug_mode = getattr(core, 'set_debug_mode', lambda enabled: None)
 
 
     @app.route('/duplicates')
