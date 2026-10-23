@@ -571,9 +571,11 @@ def reconcile_media_catalog_registry():
 
 
 def _catalog_reconciliation_interval_hours():
-    """Return the periodic catalog reconciliation interval, defaulting to 24 hours."""
+    """Return the configured catalog refresh interval, defaulting to 24 hours."""
     try:
-        return max(1, min(8760, int(os.getenv("DATASENTINEL_CATALOG_RECONCILE_INTERVAL_HOURS", "24"))))
+        configured = get_config("catalog_reconcile_interval_hours")
+        value = configured or os.getenv("DATASENTINEL_CATALOG_RECONCILE_INTERVAL_HOURS", "24")
+        return max(1, min(8760, int(value)))
     except (TypeError, ValueError):
         return 24
 
