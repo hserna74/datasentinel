@@ -808,13 +808,14 @@ def _configured_excluded_folders(db_path):
 
 
 def reconcile_catalog_file_registry(db_path):
-    """Register newly discovered source files without overwriting existing verification state."""
+    """Register new source files and return their metadata for queued CRC calculation."""
     ensure_filesystem_backup_table(db_path)
     ensure_operation_file_state_table(db_path)
     excluded_folders = _configured_excluded_folders(db_path)
     excluded_extensions = _configured_excluded_extensions(db_path)
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
     discovered = inserted = 0
+    new_files = []
     with connect_db(db_path) as conn:
         for relation in relations:
             source = relation["source_path"]
@@ -833,20 +834,43 @@ def reconcile_catalog_file_registry(db_path):
                     except OSError:
                         continue
                     discovered += 1
+                    mtime_ns = getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000))
                     cursor = conn.execute(
                         """INSERT OR IGNORE INTO operation_file_state
                            (operation, relation_id, filepath, destination_path, state,
-                            source_size, source_mtime_ns)
-                           VALUES ('integrity', ?, ?, '', 'pending', ?, ?)""",
-                        (relation["id"], filepath, stat.st_size,
-                         getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000))),
+                            source_size, source_mtime_ns, detail)
+                           VALUES ('integrity', ?, ?, '', 'pending', ?, ?, 'CRC pendiente de cálculo')""",
+                        (relation["id"], filepath, stat.st_size, mtime_ns),
                     )
-                    inserted += max(0, cursor.rowcount)
+                    if cursor.rowcount > 0:
+                        inserted += 1
+                        new_files.append({
+                            "relation_id": relation["id"], "catalog_name": relation["name"],
+                            "filepath": filepath, "mtime": stat.st_mtime,
+                            "size": stat.st_size, "mtime_ns": mtime_ns,
+                        })
+                    else:
+                        existing = conn.execute(
+                            """SELECT source_size, source_mtime_ns FROM operation_file_state
+                               WHERE operation='integrity' AND relation_id=?
+                                 AND filepath=? AND destination_path=''""",
+                            (relation["id"], filepath),
+                        ).fetchone()
+                        if existing and (existing[0] != stat.st_size or existing[1] != mtime_ns):
+                            conn.execute(
+                                """UPDATE operation_file_state
+                                   SET source_size=?, source_mtime_ns=?, state='pending',
+                                       source_crc=NULL, destination_crc=NULL,
+                                       detail='Metadatos cambiados; CRC pendiente de refresco',
+                                       verified_at=NULL, updated_at=CURRENT_TIMESTAMP
+                                   WHERE operation='integrity' AND relation_id=?
+                                     AND filepath=? AND destination_path=''""",
+                                (stat.st_size, mtime_ns, relation["id"], filepath),
+                            )
     already_registered = max(0, discovered - inserted)
     summary = {
         "catalogs": [relation["name"] for relation in relations],
-        "discovered": discovered,
-        "already_registered": already_registered,
+        "discovered": discovered, "already_registered": already_registered,
         "inserted": inserted,
     }
     message = (
@@ -855,16 +879,9 @@ def reconcile_catalog_file_registry(db_path):
         f"y {inserted} nuevos añadidos a la base de datos."
     )
     logger.info(message)
-    emit_event(
-        db_path,
-        "INFO",
-        "catalog",
-        message,
-        details=summary,
-    )
+    emit_event(db_path, "INFO", "catalog", message, details=summary)
     return {"discovered": discovered, "already_registered": already_registered,
-            "inserted": inserted}
-
+            "inserted": inserted, "new_files": new_files}
 
 def _integrity_cache_ttl_seconds(db_path):
     """Use the configured integrity validity window, with a safe default."""
@@ -1006,6 +1023,16 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     # integridad. Los archivos nuevos se registran cuando mark_file_state guarda
     catalog_files = []
     files_discovered = 0
+    registered_crc_paths = {}
+    if operation == "crc":
+        # Manual CRC refresh must not discover or register files. Only paths
+        # already present in the catalog registry are eligible for this task.
+        with connect_db(db_path) as conn:
+            for row in conn.execute(
+                """SELECT relation_id, filepath FROM operation_file_state
+                   WHERE operation='integrity' AND destination_path=''"""
+            ).fetchall():
+                registered_crc_paths.setdefault(int(row[0]), set()).add(row[1])
     if progress_callback:
         progress_callback({
             "progress": 0,
@@ -1034,6 +1061,8 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 if os.path.splitext(filename)[1].lower() in excluded_extensions:
                     continue
                 src = os.path.join(root, filename)
+                if operation == "crc" and src not in registered_crc_paths.get(relation["id"], set()):
+                    continue
                 rel = os.path.relpath(src, source)
                 dst = os.path.join(destination, rel) if destination else None
                 catalog_files.append((relation, src, filename, rel, dst))
@@ -1052,17 +1081,17 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                     })
 
     catalog_total = len(catalog_files)
-    integrity_ttl = _integrity_cache_ttl_seconds(db_path) if operation in {"integrity", "duplicates"} else None
+    integrity_ttl = _integrity_cache_ttl_seconds(db_path) if operation in {"integrity", "duplicates", "crc"} else None
     files_to_process = []
     for item in catalog_files:
         relation, src, filename, rel, dst = item
         needs_check = True
-        if operation == "integrity":
+        if operation in {"integrity", "crc"}:
             needs_check = not cache_is_valid(
                 db_path, "integrity", relation["id"], src, "",
                 max_age_seconds=integrity_ttl,
             )
-            if os.path.splitext(src)[1].lower() == ".pdf":
+            if operation == "integrity" and os.path.splitext(src)[1].lower() == ".pdf":
                 needs_check = True
         if needs_check:
             files_to_process.append(item)
@@ -1094,12 +1123,13 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             # reuse the CRC created by a recent integrity scan, avoiding a full
             # read of every file on its first run after an integrity check.
             cache_duplicate_crc = False
-            if operation in {"integrity", "backup_verification", "duplicates"}:
+            if operation in {"integrity", "backup_verification", "duplicates", "crc"}:
                 try:
+                    cache_operation = "integrity" if operation == "crc" else operation
                     cached_operation_result = cache_is_valid(
-                        db_path, operation, relation["id"], src,
+                        db_path, cache_operation, relation["id"], src,
                         dst if operation == "backup_verification" else "",
-                        max_age_seconds=integrity_ttl if operation in {"integrity", "duplicates"} else None,
+                        max_age_seconds=integrity_ttl if operation in {"integrity", "duplicates", "crc"} else None,
                     )
                     # A prior integrity result predates the PDF structural check.
                     # Until validator-versioning is persisted, always revalidate PDFs
@@ -1113,7 +1143,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                                    FROM operation_file_state
                                    WHERE operation=? AND relation_id=? AND filepath=?
                                      AND destination_path=?""",
-                                (operation, relation["id"], src,
+                                (cache_operation, relation["id"], src,
                                  dst if operation == "backup_verification" else ""),
                             ).fetchone()
                         src_crc = cached_row[0] if cached_row else None
@@ -1164,7 +1194,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                     logger.debug("No se pudo guardar el CRC reutilizable de %s", src, exc_info=True)
             result["processed"] += 1
             if operation == "integrity":
-                # PDFs need a structural read check in addition to CRC32.
+                # CRC refresh persists the current source CRC in the integrity manifest.
                 # Other file types retain their current integrity behaviour.
                 if os.path.splitext(src)[1].lower() == ".pdf":
                     validation, detail = _semantic_validation(src, db_path)
@@ -1198,6 +1228,12 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                         state="completed", source_crc=src_crc, verified=True,
                     )
             elif operation == "crc":
+                # Refresh the source CRC cache incrementally; valid cached CRCs are
+                # reused, while missing/expired/changed entries are recalculated.
+                mark_file_state(
+                    db_path, "integrity", relation["id"], src, "",
+                    state="completed", source_crc=src_crc, verified=True,
+                )
                 if destination:
                     if not os.path.isfile(dst):
                         result["issues"].append({"catalog": relation["name"], "path": rel,
@@ -1243,6 +1279,9 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             progress_callback({
                 "progress": min(99, percent) if total else 100,
                 "message": (
+                    f"Refrescando CRCs de catálogo: {relation['name']} "
+                    f"({processed}/{total} pendientes; catálogo: {catalog_total})"
+                    if operation == "crc" else
                     f"{relation['name']}: {filename} ({processed}/{total} pendientes; "
                     f"catálogo: {catalog_total})"
                 ),
@@ -1261,7 +1300,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             for (crc, size), items in grouped.items()
         ]
     result["issue_count"] = len(result["issues"])
-    if operation == "integrity":
+    if operation in {"integrity", "crc"}:
         summary = (
             f"Integridad finalizada para {', '.join(result['catalogs'])}: "
             f"{result['processed']} archivos procesados de {catalog_total}; "

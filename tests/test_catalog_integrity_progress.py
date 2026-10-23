@@ -110,6 +110,40 @@ class CatalogIntegrityProgressTests(unittest.TestCase):
         self.assertIn("Catálogo: 2 archivos; requieren comprobación: 0",
                       updates[-1]["message"])
 
+    def test_reconciliation_returns_new_files_with_catalog_and_metadata(self):
+        added = self._write("nested/new.jpg", b"new data")
+        result = reconcile_catalog_file_registry(self.db_path)
+        self.assertEqual(result["inserted"], 1)
+        self.assertEqual(len(result["new_files"]), 1)
+        discovered = result["new_files"][0]
+        self.assertEqual(discovered["catalog_name"], "Photos")
+        self.assertEqual(discovered["filepath"], added)
+        self.assertEqual(discovered["size"], os.path.getsize(added))
+        self.assertEqual(discovered["mtime"], os.stat(added).st_mtime)
+
+    def test_reconciliation_invalidates_crc_when_file_metadata_changes(self):
+        path = self._write("changed.jpg", b"before")
+        with connect_db(self.db_path) as conn:
+            relation_id = conn.execute("SELECT id FROM filesystem_backup_relations").fetchone()[0]
+        from operation_manifest import mark_file_state
+        mark_file_state(self.db_path, "integrity", relation_id, path, "",
+                        state="completed", source_crc="AABBCCDD", verified=True)
+        with open(path, "wb") as stream:
+            stream.write(b"after content changed")
+        result = reconcile_catalog_file_registry(self.db_path)
+        self.assertEqual(result["inserted"], 0)
+        with connect_db(self.db_path) as conn:
+            row = conn.execute(
+                """SELECT state, source_size, source_mtime_ns, source_crc, verified_at
+                   FROM operation_file_state WHERE operation='integrity'
+                   AND relation_id=? AND filepath=? AND destination_path=''""",
+                (relation_id, path),
+            ).fetchone()
+        self.assertEqual(row[0], "pending")
+        self.assertEqual(row[1], os.path.getsize(path))
+        self.assertIsNone(row[3])
+        self.assertIsNone(row[4])
+
 
 if __name__ == "__main__":
     unittest.main()

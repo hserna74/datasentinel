@@ -242,6 +242,20 @@ def register_configuration_routes(app, core):
             "integrity": "Comprobación de integridad por catálogo",
         }
         try:
+            if operation == "crc":
+                # CRC refresh is a single global task per catalog, never one task
+                # per file. The worker reuses valid CRCs and recalculates stale ones.
+                tasks = [
+                    task_manager.submit(
+                        "catalog_operation",
+                        f"Refrescando CRCs de catálogo: {item['name']}",
+                        catalog_name=item["name"],
+                        payload={"operation": "crc", "catalog_ids": [item["id"]],
+                                 "catalog_names": [item["name"]]},
+                    )
+                    for item in selected
+                ]
+                return jsonify({"result": "queued", "task": tasks[0], "tasks": tasks}), 202
             task = task_manager.submit(
                 "catalog_operation", titles[operation],
                 catalog_name=", ".join(labels),
