@@ -24,6 +24,11 @@
                     <small style="color:var(--muted);">{% if ui_language == 'en' %}Off by default. Shows cache hits/misses, CRC reuse or recalculation, and copy/skip/conflict reasons. Produces more log output.{% else %}Desactivado por defecto. Muestra aciertos/fallos de caché, reutilización o recálculo de CRC y motivos para copiar, omitir o señalar conflictos. Genera más registros.{% endif %}</small>
                 </div>
             </section>
+            <div class="form-group">
+                <label for="cfg-catalog-reconcile-interval-hours">{% if ui_language == 'en' %}Catalog content refresh interval (hours){% else %}Periodicidad de refresco del contenido del catálogo (horas){% endif %}</label>
+                <input type="number" id="cfg-catalog-reconcile-interval-hours" min="1" max="8760" step="1" value="24">
+                <small style="color:var(--muted);">{% if ui_language == 'en' %}Discovers newly added photos, videos and catalog files without running integrity validation. Range: 1–8760 hours. Default: 24 hours.{% else %}Detecta nuevas fotos, vídeos y archivos de catálogo sin ejecutar la comprobación de integridad. Rango: 1–8760 horas. Valor predeterminado: 24 horas.{% endif %}</small>
+            </div>
             <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
             <h3>{% if ui_language == 'en' %}Integrity validation{% else %}Validación de integridad{% endif %}</h3>
             <div class="form-group">
