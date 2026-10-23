@@ -516,6 +516,7 @@ def _enqueue_discovered_catalog_files(files):
             catalog_name=catalog_name,
             payload={"relation_id": int(relation_id), "filepath": filepath,
                      "catalog_name": catalog_name},
+            idempotency_key=os.path.normcase(os.path.abspath(filepath)),
         )
 
 
