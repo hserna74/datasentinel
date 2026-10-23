@@ -86,7 +86,15 @@ class TaskManager:
                     cancel_requested INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
+            if "idempotency_key" not in columns:
+                conn.execute("ALTER TABLE tasks ADD COLUMN idempotency_key TEXT")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at)")
+            conn.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_active_idempotency
+                ON tasks(task_type, idempotency_key)
+                WHERE idempotency_key IS NOT NULL AND status IN ('pending', 'running')
+            """)
 
     def _recover_running_tasks(self) -> None:
         with self._connect() as conn:
@@ -127,17 +135,32 @@ class TaskManager:
     def submit(
         self, task_type: str, title: str, *, catalog_name: Optional[str] = None,
         payload: Optional[dict[str, Any]] = None,
+        idempotency_key: Optional[str] = None,
     ) -> dict[str, Any]:
         if task_type not in self._handlers:
             raise ValueError(f"No hay un ejecutor registrado para el tipo '{task_type}'")
         task_id = uuid.uuid4().hex
         with self._connect() as conn:
-            conn.execute("""
-                INSERT INTO tasks (id, task_type, title, catalog_name, payload_json,
-                                   status, created_at, message)
-                VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)
-            """, (task_id, task_type, title, catalog_name,
-                  json.dumps(payload or {}, ensure_ascii=False), utc_now(), "En cola"))
+            try:
+                conn.execute("""
+                    INSERT INTO tasks (id, task_type, title, catalog_name, payload_json,
+                                       idempotency_key, status, created_at, message)
+                    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                """, (task_id, task_type, title, catalog_name,
+                      json.dumps(payload or {}, ensure_ascii=False), idempotency_key,
+                      utc_now(), "En cola"))
+            except sqlite3.IntegrityError:
+                if not idempotency_key:
+                    raise
+                existing = conn.execute("""
+                    SELECT id FROM tasks
+                    WHERE task_type=? AND idempotency_key=?
+                      AND status IN ('pending', 'running')
+                    ORDER BY created_at, rowid LIMIT 1
+                """, (task_type, idempotency_key)).fetchone()
+                if existing is None:
+                    raise
+                return self.get(existing["id"])
         with self._condition:
             self._condition.notify()
         return self.get(task_id)
