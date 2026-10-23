@@ -284,10 +284,12 @@ class FilesystemBackupTests(unittest.TestCase):
 
             stats = result["relation_stats"][str(relation_id)]
             self.assertEqual(stats["copied_missing_destination"], 1)
-            self.assertEqual(stats["copied_invalid_destination"], 1)
-            self.assertEqual(stats["skipped_existing_destination"], 1)
-            self.assertEqual(stats["crc_conflicts"], 1)
-            self.assertEqual(len(result["conflicts"]), 1)
+            # Existing files with differing CRCs remain untouched pending an
+            # explicit user decision, even when semantic validation differs.
+            self.assertEqual(stats["copied_invalid_destination"], 0)
+            self.assertEqual(stats["skipped_existing_destination"], 2)
+            self.assertEqual(stats["crc_conflicts"], 2)
+            self.assertEqual(len(result["conflicts"]), 2)
             self.assertTrue(progress[-1]["step"].endswith("conflictos pendientes"))
             from events import query_events
             summaries = [
