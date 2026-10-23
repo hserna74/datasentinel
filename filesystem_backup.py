@@ -1117,12 +1117,12 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                     cached_operation_result = cache_is_valid(
                         db_path, cache_operation, relation["id"], src,
                         dst if operation == "backup_verification" else "",
-                        max_age_seconds=integrity_ttl if operation in {"integrity", "duplicates"} else None,
+                        max_age_seconds=integrity_ttl if operation in {"integrity", "duplicates", "crc"} else None,
                     )
                     # A prior integrity result predates the PDF structural check.
                     # Until validator-versioning is persisted, always revalidate PDFs
                     # so an old CRC-only cache entry cannot bypass the new check.
-                    if operation in {"integrity", "crc"} and os.path.splitext(src)[1].lower() == ".pdf":
+                    if operation == "integrity" and os.path.splitext(src)[1].lower() == ".pdf":
                         cached_operation_result = False
                     if cached_operation_result:
                         with connect_db(db_path) as conn:
@@ -1181,7 +1181,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 except Exception:
                     logger.debug("No se pudo guardar el CRC reutilizable de %s", src, exc_info=True)
             result["processed"] += 1
-            if operation in {"integrity", "crc"}:
+            if operation == "integrity":
                 # CRC refresh persists the current source CRC in the integrity manifest.
                 # Other file types retain their current integrity behaviour.
                 if os.path.splitext(src)[1].lower() == ".pdf":
@@ -1216,6 +1216,12 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                         state="completed", source_crc=src_crc, verified=True,
                     )
             elif operation == "crc":
+                # Refresh the source CRC cache incrementally; valid cached CRCs are
+                # reused, while missing/expired/changed entries are recalculated.
+                mark_file_state(
+                    db_path, "integrity", relation["id"], src, "",
+                    state="completed", source_crc=src_crc, verified=True,
+                )
                 if destination:
                     if not os.path.isfile(dst):
                         result["issues"].append({"catalog": relation["name"], "path": rel,
