@@ -30,7 +30,18 @@ const TASK_LABELS = {
   interrupted: TASK_EN ? 'Interrupted by restart' : 'Interrumpida por reinicio'
 };
 function taskCell(row, value) { const td=document.createElement('td'); td.textContent=value || '—'; row.appendChild(td); return td; }
-function taskDate(value) { if(!value) return '—'; const d=new Date(value); return Number.isNaN(d.getTime()) ? value : d.toLocaleString(); }
+function taskDate(value) {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  const timeZone = document.body.dataset.timezone || 'Europe/Madrid';
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+    }).format(d);
+  } catch (_) { return d.toLocaleString(); }
+}
 function renderTaskRows(target, tasks, active) {
   const body=document.getElementById(target); body.replaceChildren();
   if(!tasks.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=active?6:5;td.textContent=TASK_EN?'No tasks to show.':'No hay tareas que mostrar.';tr.appendChild(td);body.appendChild(tr);if(window.refreshTableTools)window.refreshTableTools(body);return;}
