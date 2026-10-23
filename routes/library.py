@@ -7,7 +7,7 @@ _duplicate_scan_lock = threading.Lock()
 def register_library_routes(app, core):
     connect_db = core.connect_db
     DB_PATH = core.DB_PATH
-    configured_source_roots = core._configured_source_roots
+    configured_source_roots = getattr(core, "_configured_source_roots", lambda: [])
     shutil = core.shutil
     jsonify = core.jsonify
     is_read_only_mode = core.is_read_only_mode
