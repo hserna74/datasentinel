@@ -452,9 +452,6 @@ def _run_configured_filesystem_backups_impl(
         state_result = "completed"
         src_crc = None
         dst_crc = None
-        state_result = "completed"
-        src_crc = None
-        dst_crc = None
         try:
             src_crc = cached_source_crc
             if src_crc is None:
@@ -516,9 +513,6 @@ def _run_configured_filesystem_backups_impl(
                     )
             elif destination_exists:
                 logger.debug("Backup debug: CRC32 mismatch source=%s destination=%s source_crc=%s destination_crc=%s", src_path, dest_path, src_crc, dst_crc)
-                destination_validation, destination_detail = _semantic_validation(
-                    dest_path, db_path, configured_extensions
-                )
                 if src_crc != dst_crc:
                     relative_path = os.path.relpath(src_path, relation["source_path"])
                     conflict = {
@@ -538,39 +532,6 @@ def _run_configured_filesystem_backups_impl(
                     emit_event(db_path, "WARNING", "backup",
                                f"Conflicto de CRC32 en «{relative_path}» del catálogo «{relation['name']}»: ambos ficheros son válidos; requiere decisión del usuario.",
                                details=conflict)
-                elif destination_validation == "INVALID" and validation == "VALIDATED":
-                    logger.debug("Backup debug: COPY; destination invalid and source valid source=%s destination=%s", src_path, dest_path)
-                    _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
-                    totals["copied"] += 1
-                    stats["copied"] += 1
-                    totals["copied_invalid_destination"] += 1
-                    stats["copied_invalid_destination"] += 1
-                    emit_event(db_path, "WARNING", "backup",
-                               f"Fichero de destino inválido sustituido por una copia validada: {dest_path}",
-                               details={"relation_id": relation["id"], "source_path": src_path,
-                                        "destination_path": dest_path, "source_crc": src_crc,
-                                        "destination_crc": dst_crc, "destination_validation": destination_detail})
-                    with connect_db(db_path) as conn:
-                        conn.execute(
-                            """INSERT OR REPLACE INTO backup_manifest
-                               (filepath, backup_path, crc32, size, verified_at)
-                               VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                            (src_path, dest_path, src_crc, os.path.getsize(src_path))
-                        )
-                else:
-                    logger.debug("Backup debug: SKIP; destination retained because overwrite is not safe source=%s destination=%s source_validation=%s destination_validation=%s", src_path, dest_path, validation, destination_validation)
-                    # A destination that is unvalidated, or an invalid destination without
-                    # a validated source, must not be overwritten automatically.
-                    totals["skipped"] += 1
-                    stats["skipped"] += 1
-                    totals["skipped_existing_destination"] += 1
-                    stats["skipped_existing_destination"] += 1
-                    emit_event(db_path, "WARNING", "backup",
-                               f"Fichero existente conservado: no se ha confirmado que la copia de origen sea válida y que el destino sea inválido: {dest_path}",
-                               details={"relation_id": relation["id"], "source_path": src_path,
-                                        "destination_path": dest_path, "source_validation": validation,
-                                        "destination_validation": destination_validation,
-                                        "source_detail": detail, "destination_detail": destination_detail})
             else:
                 logger.debug("Backup debug: COPY; destination absent source=%s destination=%s source_crc=%s", src_path, dest_path, src_crc)
                 _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
