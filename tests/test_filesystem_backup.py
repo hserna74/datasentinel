@@ -612,6 +612,51 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(tuple(row), ("keep-me", 4))
 
 
+    def test_backup_reuses_fresh_destination_integrity_crc(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            os.makedirs(source)
+            os.makedirs(destination)
+            source_file = os.path.join(source, "file.bin")
+            destination_file = os.path.join(destination, "file.bin")
+            with open(source_file, "wb") as stream:
+                stream.write(b"identical bytes")
+            with open(destination_file, "wb") as stream:
+                stream.write(b"identical bytes")
+            relation_id = add_filesystem_backup_relation(db, "CRC reuse", source, destination)
+            mark_file_state(db, "integrity", relation_id, destination_file, "",
+                            state="completed", source_crc=calculate_crc32(destination_file), verified=True)
+            with patch("filesystem_backup.calculate_crc32", wraps=calculate_crc32) as crc_spy:
+                result = run_configured_filesystem_backups(db)
+            self.assertEqual(result["errors"], 0)
+            # Only the source is hashed; the destination CRC comes from fresh integrity state.
+            self.assertEqual(crc_spy.call_count, 1)
+
+    def test_backup_recalculates_destination_crc_when_integrity_result_expired(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            os.makedirs(source)
+            os.makedirs(destination)
+            source_file = os.path.join(source, "file.bin")
+            destination_file = os.path.join(destination, "file.bin")
+            with open(source_file, "wb") as stream:
+                stream.write(b"source bytes")
+            with open(destination_file, "wb") as stream:
+                stream.write(b"different destination bytes")
+            relation_id = add_filesystem_backup_relation(db, "Expired CRC", source, destination)
+            mark_file_state(db, "integrity", relation_id, destination_file, "",
+                            state="completed", source_crc=calculate_crc32(destination_file), verified=True)
+            with connect_db(db) as conn:
+                conn.execute("UPDATE operation_file_state SET verified_at = 1 WHERE operation='integrity' AND filepath=?", (destination_file,))
+            with patch("filesystem_backup.calculate_crc32", wraps=calculate_crc32) as crc_spy:
+                result = run_configured_filesystem_backups(db)
+            self.assertEqual(result["errors"], 0)
+            # Source and destination must both be hashed when the destination result is stale.
+            self.assertGreaterEqual(crc_spy.call_count, 2)
 if __name__ == "__main__":
     unittest.main()
 
