@@ -807,8 +807,12 @@ def _configured_excluded_folders(db_path):
     }
 
 
-def reconcile_catalog_file_registry(db_path):
-    """Register new source files and return their metadata for queued CRC calculation."""
+def reconcile_catalog_file_registry(db_path, inventory_by_relation=None):
+    """Register source files, optionally reusing metadata from an existing catalog walk.
+
+    inventory_by_relation maps relation IDs to (filepath, stat_result) pairs.
+    Supplying it avoids walking and stat-ing the same catalog twice.
+    """
     ensure_filesystem_backup_table(db_path)
     ensure_operation_file_state_table(db_path)
     excluded_folders = _configured_excluded_folders(db_path)
@@ -819,21 +823,32 @@ def reconcile_catalog_file_registry(db_path):
     with connect_db(db_path) as conn:
         for relation in relations:
             source = relation["source_path"]
-            if not os.path.isdir(source):
-                logger.warning("No se puede reconciliar el catálogo '%s': origen no accesible: %s",
-                               relation["name"], source)
-                continue
-            for root, dirs, files in os.walk(source):
-                dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
-                for filename in sorted(files):
-                    if os.path.splitext(filename)[1].lower() in excluded_extensions:
-                        continue
-                    filepath = os.path.join(root, filename)
-                    try:
-                        stat = os.stat(filepath)
-                    except OSError:
-                        continue
-                    discovered += 1
+            if inventory_by_relation is not None:
+                candidates = iter(inventory_by_relation.get(int(relation["id"]), []))
+            else:
+                if not os.path.isdir(source):
+                    logger.warning("No se puede reconciliar el catálogo '%s': origen no accesible: %s",
+                                   relation["name"], source)
+                    continue
+                def walk_candidates(source_path=source):
+                    for root, dirs, files in os.walk(source_path):
+                        dirs[:] = sorted(
+                            d for d in dirs
+                            if d not in excluded_folders
+                            and not os.path.islink(os.path.join(root, d))
+                        )
+                        for filename in sorted(files):
+                            filepath = os.path.join(root, filename)
+                            try:
+                                stat = os.stat(filepath)
+                            except OSError:
+                                continue
+                            yield filepath, stat
+                candidates = walk_candidates()
+            for filepath, stat in candidates:
+                if os.path.splitext(filepath)[1].lower() in excluded_extensions:
+                    continue
+                discovered += 1
                     mtime_ns = getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000))
                     cursor = conn.execute(
                         """INSERT OR IGNORE INTO operation_file_state
