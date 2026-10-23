@@ -320,11 +320,21 @@ def scan_photos(library="photos"):
         row = c.fetchone()
         extension = os.path.splitext(full_path)[1].lower()
         previous_crc = row[3] if row else None
-        # A recent successful validation can be reused only when source metadata
-        # is unchanged. Older entries are rechecked, including a fresh CRC.
-        if row and row[2] == "OK" and previous_crc and cache_is_valid(
-                DB_PATH, "integrity", 0, full_path, "",
-                max_age_seconds=integrity_cache_ttl_seconds):
+        # A missing mtime means the existing CRC cannot be trusted as a
+        # reference: refresh both filesystem metadata and CRC during this scan.
+        missing_mtime = row is not None and row[0] is None
+        metadata_unchanged = (
+            row is not None
+            and row[0] is not None
+            and row[0] == current_mtime
+            and row[1] == current_size
+        )
+        # Reuse a recent validation only when metadata is present and unchanged.
+        # In particular, rows with NULL mtime must always recalculate their CRC.
+        if (metadata_unchanged and row[2] == "OK" and previous_crc
+                and cache_is_valid(
+                    DB_PATH, "integrity", 0, full_path, "",
+                    max_age_seconds=integrity_cache_ttl_seconds)):
             c.execute(
                 "UPDATE photos SET last_scan_id = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
                 (scan_id, full_path),
@@ -334,7 +344,7 @@ def scan_photos(library="photos"):
         corrupt, error = False, None
         if not current_crc:
             corrupt, error = True, "No se pudo calcular el CRC32 del archivo"
-        elif previous_crc and previous_crc != current_crc:
+        elif previous_crc and previous_crc != current_crc and not missing_mtime:
             corrupt = True
             error = f"CRC32 no coincide: esperado {previous_crc}, actual {current_crc}"
         else:
@@ -347,8 +357,14 @@ def scan_photos(library="photos"):
         if corrupt:
             corrupt_in_this_scan += 1
             logger.warning("Archivo dañado o con CRC32 distinto: %s — %s", full_path, error or "fallo de validación")
-        # Mantiene el CRC de referencia cuando hay discrepancias.
-        saved_crc = previous_crc if previous_crc and current_crc and previous_crc != current_crc else current_crc
+        # If mtime was missing, there is no reliable metadata baseline:
+        # establish the current CRC instead of treating it as a mismatch.
+        # Otherwise preserve the reference CRC when a discrepancy is detected.
+        saved_crc = (
+            current_crc if missing_mtime
+            else previous_crc if previous_crc and current_crc and previous_crc != current_crc
+            else current_crc
+        )
         c.execute('''INSERT OR REPLACE INTO photos
                      (filepath, status, error, mtime, size, last_scan_id, last_checked, crc32)
                      VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)''',
@@ -499,15 +515,17 @@ def _enqueue_discovered_catalog_files(files):
             f"Refrescando información: {catalog_name} — {filepath}",
             catalog_name=catalog_name,
             payload={"relation_id": int(relation_id), "filepath": filepath,
-                     "catalog_name": catalog_name},
+                     "catalog_name": catalog_name,
+                     "repair_photo_metadata": bool(item.get("repair_photo_metadata"))},
+            idempotency_key=os.path.normcase(os.path.abspath(filepath)),
         )
 
 
 def reconcile_media_catalog_registry():
-    """Register newly discovered media paths without running integrity validation.
+    """Register new media paths and enqueue per-file repairs for missing mtime.
 
-    Existing rows are deliberately left untouched: this routine only inserts
-    missing paths, so it cannot reset a prior status, CRC, or scan history.
+    Existing rows are preserved unless their filesystem metadata is missing or
+    stale. Each file needing a metadata/CRC refresh receives its own queue task.
     """
     init_db()
     exclude_list = {
@@ -528,6 +546,7 @@ def reconcile_media_catalog_registry():
     )
     roots = ((MEDIA_DIR, image_extensions), (VIDEO_DIR, video_extensions))
     discovered = inserted = errors = 0
+    metadata_repairs = []
     conn = connect_db(DB_PATH)
     try:
         for scan_root, valid_extensions in roots:
@@ -558,6 +577,32 @@ def reconcile_media_catalog_registry():
                         (filepath, stat.st_mtime, stat.st_size),
                     )
                     inserted += max(0, cursor.rowcount)
+                    if cursor.rowcount == 0:
+                        existing = conn.execute(
+                            "SELECT mtime, size FROM photos WHERE filepath = ?",
+                            (filepath,),
+                        ).fetchone()
+                        if existing and (
+                            existing[0] is None
+                            or existing[0] != stat.st_mtime
+                            or existing[1] != stat.st_size
+                        ):
+                            # Queue a dedicated task for every existing file
+                            # whose filesystem metadata needs to be repaired.
+                            conn.execute(
+                                """UPDATE photos
+                                   SET mtime = ?, size = ?, status = 'PENDING',
+                                       error = 'Metadatos actualizados; CRC pendiente de regeneración',
+                                       crc32 = NULL
+                                   WHERE filepath = ?""",
+                                (stat.st_mtime, stat.st_size, filepath),
+                            )
+                            metadata_repairs.append({
+                                "catalog_name": "Fotos" if scan_root == MEDIA_DIR else "Vídeos",
+                                "filepath": filepath,
+                                "relation_id": 0,
+                                "repair_photo_metadata": True,
+                            })
         conn.commit()
     finally:
         conn.close()
@@ -570,9 +615,10 @@ def reconcile_media_catalog_registry():
         errors += 1
         logger.exception("No se pudo reconciliar el registro de catálogos de filesystem")
 
-    # Discovery only registers metadata; CRC calculation happens in queued
-    # per-file workers after the catalog walk has finished.
-    discovered_files = registry.get("new_files", [])
+    # CRC calculation happens in queued per-file workers after the catalog
+    # walk. Include both newly discovered catalog files and existing photos
+    # whose mtime/size needed repair; the task list shows one task per file.
+    discovered_files = list(registry.get("new_files", [])) + metadata_repairs
     if "task_manager" in globals() and "catalog_file_refresh" in task_manager._handlers:
         _enqueue_discovered_catalog_files(discovered_files)
     else:
@@ -582,6 +628,7 @@ def reconcile_media_catalog_registry():
     summary = {
         "discovered_media": discovered,
         "inserted_media": inserted,
+        "metadata_repairs_queued": len(metadata_repairs),
         "already_registered_media": max(0, discovered - inserted),
         "filesystem_registry": registry_summary,
         "errors": errors,
@@ -1056,22 +1103,49 @@ def _run_queued_catalog_operation(payload, cancel_event):
 
 
 def _run_queued_catalog_file_refresh(payload, cancel_event):
-    """Calculate and persist the CRC for one newly discovered file."""
+    """Calculate CRC and persist it, including repaired metadata in photos."""
     from backup import calculate_crc32
     from operation_manifest import mark_file_state
-    relation_id = int(payload["relation_id"])
+    relation_id = int(payload.get("relation_id", 0) or 0)
     filepath = str(payload["filepath"])
+    repair_photo_metadata = bool(payload.get("repair_photo_metadata"))
     if cancel_event.is_set():
         return {"cancelled": True, "filepath": filepath}
     try:
+        # Capture the current filesystem metadata immediately before hashing.
+        # The repaired photos row must describe the same file version we hash.
+        stat_before = os.stat(filepath)
         crc = calculate_crc32(filepath)
         if not crc:
             raise IOError("No se pudo calcular el CRC32.")
+        stat_after = os.stat(filepath)
+        if ((stat_before.st_mtime, stat_before.st_size) !=
+                (stat_after.st_mtime, stat_after.st_size)):
+            raise RuntimeError("El archivo cambió durante el recálculo del CRC32; se requiere otro intento.")
+        if repair_photo_metadata:
+            with connect_db(DB_PATH) as conn:
+                cursor = conn.execute(
+                    """UPDATE photos
+                       SET mtime = ?, size = ?, crc32 = ?, status = 'PENDING',
+                           error = 'CRC regenerado; pendiente de validación de integridad',
+                           last_checked = CURRENT_TIMESTAMP
+                       WHERE filepath = ?""",
+                    (stat_after.st_mtime, stat_after.st_size, crc, filepath),
+                )
+                if cursor.rowcount == 0:
+                    raise RuntimeError(f"No existe registro en photos para reparar: {filepath}")
         mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
                         state="completed", source_crc=crc, verified=True)
         return {"filepath": filepath, "crc32": crc, "state": "completed"}
     except Exception as exc:
         try:
+            if repair_photo_metadata:
+                with connect_db(DB_PATH) as conn:
+                    conn.execute(
+                        """UPDATE photos SET status = 'PENDING', error = ?
+                           WHERE filepath = ?""",
+                        (f"Error al regenerar CRC: {exc}", filepath),
+                    )
             mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
                             state="error", detail=str(exc))
         except Exception:
