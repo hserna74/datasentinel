@@ -320,11 +320,21 @@ def scan_photos(library="photos"):
         row = c.fetchone()
         extension = os.path.splitext(full_path)[1].lower()
         previous_crc = row[3] if row else None
-        # A recent successful validation can be reused only when source metadata
-        # is unchanged. Older entries are rechecked, including a fresh CRC.
-        if row and row[2] == "OK" and previous_crc and cache_is_valid(
-                DB_PATH, "integrity", 0, full_path, "",
-                max_age_seconds=integrity_cache_ttl_seconds):
+        # A missing mtime means the existing CRC cannot be trusted as a
+        # reference: refresh both filesystem metadata and CRC during this scan.
+        missing_mtime = row is not None and row[0] is None
+        metadata_unchanged = (
+            row is not None
+            and row[0] is not None
+            and row[0] == current_mtime
+            and row[1] == current_size
+        )
+        # Reuse a recent validation only when metadata is present and unchanged.
+        # In particular, rows with NULL mtime must always recalculate their CRC.
+        if (metadata_unchanged and row[2] == "OK" and previous_crc
+                and cache_is_valid(
+                    DB_PATH, "integrity", 0, full_path, "",
+                    max_age_seconds=integrity_cache_ttl_seconds)):
             c.execute(
                 "UPDATE photos SET last_scan_id = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
                 (scan_id, full_path),
@@ -334,7 +344,7 @@ def scan_photos(library="photos"):
         corrupt, error = False, None
         if not current_crc:
             corrupt, error = True, "No se pudo calcular el CRC32 del archivo"
-        elif previous_crc and previous_crc != current_crc:
+        elif previous_crc and previous_crc != current_crc and not missing_mtime:
             corrupt = True
             error = f"CRC32 no coincide: esperado {previous_crc}, actual {current_crc}"
         else:
@@ -347,8 +357,14 @@ def scan_photos(library="photos"):
         if corrupt:
             corrupt_in_this_scan += 1
             logger.warning("Archivo dañado o con CRC32 distinto: %s — %s", full_path, error or "fallo de validación")
-        # Mantiene el CRC de referencia cuando hay discrepancias.
-        saved_crc = previous_crc if previous_crc and current_crc and previous_crc != current_crc else current_crc
+        # If mtime was missing, there is no reliable metadata baseline:
+        # establish the current CRC instead of treating it as a mismatch.
+        # Otherwise preserve the reference CRC when a discrepancy is detected.
+        saved_crc = (
+            current_crc if missing_mtime
+            else previous_crc if previous_crc and current_crc and previous_crc != current_crc
+            else current_crc
+        )
         c.execute('''INSERT OR REPLACE INTO photos
                      (filepath, status, error, mtime, size, last_scan_id, last_checked, crc32)
                      VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)''',
