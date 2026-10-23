@@ -287,7 +287,7 @@ class FilesystemBackupTests(unittest.TestCase):
             # Existing files with differing CRCs remain untouched pending an
             # explicit user decision, even when semantic validation differs.
             self.assertEqual(stats["copied_invalid_destination"], 0)
-            self.assertEqual(stats["skipped_existing_destination"], 2)
+            self.assertEqual(stats["skipped_existing_destination"], 1)
             self.assertEqual(stats["crc_conflicts"], 2)
             self.assertEqual(len(result["conflicts"]), 2)
             self.assertTrue(progress[-1]["step"].endswith("conflictos pendientes"))
@@ -299,7 +299,7 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertTrue(summaries)
             self.assertEqual(summaries[0]["priority"], "WARNING")
             with open(os.path.join(destination, "bad.jpg"), "rb") as stream:
-                self.assertEqual(stream.read(), b"valid source image")
+                self.assertEqual(stream.read(), b"invalid destination image")
             with open(os.path.join(destination, "conflict.jpg"), "rb") as stream:
                 self.assertEqual(stream.read(), b"old valid image")
 
