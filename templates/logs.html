@@ -13,12 +13,11 @@
             <div class="log-controls">
                 <label for="logs-level">{% if ui_language == 'en' %}Level{% else %}Nivel{% endif %}</label>
                 <select id="logs-level" onchange="loadLogs()">
-                    <option value="ALL">{% if ui_language == 'en' %}All levels{% else %}Todos los niveles{% endif %}</option>
-                    <option value="DEBUG">DEBUG</option>
-                    <option value="INFO">INFO</option>
-                    <option value="WARNING">WARNING</option>
-                    <option value="ERROR">ERROR</option>
+                    <option value="INFO" selected>INFO {% if ui_language == 'en' %}and above{% else %}y superiores{% endif %}</option>
+                    <option value="WARNING">WARNING {% if ui_language == 'en' %}and above{% else %}y superiores{% endif %}</option>
+                    <option value="ERROR">ERROR {% if ui_language == 'en' %}and above{% else %}y superiores{% endif %}</option>
                     <option value="CRITICAL">CRITICAL</option>
+                    <option value="DEBUG">{% if ui_language == 'en' %}All levels (DEBUG){% else %}Todos los niveles (DEBUG){% endif %}</option>
                 </select>
                 <span id="logs-count" style="color:var(--muted);font-size:.9em;"></span>
             </div>
