@@ -504,6 +504,9 @@ def _run_configured_filesystem_backups_impl(
                 stats["skipped"] += 1
                 totals["skipped_existing_destination"] += 1
                 stats["skipped_existing_destination"] += 1
+                if cache_hit:
+                    totals["reused_previous_result"] += 1
+                    stats["reused_previous_result"] += 1
                 with connect_db(db_path) as conn:
                     conn.execute(
                         """INSERT OR REPLACE INTO backup_manifest
