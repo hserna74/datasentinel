@@ -681,6 +681,29 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                             statusCell.textContent = statusLabel;
                             const errorCell = document.createElement('td');
                             errorCell.textContent = item.error || '';
+                            if (item.crc_mismatch) {
+                                const warning = document.createElement('p');
+                                warning.className = 'text-corrupt';
+                                warning.textContent = UI_LANGUAGE === 'en'
+                                    ? 'Source and backup CRC32 differ. DataSentinel cannot determine which copy is correct; no restore action is offered.'
+                                    : 'El CRC32 del origen y de la copia no coincide. DataSentinel no puede determinar qué copia es correcta; no se ofrece restauración automática.';
+                                errorCell.appendChild(warning);
+                                const crcEvidence = document.createElement('small');
+                                crcEvidence.textContent = 'Origen: ' + (item.source_crc || 'N/D') + ' · Backup: ' + (item.backup_crc || 'N/D');
+                                errorCell.appendChild(crcEvidence);
+                            } else if (item.status === 'MISSING' && item.restore_available) {
+                                const guidance = document.createElement('small');
+                                guidance.textContent = UI_LANGUAGE === 'en'
+                                    ? 'A verified backup is available. Restore only after explicit confirmation.'
+                                    : 'Hay una copia verificada disponible. Solo se restaurará tras confirmación explícita.';
+                                errorCell.appendChild(guidance);
+                            } else if (item.status === 'MISSING' && !item.restore_available) {
+                                const guidance = document.createElement('small');
+                                guidance.textContent = UI_LANGUAGE === 'en'
+                                    ? 'No verified backup is available. The incident remains pending unless you explicitly confirm deletion or ignore it.'
+                                    : 'No hay una copia verificada disponible. La incidencia seguirá pendiente salvo que confirmes expresamente el borrado o la ignores.';
+                                errorCell.appendChild(guidance);
+                            }
                             const actionCell = document.createElement('td');
                             if (item.status === 'CORRUPT') {
                                 const quarantineBtn = document.createElement('button');

@@ -106,14 +106,46 @@ def register_photo_routes(app, core):
         conn.close()
     
         details = []
+        source_crcs = {}
+        if rows:
+            photo_conn = connect_db(DB_PATH)
+            source_paths = [row[0] for row in rows]
+            placeholders = ",".join("?" for _ in source_paths)
+            source_rows = photo_conn.execute(
+                f"SELECT filepath, crc32 FROM photos WHERE filepath IN ({placeholders})",
+                source_paths,
+            ).fetchall()
+            photo_conn.close()
+            source_crcs = {path: crc for path, crc in source_rows}
+
         for filepath, status, error in rows:
             backup_path, backup_crc, verification_error = get_verified_backup(filepath)
+            source_crc = source_crcs.get(filepath)
+            crc_mismatch = bool(source_crc and backup_crc and source_crc.upper() != str(backup_crc).upper())
+            # If source and backup disagree, neither copy can be assumed correct.
+            # Do not offer a one-click restore until the user has assessed the evidence.
+            restore_available = verification_error is None and not crc_mismatch
+            if crc_mismatch:
+                discrepancy_type = "SOURCE_BACKUP_CRC_MISMATCH"
+            elif status == "MISSING":
+                discrepancy_type = "SOURCE_MISSING"
+            elif status == "CORRUPT":
+                discrepancy_type = "SOURCE_CORRUPT"
+            else:
+                discrepancy_type = "OTHER"
             details.append({
                 "filepath": filepath,
                 "status": status,
                 "error": error,
-                "restore_available": verification_error is None,
-                "restore_unavailable_reason": verification_error
+                "source_crc": source_crc,
+                "backup_crc": backup_crc,
+                "backup_path": backup_path if verification_error is None else None,
+                "crc_mismatch": crc_mismatch,
+                "discrepancy_type": discrepancy_type,
+                "restore_available": restore_available,
+                "restore_unavailable_reason": (
+                    "source_backup_crc_mismatch" if crc_mismatch else verification_error
+                )
             })
         return jsonify(details)
     
