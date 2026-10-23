@@ -6,8 +6,7 @@ def register_photo_routes(app, core):
     get_verified_backup = core.get_verified_backup
     calculate_crc32 = core.calculate_crc32
     is_read_only_mode = core.is_read_only_mode
-    MEDIA_DIR = core.MEDIA_DIR
-    QUARANTINE_DIR = core.QUARANTINE_DIR
+    configured_source_roots = getattr(core, "_configured_source_roots", lambda: [])
     is_path_in_media = core.is_path_in_media
     request = core.request
     jsonify = core.jsonify
@@ -17,6 +16,21 @@ def register_photo_routes(app, core):
     Response = core.Response
     io = core.io
     csv = core.csv
+
+    def quarantine_dir_for(filepath):
+        """Devuelve la cuarentena dentro de la raíz de catálogo que contiene el archivo."""
+        candidate = os.path.realpath(filepath)
+        for relation in configured_source_roots():
+            source_path = str(relation.get("source_path") or "").strip()
+            if not source_path:
+                continue
+            root = os.path.realpath(source_path)
+            try:
+                if os.path.commonpath([root, candidate]) == root:
+                    return os.path.join(root, "_cuarentena")
+            except ValueError:
+                continue
+        return None
 
     @app.route('/api/photo/restore', methods=['POST'])
     def restore_photo_from_backup():
@@ -52,12 +66,15 @@ def register_photo_routes(app, core):
             if calculate_crc32(temp_path) != expected_crc:
                 return jsonify({"result": "restore_verification_failed"}), 409
             if os.path.isfile(filepath):
-                os.makedirs(QUARANTINE_DIR, exist_ok=True)
+                quarantine_dir = quarantine_dir_for(filepath)
+                if not quarantine_dir:
+                    return jsonify({"result": "invalid_path"}), 400
+                os.makedirs(quarantine_dir, exist_ok=True)
                 stem, extension = os.path.splitext(os.path.basename(filepath))
-                quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore{extension}")
+                quarantine_path = os.path.join(quarantine_dir, f"{stem}.before-restore{extension}")
                 suffix = 1
                 while os.path.exists(quarantine_path):
-                    quarantine_path = os.path.join(QUARANTINE_DIR, f"{stem}.before-restore-{suffix}{extension}")
+                    quarantine_path = os.path.join(quarantine_dir, f"{stem}.before-restore-{suffix}{extension}")
                     suffix += 1
                 shutil.move(filepath, quarantine_path)
             try:
@@ -206,13 +223,16 @@ def register_photo_routes(app, core):
         if not filepath or not is_path_in_media(filepath) or not os.path.isfile(filepath):
             return jsonify({"result": "file_not_found"}), 404
     
-        os.makedirs(QUARANTINE_DIR, exist_ok=True)
+        quarantine_dir = quarantine_dir_for(filepath)
+        if not quarantine_dir:
+            return jsonify({"result": "invalid_path"}), 400
+        os.makedirs(quarantine_dir, exist_ok=True)
         filename = os.path.basename(filepath)
         stem, extension = os.path.splitext(filename)
-        dest_path = os.path.join(QUARANTINE_DIR, filename)
+        dest_path = os.path.join(quarantine_dir, filename)
         suffix = 1
         while os.path.exists(dest_path):
-            dest_path = os.path.join(QUARANTINE_DIR, f"{stem}_{suffix}{extension}")
+            dest_path = os.path.join(quarantine_dir, f"{stem}_{suffix}{extension}")
             suffix += 1
     
         try:
