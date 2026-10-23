@@ -29,7 +29,8 @@ app = Flask(__name__)
 
 @app.context_processor
 def inject_ui_language():
-    return {"ui_language": get_ui_language(), "build_info": get_build_info()}
+    return {"ui_language": get_ui_language(), "build_info": get_build_info(),
+            "app_timezone": os.environ.get("TZ", "Europe/Madrid")}
 
 DB_PATH = "/data/photo_checker.db"
 

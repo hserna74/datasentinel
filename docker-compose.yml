@@ -5,6 +5,7 @@ services:
     image: hserna74/synology-photo-checker:latest
     container_name: photo_checker
     environment:
+      TZ: ${TZ:-Europe/Madrid}  # Zona horaria de la aplicación; se puede sobrescribir en el entorno
       APP_LANGUAGE: es  # es = español, en = inglés
       READ_ONLY_MODE: "false"  # true = deshabilita escrituras sobre fotos y configuración
       DATASENTINEL_BACKUP_CACHE_TTL_SECONDS: "604800"  # Ventana incremental de 7 días; 0 = CRC en cada backup
