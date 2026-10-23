@@ -15,11 +15,11 @@ class LogLevelThresholdTests(unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.log_path = Path(self.tempdir.name) / "app.log"
         self.log_path.write_text(
-            "2026-10-23 08:00:00 DEBUG debug detail\\n"
-            "2026-10-23 08:00:01 INFO started\\n"
-            "2026-10-23 08:00:02 WARNING degraded\\n"
-            "2026-10-23 08:00:03 ERROR failed\\n"
-            "2026-10-23 08:00:04 CRITICAL unavailable\\n",
+            "2026-10-23 08:00:00 DEBUG debug detail\n"
+            "2026-10-23 08:00:01 INFO started\n"
+            "2026-10-23 08:00:02 WARNING degraded\n"
+            "2026-10-23 08:00:03 ERROR failed\n"
+            "2026-10-23 08:00:04 CRITICAL unavailable\n",
             encoding="utf-8",
         )
         app = Flask(__name__)
