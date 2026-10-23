@@ -256,6 +256,27 @@ def _semantic_validation(path, db_path=None, configured_extensions=None):
         logger.warning("No se pudo validar semánticamente %s: %s", path, exc)
         return "UNVALIDATED", str(exc)
 
+def _reusable_integrity_crc(db_path, filepath, max_age_seconds):
+    """Return a fresh integrity CRC for this exact path, if one exists."""
+    try:
+        with connect_db(db_path) as conn:
+            rows = conn.execute(
+                """SELECT relation_id, source_crc FROM operation_file_state
+                   WHERE operation='integrity' AND filepath=? AND destination_path=''
+                     AND state='completed' AND source_crc IS NOT NULL
+                   ORDER BY verified_at DESC""",
+                (filepath,),
+            ).fetchall()
+        for relation_id, crc in rows:
+            if crc and cache_is_valid(
+                db_path, "integrity", relation_id, filepath, "",
+                max_age_seconds=max_age_seconds,
+            ):
+                return str(crc).upper()
+    except Exception:
+        logger.debug("Backup debug: could not reuse destination integrity CRC path=%s", filepath, exc_info=True)
+    return None
+
 def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None, relation_ids=None):
     """Copy files and return timing, cache, CRC, and SQLite statement metrics."""
     started_at = time.perf_counter()
@@ -281,6 +302,13 @@ def _run_configured_filesystem_backups_impl(
         db_path, progress_callback=None, cancel_event=None, relation_ids=None,
         _metrics=None, _started_at=None):
     """Implementation for the public measured backup operation."""
+    try:
+        with connect_db(db_path) as config_conn:
+            debug_row = config_conn.execute("SELECT value FROM config WHERE key='debug_mode'").fetchone()
+        debug_enabled = bool(debug_row and str(debug_row[0]).lower() == 'true')
+    except Exception:
+        debug_enabled = False
+    logger.debug("Backup debug mode enabled=%s", debug_enabled)
     relations = list_filesystem_backup_relations(db_path, enabled_only=True)
     if relation_ids is not None:
         selected_ids = {int(value) for value in relation_ids}
@@ -391,6 +419,7 @@ def _run_configured_filesystem_backups_impl(
             return totals
         # Reuse a recent verified result only when both source and destination
         # metadata still match. Expired/uncertain entries fall through to full CRC checks.
+        logger.debug("Backup debug: evaluating source=%s destination=%s catalog=%s", src_path, dest_path, relation['name'])
         cache_hit = False
         try:
             cache_hit = cache_is_valid(
@@ -400,6 +429,7 @@ def _run_configured_filesystem_backups_impl(
         except Exception:
             logger.debug("No se pudo reutilizar el estado incremental de %s", src_path, exc_info=True)
         if cache_hit:
+            logger.debug("Backup debug: cache HIT; prior verified result reused, CRC and copy skipped source=%s destination=%s", src_path, dest_path)
             _metrics["cache_hits"] += 1
             # A cache hit means this file was already processed and verified in an
             # earlier run. It is not the same as a file first encountered in the
@@ -414,11 +444,14 @@ def _run_configured_filesystem_backups_impl(
             report(True, "Backup incremental: resultado verificado previamente reutilizado", os.path.basename(src_path))
             continue
         _metrics["cache_misses"] += 1
+        logger.debug("Backup debug: cache MISS; per-file validation required source=%s destination=%s", src_path, dest_path)
         state_result = "completed"
         src_crc = None
         dst_crc = None
         try:
+            logger.debug("Backup debug: calculating source CRC32 path=%s", src_path)
             src_crc = _calculate_crc32(src_path)
+            logger.debug("Backup debug: source CRC32 path=%s crc=%s", src_path, src_crc)
             if src_crc is None:
                 raise IOError("No se pudo calcular el CRC32 del origen.")
             validation, detail = _semantic_validation(src_path, db_path, configured_extensions)
@@ -430,8 +463,19 @@ def _run_configured_filesystem_backups_impl(
                 stats["unvalidated"] += 1
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
             destination_exists = os.path.isfile(dest_path)
-            dst_crc = _calculate_crc32(dest_path) if destination_exists else None
+            if destination_exists:
+                dst_crc = _reusable_integrity_crc(db_path, dest_path, _integrity_cache_ttl_seconds(db_path))
+                if dst_crc is not None:
+                    logger.debug("Backup debug: reusing fresh destination integrity CRC path=%s crc=%s", dest_path, dst_crc)
+                else:
+                    logger.debug("Backup debug: destination integrity CRC absent or expired; calculating CRC32 path=%s", dest_path)
+                    dst_crc = _calculate_crc32(dest_path)
+                    logger.debug("Backup debug: recalculated destination CRC32 path=%s crc=%s", dest_path, dst_crc)
+            else:
+                dst_crc = None
+                logger.debug("Backup debug: destination missing; no destination CRC calculation path=%s", dest_path)
             if destination_exists and dst_crc == src_crc:
+                logger.debug("Backup debug: SKIP; CRC32 matches source=%s destination=%s crc=%s", src_path, dest_path, src_crc)
                 totals["skipped"] += 1
                 stats["skipped"] += 1
                 totals["skipped_existing_destination"] += 1
@@ -444,6 +488,7 @@ def _run_configured_filesystem_backups_impl(
                         (src_path, dest_path, src_crc, os.path.getsize(src_path))
                     )
             elif destination_exists:
+                logger.debug("Backup debug: CRC32 mismatch source=%s destination=%s source_crc=%s destination_crc=%s", src_path, dest_path, src_crc, dst_crc)
                 destination_validation, destination_detail = _semantic_validation(
                     dest_path, db_path, configured_extensions
                 )
@@ -462,10 +507,12 @@ def _run_configured_filesystem_backups_impl(
                     totals["crc_conflicts"] += 1
                     stats["crc_conflicts"] += 1
                     state_result = "conflict"
+                    logger.debug("Backup debug: CONFLICT; both files valid; destination retained source=%s destination=%s", src_path, dest_path)
                     emit_event(db_path, "WARNING", "backup",
                                f"Conflicto de CRC32 en «{relative_path}» del catálogo «{relation['name']}»: ambos ficheros son válidos; requiere decisión del usuario.",
                                details=conflict)
                 elif destination_validation == "INVALID" and validation == "VALIDATED":
+                    logger.debug("Backup debug: COPY; destination invalid and source valid source=%s destination=%s", src_path, dest_path)
                     _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
                     totals["copied"] += 1
                     stats["copied"] += 1
@@ -484,6 +531,7 @@ def _run_configured_filesystem_backups_impl(
                             (src_path, dest_path, src_crc, os.path.getsize(src_path))
                         )
                 else:
+                    logger.debug("Backup debug: SKIP; destination retained because overwrite is not safe source=%s destination=%s source_validation=%s destination_validation=%s", src_path, dest_path, validation, destination_validation)
                     # A destination that is unvalidated, or an invalid destination without
                     # a validated source, must not be overwritten automatically.
                     totals["skipped"] += 1
@@ -497,7 +545,9 @@ def _run_configured_filesystem_backups_impl(
                                         "destination_validation": destination_validation,
                                         "source_detail": detail, "destination_detail": destination_detail})
             else:
+                logger.debug("Backup debug: COPY; destination absent source=%s destination=%s source_crc=%s", src_path, dest_path, src_crc)
                 _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
+                logger.debug("Backup debug: COPY verified source=%s destination=%s", src_path, dest_path)
                 totals["copied"] += 1
                 stats["copied"] += 1
                 totals["copied_missing_destination"] += 1
@@ -512,6 +562,7 @@ def _run_configured_filesystem_backups_impl(
                            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
                         (src_path, dest_path, src_crc, os.path.getsize(src_path))
                     )
+            logger.debug("Backup debug: persist result source=%s destination=%s state=%s source_crc=%s destination_crc=%s", src_path, dest_path, state_result, src_crc, (src_crc if state_result == "completed" else dst_crc))
             mark_file_state(
                 db_path, "backup", relation["id"], src_path, dest_path,
                 state=state_result, source_crc=src_crc,
@@ -520,6 +571,7 @@ def _run_configured_filesystem_backups_impl(
                 verified=(state_result == "completed"),
             )
         except Exception as exc:
+            logger.debug("Backup debug: ERROR source=%s destination=%s reason=%s", src_path, dest_path, exc, exc_info=True)
             try:
                 mark_file_state(db_path, "backup", relation["id"], src_path, dest_path,
                                 state="error", source_crc=src_crc, destination_crc=dst_crc,
