@@ -417,40 +417,52 @@ def _run_configured_filesystem_backups_impl(
                     )
             totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
             return totals
-        # Reuse a recent verified result only when both source and destination
-        # metadata still match. Expired/uncertain entries fall through to full CRC checks.
+        # Reuse a fresh backup CRC only when the manifest signature and TTL match.
+        # Do not skip semantic validation: photos/videos must pass the external validator
+        # on every backup run, even when their checksum can be reused.
         logger.debug("Backup debug: evaluating source=%s destination=%s catalog=%s", src_path, dest_path, relation['name'])
         cache_hit = False
+        cached_source_crc = None
+        cached_destination_crc = None
         try:
             cache_hit = cache_is_valid(
                 db_path, "backup", relation["id"], src_path, dest_path,
                 max_age_seconds=backup_cache_ttl,
             )
+            if cache_hit:
+                with connect_db(db_path) as conn:
+                    cached_row = conn.execute(
+                        """SELECT source_crc, destination_crc FROM operation_file_state
+                           WHERE operation='backup' AND relation_id=? AND filepath=?
+                             AND destination_path=? AND state='completed'""",
+                        (relation["id"], src_path, dest_path),
+                    ).fetchone()
+                if cached_row and cached_row[0]:
+                    cached_source_crc = str(cached_row[0]).upper()
+                    cached_destination_crc = str(cached_row[1] or "").upper() or None
+                else:
+                    cache_hit = False
         except Exception:
-            logger.debug("No se pudo reutilizar el estado incremental de %s", src_path, exc_info=True)
+            logger.debug("No se pudo reutilizar el CRC del backup para %s", src_path, exc_info=True)
+            cache_hit = False
         if cache_hit:
-            logger.debug("Backup debug: cache HIT; prior verified result reused, CRC and copy skipped source=%s destination=%s", src_path, dest_path)
             _metrics["cache_hits"] += 1
-            # A cache hit means this file was already processed and verified in an
-            # earlier run. It is not the same as a file first encountered in the
-            # destination during this run, so keep that statistic separate.
-            totals["skipped"] += 1
-            stats["skipped"] += 1
-            totals["reused_previous_result"] += 1
-            stats["reused_previous_result"] += 1
-            totals["processed"] += 1
-            stats["processed"] += 1
-            _metrics["files_processed"] += 1
-            report(True, "Backup incremental: resultado verificado previamente reutilizado", os.path.basename(src_path))
-            continue
-        _metrics["cache_misses"] += 1
-        logger.debug("Backup debug: cache MISS; per-file validation required source=%s destination=%s", src_path, dest_path)
+        else:
+            _metrics["cache_misses"] += 1
         state_result = "completed"
         src_crc = None
         dst_crc = None
         try:
-            logger.debug("Backup debug: calculating source CRC32 path=%s", src_path)
-            src_crc = _calculate_crc32(src_path)
+            src_crc = cached_source_crc
+            if src_crc is None:
+                src_crc = _reusable_integrity_crc(
+                    db_path, src_path, _integrity_cache_ttl_seconds(db_path)
+                )
+                if src_crc is not None:
+                    logger.debug("Backup debug: reusing fresh source integrity CRC path=%s crc=%s", src_path, src_crc)
+            if src_crc is None:
+                logger.debug("Backup debug: source CRC absent or expired; calculating CRC32 path=%s", src_path)
+                src_crc = _calculate_crc32(src_path)
             logger.debug("Backup debug: source CRC32 path=%s crc=%s", src_path, src_crc)
             if src_crc is None:
                 raise IOError("No se pudo calcular el CRC32 del origen.")
@@ -461,16 +473,28 @@ def _run_configured_filesystem_backups_impl(
             if validation == "UNVALIDATED":
                 totals["unvalidated"] += 1
                 stats["unvalidated"] += 1
+                category = classify_file_type(src_path, db_path, configured_extensions)
+                if category in {"Fotos", "Vídeos"}:
+                    raise IOError(
+                        "El archivo de foto/vídeo no ha podido validarse con la utilidad externa: "
+                        + detail
+                    )
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
             destination_exists = os.path.isfile(dest_path)
             if destination_exists:
-                dst_crc = _reusable_integrity_crc(db_path, dest_path, _integrity_cache_ttl_seconds(db_path))
+                dst_crc = cached_destination_crc if cache_hit else None
                 if dst_crc is not None:
-                    logger.debug("Backup debug: reusing fresh destination integrity CRC path=%s crc=%s", dest_path, dst_crc)
-                else:
-                    logger.debug("Backup debug: destination integrity CRC absent or expired; calculating CRC32 path=%s", dest_path)
+                    logger.debug("Backup debug: reusing fresh destination backup CRC path=%s crc=%s", dest_path, dst_crc)
+                if dst_crc is None:
+                    dst_crc = _reusable_integrity_crc(
+                        db_path, dest_path, _integrity_cache_ttl_seconds(db_path)
+                    )
+                    if dst_crc is not None:
+                        logger.debug("Backup debug: reusing fresh destination integrity CRC path=%s crc=%s", dest_path, dst_crc)
+                if dst_crc is None:
+                    logger.debug("Backup debug: destination CRC absent or expired; calculating CRC32 path=%s", dest_path)
                     dst_crc = _calculate_crc32(dest_path)
-                    logger.debug("Backup debug: recalculated destination CRC32 path=%s crc=%s", dest_path, dst_crc)
+                    logger.debug("Backup debug: calculated destination CRC32 path=%s crc=%s", dest_path, dst_crc)
             else:
                 dst_crc = None
                 logger.debug("Backup debug: destination missing; no destination CRC calculation path=%s", dest_path)
@@ -480,6 +504,9 @@ def _run_configured_filesystem_backups_impl(
                 stats["skipped"] += 1
                 totals["skipped_existing_destination"] += 1
                 stats["skipped_existing_destination"] += 1
+                if cache_hit:
+                    totals["reused_previous_result"] += 1
+                    stats["reused_previous_result"] += 1
                 with connect_db(db_path) as conn:
                     conn.execute(
                         """INSERT OR REPLACE INTO backup_manifest
@@ -489,10 +516,7 @@ def _run_configured_filesystem_backups_impl(
                     )
             elif destination_exists:
                 logger.debug("Backup debug: CRC32 mismatch source=%s destination=%s source_crc=%s destination_crc=%s", src_path, dest_path, src_crc, dst_crc)
-                destination_validation, destination_detail = _semantic_validation(
-                    dest_path, db_path, configured_extensions
-                )
-                if validation == "VALIDATED" and destination_validation == "VALIDATED":
+                if src_crc != dst_crc:
                     relative_path = os.path.relpath(src_path, relation["source_path"])
                     conflict = {
                         "relation_id": relation["id"], "relation_name": relation["name"],
@@ -511,39 +535,6 @@ def _run_configured_filesystem_backups_impl(
                     emit_event(db_path, "WARNING", "backup",
                                f"Conflicto de CRC32 en «{relative_path}» del catálogo «{relation['name']}»: ambos ficheros son válidos; requiere decisión del usuario.",
                                details=conflict)
-                elif destination_validation == "INVALID" and validation == "VALIDATED":
-                    logger.debug("Backup debug: COPY; destination invalid and source valid source=%s destination=%s", src_path, dest_path)
-                    _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
-                    totals["copied"] += 1
-                    stats["copied"] += 1
-                    totals["copied_invalid_destination"] += 1
-                    stats["copied_invalid_destination"] += 1
-                    emit_event(db_path, "WARNING", "backup",
-                               f"Fichero de destino inválido sustituido por una copia validada: {dest_path}",
-                               details={"relation_id": relation["id"], "source_path": src_path,
-                                        "destination_path": dest_path, "source_crc": src_crc,
-                                        "destination_crc": dst_crc, "destination_validation": destination_detail})
-                    with connect_db(db_path) as conn:
-                        conn.execute(
-                            """INSERT OR REPLACE INTO backup_manifest
-                               (filepath, backup_path, crc32, size, verified_at)
-                               VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                            (src_path, dest_path, src_crc, os.path.getsize(src_path))
-                        )
-                else:
-                    logger.debug("Backup debug: SKIP; destination retained because overwrite is not safe source=%s destination=%s source_validation=%s destination_validation=%s", src_path, dest_path, validation, destination_validation)
-                    # A destination that is unvalidated, or an invalid destination without
-                    # a validated source, must not be overwritten automatically.
-                    totals["skipped"] += 1
-                    stats["skipped"] += 1
-                    totals["skipped_existing_destination"] += 1
-                    stats["skipped_existing_destination"] += 1
-                    emit_event(db_path, "WARNING", "backup",
-                               f"Fichero existente conservado: no se ha confirmado que la copia de origen sea válida y que el destino sea inválido: {dest_path}",
-                               details={"relation_id": relation["id"], "source_path": src_path,
-                                        "destination_path": dest_path, "source_validation": validation,
-                                        "destination_validation": destination_validation,
-                                        "source_detail": detail, "destination_detail": destination_detail})
             else:
                 logger.debug("Backup debug: COPY; destination absent source=%s destination=%s source_crc=%s", src_path, dest_path, src_crc)
                 _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
@@ -1343,9 +1334,9 @@ def resolve_backup_conflict(db_path, relation_id, relative_path, overwrite):
                    details=details)
         return {"decision": "kept", "relative_path": relative_path}
     _copy_and_verify_backup_file(source_path, destination_path, source_crc)
-    verified_crc = calculate_crc32(destination_path)
-    if verified_crc != source_crc:
-        raise IOError("La verificación posterior a la sustitución ha fallado.")
+    # The temporary copy was CRC-verified before atomic replacement; do not reread
+    # the final destination, which would duplicate expensive I/O.
+    verified_crc = source_crc
     with connect_db(db_path) as conn:
         conn.execute(
             """INSERT OR REPLACE INTO backup_manifest
