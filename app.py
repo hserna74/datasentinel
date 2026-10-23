@@ -520,10 +520,10 @@ def _enqueue_discovered_catalog_files(files):
 
 
 def reconcile_media_catalog_registry():
-    """Register newly discovered media paths without running integrity validation.
+    """Register new media paths and enqueue per-file repairs for missing mtime.
 
-    Existing rows are deliberately left untouched: this routine only inserts
-    missing paths, so it cannot reset a prior status, CRC, or scan history.
+    Existing rows are preserved unless their filesystem metadata is missing or
+    stale. Each file needing a metadata/CRC refresh receives its own queue task.
     """
     init_db()
     exclude_list = {
@@ -544,6 +544,7 @@ def reconcile_media_catalog_registry():
     )
     roots = ((MEDIA_DIR, image_extensions), (VIDEO_DIR, video_extensions))
     discovered = inserted = errors = 0
+    metadata_repairs = []
     conn = connect_db(DB_PATH)
     try:
         for scan_root, valid_extensions in roots:
@@ -574,6 +575,31 @@ def reconcile_media_catalog_registry():
                         (filepath, stat.st_mtime, stat.st_size),
                     )
                     inserted += max(0, cursor.rowcount)
+                    if cursor.rowcount == 0:
+                        existing = conn.execute(
+                            "SELECT mtime, size FROM photos WHERE filepath = ?",
+                            (filepath,),
+                        ).fetchone()
+                        if existing and (
+                            existing[0] is None
+                            or existing[0] != stat.st_mtime
+                            or existing[1] != stat.st_size
+                        ):
+                            # Queue a dedicated task for every existing file
+                            # whose filesystem metadata needs to be repaired.
+                            conn.execute(
+                                """UPDATE photos
+                                   SET mtime = ?, size = ?, status = 'PENDING',
+                                       error = 'Metadatos actualizados; CRC pendiente de regeneración',
+                                       crc32 = NULL
+                                   WHERE filepath = ?""",
+                                (stat.st_mtime, stat.st_size, filepath),
+                            )
+                            metadata_repairs.append({
+                                "catalog_name": "Fotos" if scan_root == MEDIA_DIR else "Vídeos",
+                                "filepath": filepath,
+                                "relation_id": 0,
+                            })
         conn.commit()
     finally:
         conn.close()
@@ -586,9 +612,10 @@ def reconcile_media_catalog_registry():
         errors += 1
         logger.exception("No se pudo reconciliar el registro de catálogos de filesystem")
 
-    # Discovery only registers metadata; CRC calculation happens in queued
-    # per-file workers after the catalog walk has finished.
-    discovered_files = registry.get("new_files", [])
+    # CRC calculation happens in queued per-file workers after the catalog
+    # walk. Include both newly discovered catalog files and existing photos
+    # whose mtime/size needed repair; the task list shows one task per file.
+    discovered_files = list(registry.get("new_files", [])) + metadata_repairs
     if "task_manager" in globals() and "catalog_file_refresh" in task_manager._handlers:
         _enqueue_discovered_catalog_files(discovered_files)
     else:
@@ -598,6 +625,7 @@ def reconcile_media_catalog_registry():
     summary = {
         "discovered_media": discovered,
         "inserted_media": inserted,
+        "metadata_repairs_queued": len(metadata_repairs),
         "already_registered_media": max(0, discovered - inserted),
         "filesystem_registry": registry_summary,
         "errors": errors,
@@ -1072,10 +1100,10 @@ def _run_queued_catalog_operation(payload, cancel_event):
 
 
 def _run_queued_catalog_file_refresh(payload, cancel_event):
-    """Calculate and persist the CRC for one newly discovered file."""
+    """Calculate and persist the CRC for one discovered or repaired file."""
     from backup import calculate_crc32
     from operation_manifest import mark_file_state
-    relation_id = int(payload["relation_id"])
+    relation_id = int(payload.get("relation_id", 0) or 0)
     filepath = str(payload["filepath"])
     if cancel_event.is_set():
         return {"cancelled": True, "filepath": filepath}
