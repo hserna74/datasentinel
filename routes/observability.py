@@ -39,15 +39,31 @@ def register_observability_routes(app, core):
         except (TypeError, ValueError):
             limit = 200
         limit = min(500, max(1, limit))
-        level = request.args.get("level", "ALL").strip().upper()
+        level = request.args.get("level", "INFO").strip().upper()
         allowed_levels = {"ALL", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
         if level not in allowed_levels:
             return jsonify({"error": "invalid log level"}), 400
         try:
             with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as log_file:
-                lines = log_file.readlines()[-limit:]
+                lines = log_file.readlines()
         except OSError:
             lines = []
-        if level != "ALL":
-            lines = [line for line in lines if f" {level} " in line]
+
+        # Treat the selected level as a minimum severity threshold. DEBUG and
+        # ALL preserve the full diagnostic view for backwards compatibility.
+        severity = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
+        if level not in {"ALL", "DEBUG"}:
+            threshold = severity[level]
+            filtered = []
+            for line in lines:
+                matched_level = next(
+                    (name for name in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+                     if f" {name} " in line),
+                    None,
+                )
+                if matched_level and severity[matched_level] >= threshold:
+                    filtered.append(line)
+            lines = filtered
+
+        lines = lines[-limit:]
         return jsonify({"lines": lines, "count": len(lines)})
