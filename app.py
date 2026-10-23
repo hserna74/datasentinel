@@ -483,6 +483,26 @@ def scan_photos(library="photos"):
         has_issues=bool(corrupt_in_this_scan or missing_count),
     )
 
+_pending_discovered_catalog_files = []
+
+
+def _enqueue_discovered_catalog_files(files):
+    """Queue one visible task for each newly discovered filesystem file."""
+    for item in files or []:
+        catalog_name = str(item.get("catalog_name") or "Catálogo")
+        filepath = str(item.get("filepath") or "")
+        relation_id = item.get("relation_id")
+        if not filepath or relation_id is None:
+            continue
+        task_manager.submit(
+            "catalog_file_refresh",
+            f"Refrescando información: {catalog_name} — {filepath}",
+            catalog_name=catalog_name,
+            payload={"relation_id": int(relation_id), "filepath": filepath,
+                     "catalog_name": catalog_name},
+        )
+
+
 def reconcile_media_catalog_registry():
     """Register newly discovered media paths without running integrity validation.
 
@@ -550,11 +570,20 @@ def reconcile_media_catalog_registry():
         errors += 1
         logger.exception("No se pudo reconciliar el registro de catálogos de filesystem")
 
+    # Discovery only registers metadata; CRC calculation happens in queued
+    # per-file workers after the catalog walk has finished.
+    discovered_files = registry.get("new_files", [])
+    if "task_manager" in globals() and "catalog_file_refresh" in task_manager._handlers:
+        _enqueue_discovered_catalog_files(discovered_files)
+    else:
+        _pending_discovered_catalog_files.extend(discovered_files)
+
+    registry_summary = {key: value for key, value in registry.items() if key != "new_files"}
     summary = {
         "discovered_media": discovered,
         "inserted_media": inserted,
         "already_registered_media": max(0, discovered - inserted),
-        "filesystem_registry": registry,
+        "filesystem_registry": registry_summary,
         "errors": errors,
     }
     message = (
@@ -1019,11 +1048,39 @@ def _run_queued_catalog_operation(payload, cancel_event):
     )
 
 
+def _run_queued_catalog_file_refresh(payload, cancel_event):
+    """Calculate and persist the CRC for one newly discovered file."""
+    from backup import calculate_crc32
+    from operation_manifest import mark_file_state
+    relation_id = int(payload["relation_id"])
+    filepath = str(payload["filepath"])
+    if cancel_event.is_set():
+        return {"cancelled": True, "filepath": filepath}
+    try:
+        crc = calculate_crc32(filepath)
+        if not crc:
+            raise IOError("No se pudo calcular el CRC32.")
+        mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
+                        state="completed", source_crc=crc, verified=True)
+        return {"filepath": filepath, "crc32": crc, "state": "completed"}
+    except Exception as exc:
+        try:
+            mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
+                            state="error", detail=str(exc))
+        except Exception:
+            logger.exception("No se pudo guardar el error de CRC para %s", filepath)
+        raise
+
+
+task_manager.register_handler("catalog_file_refresh", _run_queued_catalog_file_refresh)
 task_manager.register_handler("catalog_operation", _run_queued_catalog_operation)
 task_manager.register_handler("scan", _run_queued_scan)
 task_manager.register_handler("backup", _run_queued_backup)
 task_manager.register_handler("backup_verification", _run_queued_verification)
 task_manager.start()
+if _pending_discovered_catalog_files:
+    _enqueue_discovered_catalog_files(_pending_discovered_catalog_files)
+    _pending_discovered_catalog_files.clear()
 
 from routes import register_routes
 
