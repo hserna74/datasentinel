@@ -44,3 +44,10 @@ def configure_logging():
 
     root._photo_checker_configured = True
     return LOG_PATH
+
+
+def set_debug_mode(enabled):
+    """Set the root logging threshold for optional diagnostics."""
+    level = logging.DEBUG if enabled else logging.INFO
+    logging.getLogger().setLevel(level)
+    return level

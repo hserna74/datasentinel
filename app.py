@@ -15,7 +15,7 @@ from backup import run_photo_backup, calculate_crc32
 from settings import get_ui_language, is_read_only_mode
 from photo_validation import is_image_corrupt, is_video_corrupt
 from notifications import send_webhook_notification
-from logging_setup import configure_logging, LOG_PATH
+from logging_setup import configure_logging, set_debug_mode, LOG_PATH
 from email_notifications import build_backup_email_summary, send_email_notification
 from events import emit_event, query_events, ensure_events_table
 from database import connect_db, configure_database
@@ -164,12 +164,15 @@ def init_db():
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('webhook_url', '')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('exclude_folders', '@eaDir,#recycle,@tmp,_cuarentena')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('exclude_file_extensions', '')")
+    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('debug_mode', 'false')")
 
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('integrity_validity_hours', '8')")
     c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
 
+    debug_row = c.execute("SELECT value FROM config WHERE key = 'debug_mode'").fetchone()
+    set_debug_mode(bool(debug_row and str(debug_row[0]).lower() == 'true'))
     conn.commit()
     conn.close()
 
