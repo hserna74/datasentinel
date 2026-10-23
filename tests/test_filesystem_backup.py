@@ -660,8 +660,6 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(result["errors"], 0)
             # Source and destination must both be hashed when the destination result is stale.
             self.assertGreaterEqual(crc_spy.call_count, 2)
-if __name__ == "__main__":
-    unittest.main()
 
     def test_catalog_registry_reuses_inventory_without_walking_again(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -691,3 +689,6 @@ if __name__ == "__main__":
                 ).fetchone()
             self.assertEqual(row[0], os.path.getsize(path))
             self.assertEqual(row[2], "pending")
+
+if __name__ == "__main__":
+    unittest.main()
