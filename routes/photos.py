@@ -106,14 +106,21 @@ def register_photo_routes(app, core):
         conn.close()
     
         details = []
+        source_crcs = {}
+        if rows:
+            photo_conn = connect_db(DB_PATH)
+            source_paths = [row[0] for row in rows]
+            placeholders = ",".join("?" for _ in source_paths)
+            source_rows = photo_conn.execute(
+                f"SELECT filepath, crc32 FROM photos WHERE filepath IN ({placeholders})",
+                source_paths,
+            ).fetchall()
+            photo_conn.close()
+            source_crcs = {path: crc for path, crc in source_rows}
+
         for filepath, status, error in rows:
             backup_path, backup_crc, verification_error = get_verified_backup(filepath)
-            photo_conn = connect_db(DB_PATH)
-            photo_row = photo_conn.execute(
-                "SELECT crc32 FROM photos WHERE filepath = ?", (filepath,)
-            ).fetchone()
-            photo_conn.close()
-            source_crc = photo_row[0] if photo_row else None
+            source_crc = source_crcs.get(filepath)
             crc_mismatch = bool(source_crc and backup_crc and source_crc.upper() != str(backup_crc).upper())
             # If source and backup disagree, neither copy can be assumed correct.
             # Do not offer a one-click restore until the user has assessed the evidence.
