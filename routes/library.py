@@ -7,7 +7,7 @@ _duplicate_scan_lock = threading.Lock()
 def register_library_routes(app, core):
     connect_db = core.connect_db
     DB_PATH = core.DB_PATH
-    MEDIA_DIR = core.MEDIA_DIR
+    configured_source_roots = getattr(core, "_configured_source_roots", lambda: [])
     shutil = core.shutil
     jsonify = core.jsonify
     is_read_only_mode = core.is_read_only_mode
@@ -35,8 +35,15 @@ def register_library_routes(app, core):
         last_backup = c.fetchone()
         conn.close()
         try:
-            usage = shutil.disk_usage(MEDIA_DIR)
-            storage = {"total_bytes": usage.total, "used_bytes": usage.used, "free_bytes": usage.free}
+            roots = configured_source_roots()
+            available_roots = [item["source_path"] for item in roots
+                               if os.path.isdir(item["source_path"])]
+            usages = [shutil.disk_usage(path) for path in available_roots]
+            storage = {
+                "total_bytes": sum(item.total for item in usages),
+                "used_bytes": sum(item.used for item in usages),
+                "free_bytes": sum(item.free for item in usages),
+            }
         except OSError:
             storage = {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0}
         return jsonify({

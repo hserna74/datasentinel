@@ -11,7 +11,7 @@ import shutil
 from datetime import datetime, timedelta
 from flask import Flask, render_template, jsonify, Response, send_file, request
 from apscheduler.schedulers.background import BackgroundScheduler
-from backup import run_photo_backup, calculate_crc32
+from backup import calculate_crc32
 from settings import get_ui_language, is_read_only_mode
 from photo_validation import is_image_corrupt, is_video_corrupt
 from notifications import send_webhook_notification
@@ -31,10 +31,19 @@ app = Flask(__name__)
 def inject_ui_language():
     return {"ui_language": get_ui_language(), "build_info": get_build_info()}
 
-MEDIA_DIR = "/media/photos"
-VIDEO_DIR = os.getenv("VIDEO_DIR", "/media/video")
 DB_PATH = "/data/photo_checker.db"
-QUARANTINE_DIR = "/media/photos/_cuarentena"
+
+
+def _configured_catalog_relations(enabled_only=True):
+    """Return catalog definitions persisted by the catalog configuration UI."""
+    from filesystem_backup import list_filesystem_backup_relations
+    return list_filesystem_backup_relations(DB_PATH, enabled_only=enabled_only)
+
+
+def _configured_source_roots():
+    """Return configured active catalogs with a non-empty source path."""
+    return [relation for relation in _configured_catalog_relations(enabled_only=True)
+            if str(relation.get("source_path") or "").strip()]
 
 # Estado global en vivo del proceso actual
 current_status = {
@@ -233,10 +242,15 @@ def scan_photos(library="photos"):
     image_extensions = ('.jpg', '.jpeg', '.png', '.webp', '.tiff', '.bmp', '.cr2', '.nef', '.arw', '.dng', '.heic', '.heif')
     video_extensions = ('.mp4', '.mov', '.mkv', '.avi', '.m4v', '.mts', '.m2ts', '.3gp', '.webm')
     scan_roots = []
-    if library in ("photos", "all"):
-        scan_roots.append((MEDIA_DIR, image_extensions))
-    if library in ("videos", "all"):
-        scan_roots.append((VIDEO_DIR, video_extensions))
+    configured_roots = _configured_source_roots()
+    if not configured_roots:
+        logger.warning("No hay catálogos activos con rutas de origen configuradas; se omite el escaneo.")
+    for relation in configured_roots:
+        source_path = relation["source_path"]
+        if library in ("photos", "all"):
+            scan_roots.append((source_path, image_extensions))
+        if library in ("videos", "all"):
+            scan_roots.append((source_path, video_extensions))
     files_to_scan = []
 
     for scan_root, valid_extensions in scan_roots:
@@ -544,12 +558,13 @@ def reconcile_media_catalog_registry():
     video_extensions = (
         ".mp4", ".mov", ".mkv", ".avi", ".m4v", ".mts", ".m2ts", ".3gp", ".webm"
     )
-    roots = ((MEDIA_DIR, image_extensions), (VIDEO_DIR, video_extensions))
+    roots = [(relation["source_path"], image_extensions + video_extensions, relation)
+             for relation in _configured_source_roots()]
     discovered = inserted = errors = 0
     metadata_repairs = []
     conn = connect_db(DB_PATH)
     try:
-        for scan_root, valid_extensions in roots:
+        for scan_root, valid_extensions, relation in roots:
             if not os.path.isdir(scan_root):
                 logger.warning("No se puede reconciliar el catálogo multimedia: ruta no accesible: %s", scan_root)
                 continue
@@ -598,9 +613,9 @@ def reconcile_media_catalog_registry():
                                 (stat.st_mtime, stat.st_size, filepath),
                             )
                             metadata_repairs.append({
-                                "catalog_name": "Fotos" if scan_root == MEDIA_DIR else "Vídeos",
+                                "catalog_name": relation["name"],
                                 "filepath": filepath,
-                                "relation_id": 0,
+                                "relation_id": relation["id"],
                                 "repair_photo_metadata": True,
                             })
         conn.commit()
@@ -769,21 +784,15 @@ def run_manual_backup(task_id):
         }
     backup_result = None
     try:
-        # A configured relation table is authoritative: once the user defines
-        # relations, only enabled source/destination pairs are processed.
+        # Catalog configuration is the sole source of backup paths.
         from filesystem_backup import list_filesystem_backup_relations, run_configured_filesystem_backups
-        relations = list_filesystem_backup_relations(DB_PATH)
-        if relations:
-            backup_result = run_configured_filesystem_backups(
-                DB_PATH, update_backup_progress_global, backup_cancel_flag
-            )
-        else:
-            # Compatibility for existing installations that have not configured
-            # any relation yet; legacy photo backup remains available.
-            run_photo_backup(
-                DB_PATH, MEDIA_DIR, get_config, init_db,
-                update_backup_progress_global, backup_cancel_flag, force=True, task_id=task_id
-            )
+        relations = list_filesystem_backup_relations(DB_PATH, enabled_only=True)
+        backup_relations = [item for item in relations if str(item.get("destination_path") or "").strip()]
+        if not backup_relations:
+            raise RuntimeError("No hay catálogos activos con destino de copia configurado.")
+        backup_result = run_configured_filesystem_backups(
+            DB_PATH, update_backup_progress_global, backup_cancel_flag
+        )
     except Exception as exc:
         logger.exception("Error inesperado durante backup manual")
         emit_event(DB_PATH, "ERROR", "backup", "Error inesperado durante la copia de seguridad manual" if get_ui_language() == "es" else "Unexpected error during manual backup", task_id=run_id, details=str(exc))
@@ -947,10 +956,12 @@ def api_start_scan():
     library = data.get("library", "photos")
     if library not in ("photos", "videos", "all"):
         return jsonify({"result": "error", "message": "Biblioteca no válida"}), 400
-    if library in ("photos", "all") and not os.path.isdir(MEDIA_DIR):
-        return jsonify({"result": "error", "message": f"No se encuentra la biblioteca de fotos: {MEDIA_DIR}"}), 400
-    if library in ("videos", "all") and not os.path.isdir(VIDEO_DIR):
-        return jsonify({"result": "error", "message": f"No se encuentra la biblioteca de grabaciones: {VIDEO_DIR}"}), 400
+    roots = _configured_source_roots()
+    if not roots:
+        return jsonify({"result": "error", "message": "No hay catálogos activos con rutas de origen configuradas."}), 400
+    missing = [item["source_path"] for item in roots if not os.path.isdir(item["source_path"])]
+    if missing:
+        return jsonify({"result": "error", "message": "No son accesibles estas rutas de origen configuradas: " + ", ".join(missing)}), 400
     task = task_manager.submit("scan", "Escaneo de integridad", catalog_name=library,
                                payload={"library": library})
     return jsonify({"result": "queued", "library": library, "task": task})
@@ -974,9 +985,15 @@ def api_cancel_scan():
 def is_path_in_media(filepath):
     """Impide que las rutas recibidas por la API accedan fuera de la fototeca."""
     try:
-        media_root = os.path.realpath(MEDIA_DIR)
         candidate = os.path.realpath(filepath)
-        return os.path.commonpath([media_root, candidate]) == media_root
+        for relation in _configured_source_roots():
+            media_root = os.path.realpath(relation["source_path"])
+            try:
+                if os.path.commonpath([media_root, candidate]) == media_root:
+                    return True
+            except ValueError:
+                continue
+        return False
     except (OSError, ValueError):
         return False
 
