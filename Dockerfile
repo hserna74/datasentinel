@@ -17,6 +17,7 @@ RUN apk update && apk upgrade --no-cache && \
     libraw-dev \
     libexif-dev \
     exiftool \
+    tzdata \
     ffmpeg \
     gcc \
     musl-dev
