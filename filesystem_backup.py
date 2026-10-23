@@ -1023,6 +1023,16 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
     # integridad. Los archivos nuevos se registran cuando mark_file_state guarda
     catalog_files = []
     files_discovered = 0
+    registered_crc_paths = {}
+    if operation == "crc":
+        # Manual CRC refresh must not discover or register files. Only paths
+        # already present in the catalog registry are eligible for this task.
+        with connect_db(db_path) as conn:
+            for row in conn.execute(
+                """SELECT relation_id, filepath FROM operation_file_state
+                   WHERE operation='integrity' AND destination_path=''"""
+            ).fetchall():
+                registered_crc_paths.setdefault(int(row[0]), set()).add(row[1])
     if progress_callback:
         progress_callback({
             "progress": 0,
@@ -1051,6 +1061,8 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 if os.path.splitext(filename)[1].lower() in excluded_extensions:
                     continue
                 src = os.path.join(root, filename)
+                if operation == "crc" and src not in registered_crc_paths.get(relation["id"], set()):
+                    continue
                 rel = os.path.relpath(src, source)
                 dst = os.path.join(destination, rel) if destination else None
                 catalog_files.append((relation, src, filename, rel, dst))
