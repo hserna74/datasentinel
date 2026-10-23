@@ -65,18 +65,18 @@ def register_configuration_routes(app, core):
         c = conn.cursor()
         if request.method == 'POST':
             data = request.json or {}
-            if 'catalog_reconcile_interval_hours' in data:
+            if 'catalog_reconcile_interval_minutes' in data:
                 try:
-                    interval_hours = int(data['catalog_reconcile_interval_hours'])
-                    if not 1 <= interval_hours <= 8760:
+                    interval_minutes = int(data['catalog_reconcile_interval_minutes'])
+                    if not 1 <= interval_minutes <= 525600:
                         raise ValueError()
                 except (TypeError, ValueError):
                     conn.close()
-                    return jsonify({"result": "error", "message": "La periodicidad de refresco del catálogo debe estar entre 1 y 8760 horas."}), 400
+                    return jsonify({"result": "error", "message": "La periodicidad de refresco del catálogo debe estar entre 1 y 525600 minutos."}), 400
             if is_read_only_mode():
                 # En solo lectura no se cambian los ajustes que afectan a los originales,
                 # pero sí se permite configurar las copias de seguridad (solo leen el origen).
-                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'catalog_reconcile_interval_hours', 'exclude_file_extensions', 'debug_mode']:
+                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'catalog_reconcile_interval_minutes', 'exclude_file_extensions', 'debug_mode']:
                     if key in data:
                         value = str(data[key])
                         if key in ('backup_enabled', 'backup_after_scan') and value not in ('true', 'false'):
@@ -99,16 +99,16 @@ def register_configuration_routes(app, core):
                 conn.close()
                 if debug_value is not None:
                     set_debug_mode(debug_value == 'true')
-                if 'catalog_reconcile_interval_hours' in data:
+                if 'catalog_reconcile_interval_minutes' in data:
                     scheduler = getattr(core, 'scheduler', None)
                     if scheduler is not None:
                         scheduler.reschedule_job(
                             'periodic_catalog_reconciliation',
                             trigger='interval',
-                            hours=interval_hours,
+                            minutes=interval_minutes,
                         )
                 return jsonify({"result": "saved"})
-            for key in ['webhook_url', 'exclude_folders', 'exclude_file_extensions', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'catalog_reconcile_interval_hours', 'debug_mode']:
+            for key in ['webhook_url', 'exclude_folders', 'exclude_file_extensions', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'catalog_reconcile_interval_minutes', 'debug_mode']:
                 if key in data:
                     value = str(data[key])
                     if key == 'integrity_validity_hours':
@@ -128,22 +128,31 @@ def register_configuration_routes(app, core):
                 c.execute("INSERT OR REPLACE INTO config (key, value) VALUES ('debug_mode', ?)", (debug_value,))
             # Legacy interval settings are no longer accepted; weekly schedules live in /scheduler.
             c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
+            if 'catalog_reconcile_interval_minutes' in data:
+                c.execute("DELETE FROM config WHERE key = 'catalog_reconcile_interval_hours'")
             conn.commit()
             conn.close()
             if 'debug_mode' in data:
                 set_debug_mode(debug_value == 'true')
-            if 'catalog_reconcile_interval_hours' in data:
+            if 'catalog_reconcile_interval_minutes' in data:
                 scheduler = getattr(core, 'scheduler', None)
                 if scheduler is not None:
                     scheduler.reschedule_job(
                         'periodic_catalog_reconciliation',
                         trigger='interval',
-                        hours=interval_hours,
+                        minutes=interval_minutes,
                     )
             return jsonify({"result": "saved"})
         else:
             c.execute("SELECT key, value FROM config")
             cfg = dict(c.fetchall())
+            if 'catalog_reconcile_interval_minutes' not in cfg:
+                try:
+                    cfg['catalog_reconcile_interval_minutes'] = str(
+                        max(1, min(525600, int(cfg.get('catalog_reconcile_interval_hours') or 24) * 60))
+                    )
+                except (TypeError, ValueError):
+                    cfg['catalog_reconcile_interval_minutes'] = '1440'
             conn.close()
             return jsonify(cfg)
     
