@@ -1260,7 +1260,6 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
                 task_id, relation_id, filepath, file_size,
                 time.monotonic() - file_started,
             )
-            logger.exception("No se pudo refrescar el CRC del catálogo para %s", filepath)
             try:
                 mark_file_state(
                     DB_PATH, "integrity", relation_id, filepath, "",
