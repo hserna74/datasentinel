@@ -729,7 +729,6 @@ def _catalog_reconciliation_interval_minutes():
 init_db()
 from backup_verification import ensure_verification_tables
 ensure_verification_tables(DB_PATH)
-reconcile_media_catalog_registry()
 cleanup_orphaned_scans()
 
 # Programador: las tareas se cargan desde SQLite al registrar las rutas.
