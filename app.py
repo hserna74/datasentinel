@@ -1153,16 +1153,39 @@ def _run_queued_catalog_operation(payload, cancel_event):
 
 
 def _run_queued_catalog_file_refresh(payload, cancel_event):
-    """Refresh pending CRCs sequentially in one visible task per catalog."""
+    """Refresh pending CRCs sequentially and publish live progress to the task queue."""
     from backup import calculate_crc32
     from operation_manifest import mark_file_state
 
     relation_id = int(payload["relation_id"])
+    task_id = payload.get("_task_id")
     processed = errors = 0
+
+    def report(filepath="", pending=None, phase="Preparando refresco"):
+        if not task_id:
+            return
+        if pending is None:
+            with connect_db(DB_PATH) as conn:
+                pending = conn.execute(
+                    """SELECT COUNT(*) FROM operation_file_state
+                       WHERE operation='integrity' AND relation_id=?
+                         AND destination_path='' AND state='pending'""",
+                    (relation_id,),
+                ).fetchone()[0]
+        done = processed + errors
+        total = done + int(pending or 0)
+        progress = 100.0 if total == 0 else min(99.0, done * 100.0 / total)
+        filename = os.path.basename(filepath) if filepath else ""
+        message = (
+            f"{phase}: {filename} · {done} procesados · {errors} errores · "
+            f"{int(pending or 0)} pendientes"
+        )
+        task_manager.update_progress(task_id, progress=progress, message=message)
+
+    report()
     while not cancel_event.is_set():
-        # Read one pending item at a time. This also picks up files discovered
-        # while the task is running and avoids embedding a huge file list in a
-        # task payload.
+        # Read one pending item at a time. This picks up files discovered while
+        # the task is running without embedding a potentially huge file list.
         with connect_db(DB_PATH) as conn:
             row = conn.execute(
                 """SELECT filepath FROM operation_file_state
@@ -1171,10 +1194,17 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
                    ORDER BY filepath LIMIT 1""",
                 (relation_id,),
             ).fetchone()
+            pending = conn.execute(
+                """SELECT COUNT(*) FROM operation_file_state
+                   WHERE operation='integrity' AND relation_id=?
+                     AND destination_path='' AND state='pending'""",
+                (relation_id,),
+            ).fetchone()[0]
         if row is None:
             break
 
         filepath = str(row[0])
+        report(filepath, pending, "Calculando CRC32")
         try:
             stat_before = os.stat(filepath)
             crc = calculate_crc32(filepath)
@@ -1188,8 +1218,6 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
                 )
 
             with connect_db(DB_PATH) as conn:
-                # Keep the media catalog's metadata and CRC aligned with the
-                # exact file version that was hashed, including newly added files.
                 conn.execute(
                     """UPDATE photos
                        SET mtime=?, size=?, crc32=?, status='PENDING',
@@ -1219,12 +1247,22 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
                     )
             except Exception:
                 logger.exception("No se pudo guardar el error de CRC para %s", filepath)
+        report(filepath, phase="Archivo terminado")
 
+    if task_id:
+        task_manager.update_progress(
+            task_id,
+            progress=100.0 if not cancel_event.is_set() else None,
+            message=(
+                f"Cancelación atendida · {processed} procesados · {errors} errores"
+                if cancel_event.is_set()
+                else f"Refresco terminado · {processed} procesados · {errors} errores"
+            ),
+        )
     return {
         "relation_id": relation_id, "processed": processed,
         "errors": errors, "cancelled": cancel_event.is_set(),
     }
-
 
 task_manager.register_handler("catalog_file_refresh", _run_queued_catalog_file_refresh)
 task_manager.register_handler("catalog_operation", _run_queued_catalog_operation)
