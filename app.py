@@ -518,31 +518,41 @@ _pending_catalog_refresh_ids = set()
 
 
 def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
-    """Queue one global refresh task per catalog, never one task per file.
-
-    The operation_file_state table is the durable source of pending CRC work.
-    A catalog-level idempotency key prevents repeated reconciliation passes from
-    flooding the visible task queue while a refresh is already queued or running.
-    """
-    requested_ids = {int(value) for value in (relation_ids or []) if value is not None}
+    """Queue exactly one CRC-refresh task per file, never a catalog-wide worker."""
+    requested_files = {}
     for item in files or []:
-        relation_id = item.get("relation_id")
-        if relation_id is not None:
-            requested_ids.add(int(relation_id))
-    if not requested_ids:
+        filepath, relation_id = item.get("filepath"), item.get("relation_id")
+        if filepath and relation_id is not None:
+            requested_files[(int(relation_id), str(filepath))] = item
+    requested_ids = {int(value) for value in (relation_ids or []) if value is not None}
+    if requested_ids:
+        with connect_db(DB_PATH) as conn:
+            placeholders = ",".join("?" for _ in requested_ids)
+            rows = conn.execute(
+                f"""SELECT relation_id, filepath FROM operation_file_state
+                    WHERE operation='integrity' AND destination_path=''
+                      AND state='pending' AND relation_id IN ({placeholders})""",
+                tuple(sorted(requested_ids)),
+            ).fetchall()
+        for row in rows:
+            requested_files[(int(row[0]), str(row[1]))] = {
+                "relation_id": int(row[0]), "filepath": str(row[1])
+            }
+    if not requested_files:
         return
-
     relations = {int(item["id"]): item for item in _configured_source_roots()}
-    for relation_id in sorted(requested_ids):
+    for (relation_id, filepath), item in sorted(requested_files.items()):
         relation = relations.get(relation_id)
         if not relation:
             continue
         task_manager.submit(
             "catalog_file_refresh",
-            f"Refrescando información del catálogo: {relation['name']}",
+            f"Refrescando fichero: {os.path.basename(filepath)}",
             catalog_name=relation["name"],
-            payload={"relation_id": relation_id, "catalog_name": relation["name"]},
-            idempotency_key=f"catalog:{relation_id}",
+            payload={"relation_id": relation_id, "catalog_name": relation["name"],
+                     "filepath": filepath,
+                     "repair_photo_metadata": bool(item.get("repair_photo_metadata"))},
+            idempotency_key=f"file:{relation_id}:{filepath}",
         )
 
 
@@ -649,28 +659,31 @@ def reconcile_media_catalog_registry():
         errors += 1
         logger.exception("No se pudo reconciliar el registro de catálogos de filesystem")
 
-    # The registry is the durable queue of CRC work. Schedule one task per
-    # catalog with pending rows, including files whose metadata changed and
-    # files of non-media types. Workers pull pending rows from SQLite, so a
-    # discovery pass that overlaps an active catalog task cannot lose new work.
-    pending_relation_ids = set()
+    # The registry stores pending CRC work, but each queue item names one file.
+    pending_files = []
     try:
         with connect_db(DB_PATH) as pending_conn:
-            pending_relation_ids = {
-                int(row[0]) for row in pending_conn.execute(
-                    """SELECT DISTINCT relation_id FROM operation_file_state
+            pending_files = [
+                {"relation_id": int(row[0]), "filepath": str(row[1])}
+                for row in pending_conn.execute(
+                    """SELECT relation_id, filepath FROM operation_file_state
                        WHERE operation='integrity' AND destination_path=''
                          AND state='pending'"""
                 ).fetchall()
-            }
+            ]
     except Exception:
         errors += 1
-        logger.exception("No se pudieron consultar los CRC pendientes por catálogo")
+        logger.exception("No se pudieron consultar los CRC pendientes por fichero")
 
+    pending_files.extend(metadata_repairs)
     if "task_manager" in globals() and "catalog_file_refresh" in task_manager._handlers:
-        _enqueue_discovered_catalog_files(relation_ids=pending_relation_ids)
+        _enqueue_discovered_catalog_files(files=pending_files)
     else:
-        _pending_catalog_refresh_ids.update(pending_relation_ids)
+        _pending_catalog_refresh_ids.update(
+            (int(item["relation_id"]), str(item["filepath"]),
+             bool(item.get("repair_photo_metadata")))
+            for item in pending_files
+        )
 
     registry_summary = {key: value for key, value in registry.items() if key != "new_files"}
     summary = {
@@ -1153,147 +1166,75 @@ def _run_queued_catalog_operation(payload, cancel_event):
 
 
 def _run_queued_catalog_file_refresh(payload, cancel_event):
-    """Refresh pending CRCs sequentially and publish live progress to the task queue."""
+    """Refresh the CRC of exactly the file named by this queue task."""
     from backup import calculate_crc32
     from operation_manifest import mark_file_state
 
     relation_id = int(payload["relation_id"])
+    filepath = str(payload["filepath"])
     task_id = payload.get("_task_id")
-    processed = errors = 0
+    file_size = None
+    started = time.monotonic()
 
-    def report(filepath="", pending=None, phase="Preparando refresco"):
-        if not task_id:
-            return
-        if pending is None:
-            with connect_db(DB_PATH) as conn:
-                pending = conn.execute(
-                    """SELECT COUNT(*) FROM operation_file_state
-                       WHERE operation='integrity' AND relation_id=?
-                         AND destination_path='' AND state='pending'""",
-                    (relation_id,),
-                ).fetchone()[0]
-        done = processed + errors
-        total = done + int(pending or 0)
-        progress = 100.0 if total == 0 else min(99.0, done * 100.0 / total)
-        filename = os.path.basename(filepath) if filepath else ""
-        message = (
-            f"{phase}: {filename} · {done} procesados · {errors} errores · "
-            f"{int(pending or 0)} pendientes"
-        )
-        task_manager.update_progress(task_id, progress=progress, message=message)
+    def report(phase, progress=None):
+        if task_id:
+            task_manager.update_progress(
+                task_id, progress=progress,
+                message=f"{phase}: {os.path.basename(filepath)}",
+            )
 
-    logger.debug(
-        "Inicio de refresco CRC de catálogo: relation_id=%s task_id=%s",
-        relation_id, task_id,
-    )
-    report()
-    while not cancel_event.is_set():
-        # Read one pending item at a time. This picks up files discovered while
-        # the task is running without embedding a potentially huge file list.
+    logger.debug("Inicio CRC individual: task_id=%s relation_id=%s archivo=%s",
+                 task_id, relation_id, filepath)
+    if cancel_event.is_set():
+        return {"relation_id": relation_id, "filepath": filepath,
+                "processed": 0, "errors": 0, "cancelled": True}
+    report("Calculando CRC32", 1.0)
+    try:
+        stat_before = os.stat(filepath)
+        file_size = stat_before.st_size
+        crc = calculate_crc32(filepath)
+        if not crc:
+            raise IOError("No se pudo calcular el CRC32.")
+        stat_after = os.stat(filepath)
+        if ((stat_before.st_mtime, stat_before.st_size) !=
+                (stat_after.st_mtime, stat_after.st_size)):
+            raise RuntimeError(
+                "El archivo cambió durante el recálculo del CRC32; se requiere otro intento."
+            )
         with connect_db(DB_PATH) as conn:
-            row = conn.execute(
-                """SELECT filepath FROM operation_file_state
-                   WHERE operation='integrity' AND relation_id=?
-                     AND destination_path='' AND state='pending'
-                   ORDER BY filepath LIMIT 1""",
-                (relation_id,),
-            ).fetchone()
-            pending = conn.execute(
-                """SELECT COUNT(*) FROM operation_file_state
-                   WHERE operation='integrity' AND relation_id=?
-                     AND destination_path='' AND state='pending'""",
-                (relation_id,),
-            ).fetchone()[0]
-        if row is None:
-            break
-
-        filepath = str(row[0])
-        report(filepath, pending, "Calculando CRC32")
-        file_started = time.monotonic()
-        file_size = None
-        logger.debug(
-            "CRC archivo iniciado: task_id=%s relation_id=%s archivo=%s pendientes=%s",
-            task_id, relation_id, filepath, pending,
-        )
+            conn.execute(
+                """UPDATE photos
+                   SET mtime=?, size=?, crc32=?, status='PENDING',
+                       error='CRC regenerado; pendiente de validación de integridad',
+                       last_checked=CURRENT_TIMESTAMP
+                   WHERE filepath=?""",
+                (stat_after.st_mtime, stat_after.st_size, crc, filepath),
+            )
+        mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
+                        state="completed", source_crc=crc, verified=True)
+        logger.debug("CRC individual completado: task_id=%s relation_id=%s archivo=%s "
+                     "crc32=%s tamaño=%s bytes duración=%.2fs",
+                     task_id, relation_id, filepath, crc, stat_after.st_size,
+                     time.monotonic() - started)
+        report("Fichero completado", 100.0)
+        return {"relation_id": relation_id, "filepath": filepath,
+                "processed": 1, "errors": 0, "cancelled": False}
+    except Exception as exc:
+        logger.exception("CRC individual fallido: task_id=%s relation_id=%s archivo=%s "
+                         "tamaño=%s bytes duración=%.2fs",
+                         task_id, relation_id, filepath, file_size,
+                         time.monotonic() - started)
         try:
-            stat_before = os.stat(filepath)
-            file_size = stat_before.st_size
-            logger.debug(
-                "CRC leyendo archivo: task_id=%s archivo=%s tamaño=%s bytes",
-                task_id, filepath, file_size,
-            )
-            crc = calculate_crc32(filepath)
-            if not crc:
-                raise IOError("No se pudo calcular el CRC32.")
-            stat_after = os.stat(filepath)
-            if ((stat_before.st_mtime, stat_before.st_size) !=
-                    (stat_after.st_mtime, stat_after.st_size)):
-                raise RuntimeError(
-                    "El archivo cambió durante el recálculo del CRC32; se requiere otro intento."
-                )
-
+            mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
+                            state="error", detail=str(exc))
             with connect_db(DB_PATH) as conn:
-                conn.execute(
-                    """UPDATE photos
-                       SET mtime=?, size=?, crc32=?, status='PENDING',
-                           error='CRC regenerado; pendiente de validación de integridad',
-                           last_checked=CURRENT_TIMESTAMP
-                       WHERE filepath=?""",
-                    (stat_after.st_mtime, stat_after.st_size, crc, filepath),
-                )
-            mark_file_state(
-                DB_PATH, "integrity", relation_id, filepath, "",
-                state="completed", source_crc=crc, verified=True,
-            )
-            processed += 1
-            logger.debug(
-                "CRC archivo completado: task_id=%s relation_id=%s archivo=%s "
-                "crc32=%s tamaño=%s bytes duración=%.2fs procesados=%s errores=%s",
-                task_id, relation_id, filepath, crc, stat_after.st_size,
-                time.monotonic() - file_started, processed, errors,
-            )
-        except Exception as exc:
-            errors += 1
-            logger.exception(
-                "CRC archivo fallido: task_id=%s relation_id=%s archivo=%s "
-                "tamaño=%s bytes duración=%.2fs",
-                task_id, relation_id, filepath, file_size,
-                time.monotonic() - file_started,
-            )
-            try:
-                mark_file_state(
-                    DB_PATH, "integrity", relation_id, filepath, "",
-                    state="error", detail=str(exc),
-                )
-                with connect_db(DB_PATH) as conn:
-                    conn.execute(
-                        """UPDATE photos SET status='PENDING', error=?
-                           WHERE filepath=?""",
-                        (f"Error al regenerar CRC: {exc}", filepath),
-                    )
-            except Exception:
-                logger.exception("No se pudo guardar el error de CRC para %s", filepath)
-        report(filepath, phase="Archivo terminado")
+                conn.execute("UPDATE photos SET status='PENDING', error=? WHERE filepath=?",
+                             (f"Error al regenerar CRC: {exc}", filepath))
+        except Exception:
+            logger.exception("No se pudo guardar el error de CRC para %s", filepath)
+        report("Error en fichero", 100.0)
+        raise
 
-    logger.debug(
-        "Fin de refresco CRC de catálogo: relation_id=%s task_id=%s "
-        "procesados=%s errores=%s cancelado=%s",
-        relation_id, task_id, processed, errors, cancel_event.is_set(),
-    )
-    if task_id:
-        task_manager.update_progress(
-            task_id,
-            progress=100.0 if not cancel_event.is_set() else None,
-            message=(
-                f"Cancelación atendida · {processed} procesados · {errors} errores"
-                if cancel_event.is_set()
-                else f"Refresco terminado · {processed} procesados · {errors} errores"
-            ),
-        )
-    return {
-        "relation_id": relation_id, "processed": processed,
-        "errors": errors, "cancelled": cancel_event.is_set(),
-    }
 
 task_manager.register_handler("catalog_file_refresh", _run_queued_catalog_file_refresh)
 task_manager.register_handler("catalog_operation", _run_queued_catalog_operation)
@@ -1302,7 +1243,11 @@ task_manager.register_handler("backup", _run_queued_backup)
 task_manager.register_handler("backup_verification", _run_queued_verification)
 task_manager.start()
 if _pending_catalog_refresh_ids:
-    _enqueue_discovered_catalog_files(relation_ids=_pending_catalog_refresh_ids)
+    _enqueue_discovered_catalog_files(files=[
+        {"relation_id": relation_id, "filepath": filepath,
+         "repair_photo_metadata": repair}
+        for relation_id, filepath, repair in _pending_catalog_refresh_ids
+    ])
     _pending_catalog_refresh_ids.clear()
 
 from routes import register_routes
