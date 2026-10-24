@@ -1182,6 +1182,10 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
         )
         task_manager.update_progress(task_id, progress=progress, message=message)
 
+    logger.debug(
+        "Inicio de refresco CRC de catálogo: relation_id=%s task_id=%s",
+        relation_id, task_id,
+    )
     report()
     while not cancel_event.is_set():
         # Read one pending item at a time. This picks up files discovered while
@@ -1205,8 +1209,19 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
 
         filepath = str(row[0])
         report(filepath, pending, "Calculando CRC32")
+        file_started = time.monotonic()
+        file_size = None
+        logger.debug(
+            "CRC archivo iniciado: task_id=%s relation_id=%s archivo=%s pendientes=%s",
+            task_id, relation_id, filepath, pending,
+        )
         try:
             stat_before = os.stat(filepath)
+            file_size = stat_before.st_size
+            logger.debug(
+                "CRC leyendo archivo: task_id=%s archivo=%s tamaño=%s bytes",
+                task_id, filepath, file_size,
+            )
             crc = calculate_crc32(filepath)
             if not crc:
                 raise IOError("No se pudo calcular el CRC32.")
@@ -1231,8 +1246,20 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
                 state="completed", source_crc=crc, verified=True,
             )
             processed += 1
+            logger.debug(
+                "CRC archivo completado: task_id=%s relation_id=%s archivo=%s "
+                "crc32=%s tamaño=%s bytes duración=%.2fs procesados=%s errores=%s",
+                task_id, relation_id, filepath, crc, stat_after.st_size,
+                time.monotonic() - file_started, processed, errors,
+            )
         except Exception as exc:
             errors += 1
+            logger.exception(
+                "CRC archivo fallido: task_id=%s relation_id=%s archivo=%s "
+                "tamaño=%s bytes duración=%.2fs",
+                task_id, relation_id, filepath, file_size,
+                time.monotonic() - file_started,
+            )
             logger.exception("No se pudo refrescar el CRC del catálogo para %s", filepath)
             try:
                 mark_file_state(
@@ -1249,6 +1276,11 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
                 logger.exception("No se pudo guardar el error de CRC para %s", filepath)
         report(filepath, phase="Archivo terminado")
 
+    logger.debug(
+        "Fin de refresco CRC de catálogo: relation_id=%s task_id=%s "
+        "procesados=%s errores=%s cancelado=%s",
+        relation_id, task_id, processed, errors, cancel_event.is_set(),
+    )
     if task_id:
         task_manager.update_progress(
             task_id,
