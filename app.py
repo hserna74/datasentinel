@@ -35,6 +35,7 @@ def inject_ui_language():
 DB_PATH = "/data/photo_checker.db"
 
 
+
 def _configured_catalog_relations(enabled_only=True):
     """Return catalog definitions persisted by the catalog configuration UI."""
     from filesystem_backup import list_filesystem_backup_relations
