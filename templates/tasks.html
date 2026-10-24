@@ -63,7 +63,10 @@ function renderTaskRows(target, tasks, active) {
   });
   if(window.refreshTableTools)window.refreshTableTools(body);
 }
+let taskRefreshInFlight = false;
 async function refreshTasks(){
+  if(taskRefreshInFlight)return;
+  taskRefreshInFlight = true;
   try{
     const r=await fetch('/api/tasks?limit=1000',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);
     const data=await r.json();renderTaskRows('active-tasks',data.active||[],true);renderTaskRows('task-history',data.history||[],false);
@@ -72,6 +75,7 @@ async function refreshTasks(){
     if(cancelAllButton){cancelAllButton.disabled=running+pending===0;}
     document.getElementById('task-message').textContent=TASK_EN?running+' running · '+pending+' queued':running+' en ejecución · '+pending+' pendientes';
   }catch(e){document.getElementById('task-message').textContent=TASK_EN?'Could not load the task queue.':'No se ha podido consultar la cola de tareas.';}
+  finally{taskRefreshInFlight = false;}
 }
 async function cancelTask(id){
   try{const r=await fetch('/api/tasks/'+encodeURIComponent(id)+'/cancel',{method:'POST'});const d=await r.json();if(!r.ok)alert(d.message||d.result||'Error');await refreshTasks();}
