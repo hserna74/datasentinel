@@ -12,7 +12,8 @@ def configure_logging():
     root = logging.getLogger()
     if getattr(root, "_photo_checker_configured", False):
         return LOG_PATH
-    root.setLevel(logging.INFO)
+    debug_enabled = os.environ.get("DATASENTINEL_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
+    root.setLevel(logging.DEBUG if debug_enabled else logging.INFO)
     formatter = logging.Formatter(
         "%(asctime)s %(levelname)s %(name)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
