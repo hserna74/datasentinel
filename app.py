@@ -1181,11 +1181,16 @@ def _run_queued_verification(payload, cancel_event):
     monitor = threading.Thread(target=monitor_cancel, daemon=True)
     monitor.start()
     try:
+        task_id = payload.get("_task_id")
         run_backup_verification(
             DB_PATH, get_config,
+            progress_callback=lambda status: task_manager.update_progress(
+                task_id, progress=status.get("percent"),
+                message=status.get("step") or "Verificando copias",
+            ) if task_id else None,
             selected_paths=payload.get("selected_paths"),
             excluded_paths=payload.get("excluded_paths"),
-            task_id=payload.get("_task_id"), task_manager=task_manager,
+            task_id=task_id, task_manager=task_manager,
         )
         return {
             "verified": verification_status.get("verified", 0),
