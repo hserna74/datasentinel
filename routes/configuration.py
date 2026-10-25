@@ -226,33 +226,59 @@ def register_configuration_routes(app, core):
         from filesystem_backup import _configured_excluded_extensions, _configured_excluded_folders, ensure_filesystem_backup_table, list_filesystem_backup_relations
         operation = (request.args.get('operation') or '').strip()
         catalog_id = request.args.get('catalog_id', type=int)
+        parent_path = (request.args.get('parent_path') or '').replace('\\\\', '/').strip('/')
         if operation not in ('backup', 'backup_verification', 'crc', 'duplicates', 'integrity') or catalog_id is None:
             return jsonify({"result": "error", "message": "Parámetros no válidos."}), 400
+        if parent_path and any(part in ('.', '..') for part in parent_path.split('/')):
+            return jsonify({"result": "error", "message": "Ruta de carpeta no válida."}), 400
         ensure_filesystem_backup_table(DB_PATH)
         relation = next((item for item in list_filesystem_backup_relations(DB_PATH, enabled_only=True) if item["id"] == catalog_id), None)
         if not relation:
             return jsonify({"result": "error", "message": "El catálogo ya no existe o está desactivado."}), 404
         if operation in ('backup', 'backup_verification') and not relation.get('destination_path'):
             return jsonify({"result": "error", "message": "La operación requiere un destino configurado."}), 400
-        source = relation["source_path"]
+        source = os.path.abspath(relation["source_path"])
         if not os.path.isdir(source):
             return jsonify({"result": "error", "message": "No se puede acceder al origen del catálogo."}), 400
         excluded_folders = _configured_excluded_folders(DB_PATH)
         excluded_extensions = _configured_excluded_extensions(DB_PATH)
-        nodes = []
-        for root, dirs, files in os.walk(source, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if d not in excluded_folders and not os.path.islink(os.path.join(root, d)))
-            for dirname in dirs:
-                path = os.path.relpath(os.path.join(root, dirname), source).replace(os.sep, '/')
-                nodes.append({"path": path, "name": dirname, "type": "directory"})
-            for filename in sorted(files):
-                filepath = os.path.join(root, filename)
-                if os.path.islink(filepath) or not os.path.isfile(filepath) or os.path.splitext(filename)[1].lower() in excluded_extensions:
+        parent_abs = os.path.abspath(os.path.join(source, *parent_path.split('/'))) if parent_path else source
+        if os.path.commonpath([source, parent_abs]) != source:
+            return jsonify({"result": "error", "message": "La ruta solicitada queda fuera del catálogo."}), 400
+        # The periodic reconciler populates this registry; the UI reads SQLite only.
+        with connect_db(DB_PATH) as conn:
+            rows = conn.execute(
+                """SELECT filepath FROM operation_file_state
+                   WHERE operation='integrity' AND relation_id=? AND destination_path=''""",
+                (catalog_id,),
+            ).fetchall()
+        nodes_by_path = {}
+        for row in rows:
+            filepath = os.path.abspath(row[0])
+            try:
+                if os.path.commonpath([source, filepath]) != source:
                     continue
-                path = os.path.relpath(filepath, source).replace(os.sep, '/')
-                nodes.append({"path": path, "name": filename, "type": "file"})
-        nodes.sort(key=lambda node: (node["path"].count('/'), node["path"].lower(), node["type"] != 'directory'))
-        return jsonify({"catalog_id": catalog_id, "catalog_name": relation["name"], "nodes": nodes})
+            except ValueError:
+                continue
+            relative = os.path.relpath(filepath, source).replace(os.sep, '/')
+            if os.path.splitext(relative)[1].lower() in excluded_extensions:
+                continue
+            parent = os.path.dirname(relative).replace(os.sep, '/')
+            if parent == parent_path:
+                name = os.path.basename(relative)
+                if name and name not in excluded_folders:
+                    nodes_by_path[relative] = {"path": relative, "name": name, "type": "file"}
+            elif parent_path and parent.startswith(parent_path + '/'):
+                dirname = parent[len(parent_path)+1:].split('/', 1)[0]
+                child_path = parent_path + '/' + dirname
+                if dirname and dirname not in excluded_folders:
+                    nodes_by_path[child_path] = {"path": child_path, "name": dirname, "type": "directory"}
+            elif not parent_path and parent:
+                dirname = parent.split('/', 1)[0]
+                if dirname and dirname not in excluded_folders:
+                    nodes_by_path[dirname] = {"path": dirname, "name": dirname, "type": "directory"}
+        nodes = sorted(nodes_by_path.values(), key=lambda node: (node["type"] != "directory", node["name"].lower()))
+        return jsonify({"catalog_id": catalog_id, "catalog_name": relation["name"], "parent_path": parent_path, "nodes": nodes})
 
     @app.route('/api/catalog-operations/enqueue', methods=['POST'])
     def enqueue_catalog_operation():
