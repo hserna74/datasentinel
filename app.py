@@ -206,7 +206,7 @@ def get_config(key):
     conn.close()
     return row[0] if row else ""
 
-def scan_photos(library="photos", selected_paths=None, excluded_paths=None):
+def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task_id=None):
     global current_status, backup_status
     library = library if library in ("photos", "videos", "all") else "photos"
     if current_status["is_running"] or backup_status.get("is_running"):
@@ -225,6 +225,8 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None):
     c.execute("INSERT INTO scans (start_time, total_scanned, corrupt_count, missing_count, status) VALUES (?, 0, 0, 0, 'EN_PROCESO')", (start_time,))
     scan_id = c.lastrowid
     conn.commit()
+    if task_id and "task_manager" in globals():
+        task_manager.link_execution(task_id, "scan", scan_id)
     emit_event(DB_PATH, "INFO", "scanner", "Escaneo iniciado" if get_ui_language() == "es" else "Scan started", task_id=scan_id, details={"started_at": start_time.isoformat()})
 
     current_status = {
@@ -849,6 +851,7 @@ def run_manual_backup(task_id, selected_paths=None, excluded_paths=None):
         run_id = cursor.lastrowid
         conn.commit()
         conn.close()
+        task_manager.link_execution(task_id, "backup", run_id)
         emit_event(DB_PATH, "INFO", "backup", "Solicitud de copia de seguridad manual aceptada" if get_ui_language() == "es" else "Manual backup request accepted", task_id=run_id, details={"queue_task_id": task_id, "backup_run_id": run_id})
         backup_cancel_flag.clear()
         backup_status = {
@@ -1121,8 +1124,10 @@ def _run_queued_scan(payload, cancel_event):
     library = payload.get("library", "photos")
     cancel_scan_flag.clear()
     backup_cancel_flag.clear()
+    task_id = payload.get("_task_id")
     worker = threading.Thread(target=scan_photos, kwargs={
         "library": library, "selected_paths": payload.get("selected_paths"),
+        "task_id": task_id,
         "excluded_paths": payload.get("excluded_paths"),
     }, daemon=True)
     worker.start()
@@ -1160,6 +1165,7 @@ def _run_queued_verification(payload, cancel_event):
             DB_PATH, get_config,
             selected_paths=payload.get("selected_paths"),
             excluded_paths=payload.get("excluded_paths"),
+            task_id=payload.get("_task_id"),
         )
         return {
             "verified": verification_status.get("verified", 0),
@@ -1228,6 +1234,12 @@ def _run_queued_catalog_operation(payload, cancel_event):
     task_id = payload.get("_task_id")
     def report_progress(update):
         if task_id:
+            current_file = update.get("current_file")
+            if current_file:
+                task_manager.record_file_result(
+                    task_id, str(current_file), "processed",
+                    detail=str(update.get("step") or update.get("message") or ""),
+                )
             task_manager.update_progress(
                 task_id,
                 progress=update.get("progress", update.get("percent")),
