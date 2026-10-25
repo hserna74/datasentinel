@@ -16,6 +16,11 @@
     <th>{% if ui_language == 'en' %}Task{% else %}Tarea{% endif %}</th><th>{% if ui_language == 'en' %}Library{% else %}Biblioteca{% endif %}</th><th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th><th>{% if ui_language == 'en' %}Result / details{% else %}Resultado / detalle{% endif %}</th><th>{% if ui_language == 'en' %}Finished{% else %}Finalizada{% endif %}</th>
   </tr></thead><tbody id="task-history"><tr><td colspan="5">—</td></tr></tbody></table></div>
 </div>
+<dialog id="task-detail-dialog" style="width:min(1100px,95vw);max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text);padding:20px;">
+  <div class="status-header"><h2 id="task-detail-title">{% if ui_language == 'en' %}Task details{% else %}Detalle de tarea{% endif %}</h2><button type="button" id="close-task-detail">{% if ui_language == 'en' %}Close{% else %}Cerrar{% endif %}</button></div>
+  <p id="task-detail-summary" class="muted"></p>
+  <div id="task-detail-content" style="overflow-x:auto;"></div>
+</dialog>
 {% endblock %}
 {% block scripts %}
 <script>
@@ -56,13 +61,47 @@ function renderTaskRows(target, tasks, active) {
       const action=taskCell(tr,'');
       if(t.status==='pending'||t.status==='running'){const btn=document.createElement('button');btn.type='button';btn.className='btn-warning';btn.textContent=TASK_EN?'Cancel':'Cancelar';btn.onclick=()=>cancelTask(t.id);action.appendChild(btn);if(t.cancel_requested){btn.disabled=true;btn.textContent=TASK_EN?'Cancelling…':'Cancelación solicitada';}}
     } else {
-      taskCell(tr,t.error || t.message || JSON.stringify(t.result||{}));
+      const resultCell=taskCell(tr,t.error || t.message || JSON.stringify(t.result||{}));
+      const detailButton=document.createElement('button');detailButton.type='button';detailButton.style.marginTop='6px';
+      detailButton.textContent=TASK_EN?'File details':'Detalle por fichero';
+      detailButton.onclick=()=>showTaskDetail(t.id);resultCell.appendChild(document.createElement('br'));resultCell.appendChild(detailButton);
       const finishedCell=taskCell(tr,taskDate(t.finished_at)); if(t.finished_at) finishedCell.dataset.sortValue=t.finished_at;
     }
     body.appendChild(tr);
   });
   if(window.refreshTableTools)window.refreshTableTools(body);
 }
+async function showTaskDetail(taskId){
+  const dialog=document.getElementById('task-detail-dialog');
+  const host=document.getElementById('task-detail-content');
+  const summary=document.getElementById('task-detail-summary');
+  const title=document.getElementById('task-detail-title');
+  host.replaceChildren();title.textContent=TASK_EN?'Task details':'Detalle de tarea';
+  summary.textContent=TASK_EN?'Loading execution and file history…':'Cargando historial de ejecución y ficheros…';
+  if(!dialog.open)dialog.showModal();
+  try{
+    const response=await fetch('/api/tasks/'+encodeURIComponent(taskId)+'/detail',{cache:'no-store'});
+    const data=await response.json();if(!response.ok)throw new Error(data.message||'HTTP '+response.status);
+    const task=data.task||{};
+    title.textContent=task.title||task.task_type||taskId;
+    summary.textContent=[TASK_EN?'Status: ':'Estado: ',TASK_LABELS[task.status]||task.status,' · ',TASK_EN?'Started: ':'Inicio: ',taskDate(task.started_at),' · ',TASK_EN?'Finished: ':'Fin: ',taskDate(task.finished_at),' · ',TASK_EN?'Scope: ':'Alcance: ',task.catalog_name||task.payload?.library||'—'].join('');
+    const addTable=(heading,rows,columns)=>{
+      const h=document.createElement('h3');h.textContent=heading;host.appendChild(h);
+      if(!rows||!rows.length){const p=document.createElement('p');p.className='muted';p.textContent=TASK_EN?'No file-level records for this section.':'No hay registros por fichero en esta sección.';host.appendChild(p);return;}
+      const table=document.createElement('table');table.style.width='100%';const thead=document.createElement('thead'),hr=document.createElement('tr');
+      columns.forEach(([key,label])=>{const th=document.createElement('th');th.textContent=label;hr.appendChild(th);});thead.appendChild(hr);table.appendChild(thead);
+      const tbody=document.createElement('tbody');rows.forEach(item=>{const tr=document.createElement('tr');columns.forEach(([key,label])=>{const td=document.createElement('td');const value=item[key];td.textContent=value==null?'—':String(value);td.style.overflowWrap='anywhere';tr.appendChild(td);});tbody.appendChild(tr);});table.appendChild(tbody);host.appendChild(table);
+    };
+    (data.executions||[]).forEach((run,index)=>{
+      if(run.summary){const p=document.createElement('p');p.textContent=(run.type||'execution')+' #'+run.id+' · '+Object.entries(run.summary).map(([k,v])=>k+': '+(v==null?'—':v)).join(' · ');host.appendChild(p);}
+      if(run.type==='scan')addTable((TASK_EN?'Integrity scan files #':'Ficheros del escaneo #')+run.id,run.files,[['filepath',TASK_EN?'File':'Fichero'],['status',TASK_EN?'Result':'Resultado'],['error',TASK_EN?'Detail':'Detalle'],['last_checked',TASK_EN?'Checked at':'Comprobado']]);
+      else if(run.type==='backup_verification')addTable((TASK_EN?'Backup verification files #':'Ficheros de verificación #')+run.id,run.files,[['filepath',TASK_EN?'Source file':'Fichero origen'],['backup_path',TASK_EN?'Backup path':'Ruta de copia'],['status',TASK_EN?'Result':'Resultado'],['detail',TASK_EN?'Detail':'Detalle']]);
+    });
+    addTable(TASK_EN?'Task file results':'Resultados por fichero de la tarea',data.files,[['filepath',TASK_EN?'File':'Fichero'],['catalog_name',TASK_EN?'Catalog':'Catálogo'],['status',TASK_EN?'Result':'Resultado'],['detail',TASK_EN?'Detail':'Detalle'],['updated_at',TASK_EN?'Updated':'Actualizado']]);
+    if(!(data.executions||[]).length&&!((data.files||[]).length)){const p=document.createElement('p');p.textContent=TASK_EN?'No linked file-level history is available for this task type yet.':'Todavía no hay historial por fichero vinculado para este tipo de tarea.';host.appendChild(p);}
+  }catch(error){summary.textContent=(TASK_EN?'Could not load task details: ':'No se pudo cargar el detalle: ')+error.message;}
+}
+document.getElementById('close-task-detail').addEventListener('click',()=>document.getElementById('task-detail-dialog').close());
 let taskRefreshInFlight = false;
 async function refreshTasks(){
   if(taskRefreshInFlight)return;
