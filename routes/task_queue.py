@@ -37,7 +37,8 @@ def register_task_queue_routes(app, core):
         # Some catalogue operations return structured per-file issues in result_json.
         # Surface those in the same task detail without writing a second history.
         result = task.get("result") or {}
-        for issue in result.get("issues", []) if isinstance(result, dict) else []:
+        result_issues = result.get("issues", []) if isinstance(result, dict) else []
+        for issue in result_issues:
             if not isinstance(issue, dict):
                 continue
             filepath = issue.get("filepath") or issue.get("path")
