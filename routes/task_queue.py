@@ -34,6 +34,22 @@ def register_task_queue_routes(app, core):
             "files": manager.list_file_results(task_id),
             "executions": [],
         }
+        # Some catalogue operations return structured per-file issues in result_json.
+        # Surface those in the same task detail without writing a second history.
+        result = task.get("result") or {}
+        for issue in result.get("issues", []) if isinstance(result, dict) else []:
+            if not isinstance(issue, dict):
+                continue
+            filepath = issue.get("filepath") or issue.get("path")
+            if not filepath:
+                continue
+            detail["files"].append({
+                "filepath": str(filepath),
+                "catalog_name": issue.get("catalog") or issue.get("catalog_name") or "",
+                "status": issue.get("status") or ("ERROR" if issue.get("error") else "ISSUE"),
+                "detail": issue.get("detail") or issue.get("error") or "",
+                "updated_at": task.get("finished_at") or task.get("started_at"),
+            })
         refs = manager.list_execution_refs(task_id)
         with core.connect_db(core.DB_PATH) as conn:
             for ref in refs:
