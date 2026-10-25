@@ -79,7 +79,7 @@
         const cb=document.createElement('input');cb.type='checkbox';const icon=document.createElement('span');icon.textContent=node.type==='directory'?'📁':'📄';
         const name=document.createElement('span');name.textContent=node.name;name.style.cssText='overflow-wrap:anywhere;min-width:0;';
         row.append(expander,cb,icon,name);target.appendChild(row);
-        const item={node,cb,row,childrenHost:null,expanded:false,touched:false};checks.set(node.path,item);
+        const item={node,cb,row,childrenHost:null,expanded:false,touched:false};for(const [ancestorPath,ancestor] of checks){if(node.path.startsWith(ancestorPath+'/')&&ancestor.node.type==='directory'&&ancestor.cb.checked)cb.checked=true;}checks.set(node.path,item);
         if(node.type==='directory'){
           const childrenHost=document.createElement('div');childrenHost.style.display='none';target.appendChild(childrenHost);item.childrenHost=childrenHost;
           expander.addEventListener('click',async()=>{if(!item.expanded){try{await loadChildren(node.path,childrenHost,depth+1);item.expanded=true;childrenHost.style.display='';expander.textContent='▾';}catch(error){message.textContent=error.message;}}else{item.expanded=false;childrenHost.style.display='none';expander.textContent='▸';}});
