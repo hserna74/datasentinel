@@ -427,7 +427,7 @@
       dialog.close();
       const host = document.getElementById('catalog-operation-message');
       if (host) host.textContent = en ? 'Operation added to the task queue.' : 'Operación añadida a la cola de tareas.';
-      operation = null; list.replaceChildren(); message.textContent = '';
+      operation = null; list.replaceChildren(); tree.replaceChildren(); selectedByCatalog.clear(); excludedByCatalog.clear(); message.textContent = '';
       if (document.body.dataset.page === 'tasks' && typeof refreshTasks === 'function') refreshTasks();
     } catch (error) { message.textContent = error.message; }
     finally { confirm.disabled = false; }
