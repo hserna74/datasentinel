@@ -1062,6 +1062,56 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             db_path, progress_callback=progress_callback, cancel_event=cancel_event,
             relation_ids=selected_ids, selected_paths=selected_paths, excluded_paths=excluded_paths,
         )
+    # Duplicate discovery is deliberately database-only: selection comes from the
+    # catalog tree and cached CRC32 values are grouped without walking or opening NAS files.
+    if operation == "duplicates":
+        result = {"operation": operation, "catalogs": [r["name"] for r in relations],
+                  "processed": 0, "errors": 0, "issues": [], "groups": [],
+                  "method": "database_crc32_size", "preview_policy": "images_only"}
+        grouped = defaultdict(list)
+        with connect_db(db_path) as conn:
+            try:
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_status_crc32_size ON photos(status, crc32, size)")
+            except Exception:
+                # Index creation is an optimization; the query remains correct without it.
+                pass
+            for relation in relations:
+                if cancel_event and cancel_event.is_set():
+                    result["cancelled"] = True
+                    return result
+                root = os.path.normpath(relation["source_path"])
+                selected_entries = selected_paths.get(str(relation["id"]), selected_paths.get(relation["id"], []))
+                excluded_entries = excluded_paths.get(str(relation["id"]), excluded_paths.get(relation["id"], []))
+                if not selected_entries:
+                    continue
+                rows = conn.execute(
+                    "SELECT filepath, size, crc32 FROM photos "
+                    "WHERE status = 'OK' AND crc32 IS NOT NULL AND TRIM(crc32) != '' "
+                    "AND filepath LIKE ? ORDER BY filepath",
+                    (root.rstrip(os.sep) + os.sep + "%",),
+                ).fetchall()
+                for filepath, size, crc in rows:
+                    try:
+                        relative = os.path.relpath(filepath, root).replace(os.sep, "/")
+                    except ValueError:
+                        continue
+                    if relative == ".." or relative.startswith("../"):
+                        continue
+                    if not _path_is_selected(relative, selected_entries, excluded_entries):
+                        continue
+                    grouped[(str(crc).strip().upper(), int(size or 0))].append({
+                        "catalog": relation["name"], "path": filepath,
+                    })
+                    result["processed"] += 1
+        result["groups"] = [
+            {"crc32": crc, "size": size, "files": sorted(files, key=lambda item: item["path"])}
+            for (crc, size), files in grouped.items() if len(files) > 1
+        ]
+        result["groups"].sort(key=lambda group: (-len(group["files"]), -group["size"], group["crc32"]))
+        result["duplicate_files"] = sum(len(group["files"]) - 1 for group in result["groups"])
+        result["group_count"] = len(result["groups"])
+        result["issue_count"] = 0
+        return result
     result = {"operation": operation, "catalogs": [r["name"] for r in relations],
               "processed": 0, "errors": 0, "issues": [], "groups": []}
     grouped = defaultdict(list)
