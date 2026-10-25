@@ -206,7 +206,7 @@ def get_config(key):
     conn.close()
     return row[0] if row else ""
 
-def scan_photos(library="photos", selected_paths=None, excluded_paths=None):
+def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task_id=None):
     global current_status, backup_status
     library = library if library in ("photos", "videos", "all") else "photos"
     if current_status["is_running"] or backup_status.get("is_running"):
@@ -225,6 +225,8 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None):
     c.execute("INSERT INTO scans (start_time, total_scanned, corrupt_count, missing_count, status) VALUES (?, 0, 0, 0, 'EN_PROCESO')", (start_time,))
     scan_id = c.lastrowid
     conn.commit()
+    if task_id and "task_manager" in globals():
+        task_manager.link_execution(task_id, "scan", scan_id)
     emit_event(DB_PATH, "INFO", "scanner", "Escaneo iniciado" if get_ui_language() == "es" else "Scan started", task_id=scan_id, details={"started_at": start_time.isoformat()})
 
     current_status = {
@@ -821,6 +823,25 @@ def update_backup_progress_global(progress):
     global backup_status
     previous = backup_status.copy()
     backup_status = progress.copy()
+    queue_task_id = previous.get("task_id")
+    if queue_task_id:
+        backup_status["task_id"] = queue_task_id
+    processed_now = int(progress.get("processed", 0) or 0)
+    processed_before = int(previous.get("processed", 0) or 0)
+    if queue_task_id and processed_now > processed_before and progress.get("current_file"):
+        if int(progress.get("errors", 0) or 0) > int(previous.get("errors", 0) or 0):
+            file_status = "ERROR"
+        elif int(progress.get("copied", 0) or 0) > int(previous.get("copied", 0) or 0):
+            file_status = "COPIED"
+        elif int(progress.get("skipped", 0) or 0) > int(previous.get("skipped", 0) or 0):
+            file_status = "SKIPPED"
+        else:
+            file_status = "PROCESSED"
+        task_manager.record_file_result(
+            queue_task_id, str(progress.get("current_path") or progress.get("current_file")),
+            file_status, catalog_name=str(progress.get("current_relation") or ""),
+            detail=str(progress.get("step") or ""),
+        )
     if progress.get("errors", 0) > previous.get("errors", 0):
         logger.warning("Error durante backup manual: %s", progress.get("current_file") or progress.get("step"))
     if progress.get("step") != previous.get("step"):
@@ -849,11 +870,12 @@ def run_manual_backup(task_id, selected_paths=None, excluded_paths=None):
         run_id = cursor.lastrowid
         conn.commit()
         conn.close()
+        task_manager.link_execution(task_id, "backup", run_id)
         emit_event(DB_PATH, "INFO", "backup", "Solicitud de copia de seguridad manual aceptada" if get_ui_language() == "es" else "Manual backup request accepted", task_id=run_id, details={"queue_task_id": task_id, "backup_run_id": run_id})
         backup_cancel_flag.clear()
         backup_status = {
             "is_running": True, "step": "Preparando copia de seguridad",
-            "current_file": "", "processed": 0, "total": 0,
+            "task_id": task_id, "current_file": "", "processed": 0, "total": 0,
             "copied": 0, "skipped": 0, "errors": 0, "percent": 0
         }
     backup_result = None
@@ -910,6 +932,7 @@ def run_manual_backup(task_id, selected_paths=None, excluded_paths=None):
                 run_id, state, copied, skipped, errors, conflicts, step, get_ui_language()
             )
             send_email_notification(subject, body, has_issues=has_issues)
+        backup_status.pop("task_id", None)
 
 
 @app.route('/api/status')
@@ -1121,8 +1144,10 @@ def _run_queued_scan(payload, cancel_event):
     library = payload.get("library", "photos")
     cancel_scan_flag.clear()
     backup_cancel_flag.clear()
+    task_id = payload.get("_task_id")
     worker = threading.Thread(target=scan_photos, kwargs={
         "library": library, "selected_paths": payload.get("selected_paths"),
+        "task_id": task_id,
         "excluded_paths": payload.get("excluded_paths"),
     }, daemon=True)
     worker.start()
@@ -1156,10 +1181,16 @@ def _run_queued_verification(payload, cancel_event):
     monitor = threading.Thread(target=monitor_cancel, daemon=True)
     monitor.start()
     try:
+        task_id = payload.get("_task_id")
         run_backup_verification(
             DB_PATH, get_config,
+            progress_callback=lambda status: task_manager.update_progress(
+                task_id, progress=status.get("percent"),
+                message=status.get("step") or "Verificando copias",
+            ) if task_id else None,
             selected_paths=payload.get("selected_paths"),
             excluded_paths=payload.get("excluded_paths"),
+            task_id=task_id, task_manager=task_manager,
         )
         return {
             "verified": verification_status.get("verified", 0),
@@ -1228,6 +1259,13 @@ def _run_queued_catalog_operation(payload, cancel_event):
     task_id = payload.get("_task_id")
     def report_progress(update):
         if task_id:
+            current_file = update.get("current_file")
+            if current_file:
+                task_manager.record_file_result(
+                    task_id, str(current_file), "PROCESSED",
+                    catalog_name=str(update.get("current_relation") or ""),
+                    detail=str(update.get("step") or update.get("message") or ""),
+                )
             task_manager.update_progress(
                 task_id,
                 progress=update.get("progress", update.get("percent")),
