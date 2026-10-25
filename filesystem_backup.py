@@ -381,6 +381,7 @@ def _run_configured_filesystem_backups_impl(
     _metrics["files_discovered"] = total
     backup_cache_ttl = backup_cache_ttl_seconds()
     current_relation = ""
+    current_path = ""
     def _calculate_crc32(path):
         _metrics["crc_calculations"] += 1
         try:
@@ -391,6 +392,7 @@ def _run_configured_filesystem_backups_impl(
 
     def report(running, step, current_file=""):
         state = {"is_running": running, "step": step, "current_file": current_file,
+                 "current_path": current_path,
                  "processed": totals["processed"], "total": total, "copied": totals["copied"],
                  "skipped": totals["skipped"], "errors": totals["errors"], "invalid": totals["invalid"],
                  "unvalidated": totals["unvalidated"],
@@ -404,6 +406,7 @@ def _run_configured_filesystem_backups_impl(
     for relation, src_path, dest_path in all_files:
         stats = relation_stats[relation["id"]]
         current_relation = relation["name"]
+        current_path = src_path
         if cancel_event is not None and cancel_event.is_set():
             report(False, "Backup cancelado por el usuario", os.path.basename(src_path))
             # Preserve a compact audit trail even when cancellation interrupts the
