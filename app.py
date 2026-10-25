@@ -22,6 +22,7 @@ from database import connect_db, configure_database
 from operation_manifest import cache_is_valid, mark_file_state
 from build_info import get_build_info
 
+
 configure_logging()
 logger = logging.getLogger(__name__)
 
