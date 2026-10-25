@@ -26,40 +26,62 @@
   document.querySelectorAll('[data-catalog-operation]').forEach(button => {
     button.addEventListener('click', () => openSelection(button.dataset.catalogOperation, button));
   });
+  const tree = document.getElementById('catalog-selection-tree');
+  const selectedByCatalog = new Map(), excludedByCatalog = new Map();
   async function openSelection(nextOperation, button) {
-    operation = nextOperation;
-    list.replaceChildren();
+    operation = nextOperation; list.replaceChildren(); tree.replaceChildren();
+    selectedByCatalog.clear(); excludedByCatalog.clear();
     message.textContent = en ? 'Loading compatible catalogs…' : 'Cargando catálogos compatibles…';
-    title.textContent = en ? 'Select catalogs' : 'Seleccionar catálogos';
-    help.textContent = (en ? 'Choose one or more catalogs for: ' : 'Elige uno o varios catálogos para: ') + (labels[operation] || operation) + '.';
-    confirm.disabled = true;
-    button.disabled = true;
+    title.textContent = en ? 'Select catalogs and files' : 'Seleccionar catálogos y ficheros';
+    help.textContent = (en ? 'Choose catalogs and select files/folders for: ' : 'Elige catálogos y marca ficheros/carpetas para: ') + (labels[operation] || operation) + '.';
+    confirm.disabled = true; button.disabled = true;
     try {
       const response = await fetch('/api/catalog-operations/catalogs?operation=' + encodeURIComponent(operation), {cache:'no-store'});
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || (en ? 'Could not load catalogs.' : 'No se pudieron cargar los catálogos.'));
-      if (!(data.catalogs || []).length) {
-        message.textContent = en ? 'No compatible active catalogs are available.' : 'No hay catálogos activos compatibles con esta operación.';
-      } else {
-        for (const catalog of data.catalogs) {
-          const label = document.createElement('label');
-          label.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);border-radius:8px;cursor:pointer';
-          const checkbox = document.createElement('input');
-          checkbox.type = 'checkbox'; checkbox.value = String(catalog.id);
-          checkbox.addEventListener('change', () => {
-            confirm.disabled = list.querySelectorAll('input:checked').length === 0;
-          });
-          const name = document.createElement('span'); name.textContent = catalog.name;
-          label.append(checkbox, name); list.appendChild(label);
-        }
-        message.textContent = '';
+      const data = await response.json(); if (!response.ok) throw new Error(data.message || 'No se pudieron cargar los catálogos.');
+      for (const catalog of data.catalogs || []) {
+        const row = document.createElement('label'); row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--line);border-radius:8px;';
+        const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = String(catalog.id);
+        const name = document.createElement('span'); name.textContent = catalog.name; row.append(checkbox,name); list.appendChild(row);
+        checkbox.addEventListener('change', async () => {
+          const id = String(catalog.id);
+          if (!checkbox.checked) { selectedByCatalog.delete(id); excludedByCatalog.delete(id); const panel=tree.querySelector('[data-tree-catalog="' + id + '"]'); if(panel) panel.remove(); updateConfirm(); return; }
+          checkbox.disabled = true;
+          try {
+            const res = await fetch('/api/catalog-operations/tree?operation=' + encodeURIComponent(operation) + '&catalog_id=' + encodeURIComponent(id), {cache:'no-store'});
+            const body = await res.json(); if (!res.ok) throw new Error(body.message || 'No se pudieron cargar los ficheros.');
+            selectedByCatalog.set(id, []); excludedByCatalog.set(id, []); renderTree(catalog, body.nodes || []); message.textContent = '';
+          } catch (error) { checkbox.checked = false; message.textContent = error.message; }
+          finally { checkbox.disabled = false; updateConfirm(); }
+        });
       }
       dialog.showModal();
-    } catch (error) {
-      const host = document.getElementById('catalog-operation-message');
-      if (host) host.textContent = error.message;
-      else alert(error.message);
-    } finally { button.disabled = false; }
+      message.textContent = en ? 'Select at least one file/folder per catalog.' : 'Selecciona al menos un fichero o carpeta por catálogo.';
+    } catch (error) { const host=document.getElementById('catalog-operation-message'); if(host)host.textContent=error.message; else alert(error.message); }
+    finally { button.disabled = false; }
+  }
+  function renderTree(catalog, nodes) {
+    const id=String(catalog.id), panel=document.createElement('section'); panel.dataset.treeCatalog=id;
+    panel.style.cssText='border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0;';
+    const heading=document.createElement('strong'); heading.textContent=catalog.name; panel.appendChild(heading);
+    const search=document.createElement('input'); search.type='search'; search.placeholder=en?'Filter files/folders…':'Filtrar ficheros/carpetas…'; search.style.cssText='width:100%;margin:8px 0;padding:8px;'; panel.appendChild(search);
+    const host=document.createElement('div'); host.style.cssText='display:grid;gap:3px;'; panel.appendChild(host);
+    const rows=[];
+    for(const node of [...nodes].sort((a,b)=>a.path.localeCompare(b.path,undefined,{sensitivity:'base'}))){
+      const row=document.createElement('label'); row.style.cssText='display:flex;align-items:center;gap:8px;overflow-wrap:anywhere;margin-left:'+Math.min(node.path.split('/').length-1,12)*14+'px;'; row.dataset.search=node.path.toLowerCase();
+      const cb=document.createElement('input'); cb.type='checkbox'; const icon=document.createElement('span'); icon.textContent=node.type==='directory'?'📁':'📄'; const name=document.createElement('span'); name.textContent=node.name;
+      row.append(cb,icon,name); host.appendChild(row); rows.push({row,cb,node});
+      cb.addEventListener('change',()=>{
+        if(node.type==='directory') for(const item of rows) if(item.node.path.startsWith(node.path+'/')) item.cb.checked=cb.checked;
+        const selected=[],excluded=[]; for(const item of rows)(item.cb.checked?selected:excluded).push({path:item.node.path,type:item.node.type});
+        selectedByCatalog.set(id,selected); excludedByCatalog.set(id,excluded); updateConfirm();
+      });
+    }
+    search.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();for(const item of rows)item.row.style.display=!q||item.row.dataset.search.includes(q)?'':'none';});
+    tree.appendChild(panel);
+  }
+  function updateConfirm(){
+    const chosen=[...list.querySelectorAll('input:checked')];
+    confirm.disabled=!chosen.length||chosen.some(input=>!(selectedByCatalog.get(input.value)||[]).some(entry=>!(excludedByCatalog.get(input.value)||[]).some(ex=>ex.path===entry.path&&ex.type===entry.type)));
   }
   // The backup page uses the same persistent task queue as the task-list page.
   const backupUi = document.getElementById('backup-progress-fill') ? {
@@ -385,15 +407,17 @@
     setInterval(refreshIntegrityStatus, 1500);
   }
 
-  cancel.addEventListener('click', () => { dialog.close(); operation = null; list.replaceChildren(); message.textContent = ''; });
+  cancel.addEventListener('click', () => { dialog.close(); operation = null; list.replaceChildren(); tree.replaceChildren(); selectedByCatalog.clear(); excludedByCatalog.clear(); message.textContent = ''; });
   confirm.addEventListener('click', async () => {
     const ids = [...list.querySelectorAll('input:checked')].map(input => Number(input.value));
     if (!ids.length) { message.textContent = en ? 'Select at least one catalog.' : 'Selecciona al menos un catálogo.'; return; }
+    const selectedPaths={},excludedPaths={};
+    for(const id of ids){selectedPaths[String(id)]=selectedByCatalog.get(String(id))||[];excludedPaths[String(id)]=excludedByCatalog.get(String(id))||[];if(!selectedPaths[String(id)].length){message.textContent=en?'Select files/folders in every catalog.':'Marca ficheros o carpetas en cada catálogo.';return;}}
     confirm.disabled = true;
     message.textContent = en ? 'Adding task to queue…' : 'Añadiendo tarea a la cola…';
     try {
       const submittedOperation = operation;
-      const response = await fetch('/api/catalog-operations/enqueue', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:submittedOperation,catalog_ids:ids})});
+      const response = await fetch('/api/catalog-operations/enqueue', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:submittedOperation,catalog_ids:ids,selected_paths:selectedPaths,excluded_paths:excludedPaths})});
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || (en ? 'Could not queue operation.' : 'No se pudo encolar la operación.'));
       if (submittedOperation === 'integrity') {
