@@ -47,7 +47,7 @@
           if (!checkbox.checked) { selectedByCatalog.delete(id); excludedByCatalog.delete(id); const panel=tree.querySelector('[data-tree-catalog="' + id + '"]'); if(panel) panel.remove(); updateConfirm(); return; }
           checkbox.disabled = true;
           try {
-            const res = await fetch('/api/catalog-operations/tree?operation=' + encodeURIComponent(operation) + '&catalog_id=' + encodeURIComponent(id), {cache:'no-store'});
+            const res = await fetch('/api/catalog-operations/tree?operation=' + encodeURIComponent(operation) + '&catalog_id=' + encodeURIComponent(id) + '&parent_path=', {cache:'no-store'});
             const body = await res.json(); if (!res.ok) throw new Error(body.message || 'No se pudieron cargar los ficheros.');
             selectedByCatalog.set(id, []); excludedByCatalog.set(id, []); renderTree(catalog, body.nodes || []); message.textContent = '';
           } catch (error) { checkbox.checked = false; message.textContent = error.message; }
@@ -65,18 +65,30 @@
     const heading=document.createElement('strong'); heading.textContent=catalog.name; panel.appendChild(heading);
     const search=document.createElement('input'); search.type='search'; search.placeholder=en?'Filter files/folders…':'Filtrar ficheros/carpetas…'; search.style.cssText='width:100%;margin:8px 0;padding:8px;'; panel.appendChild(search);
     const host=document.createElement('div'); host.style.cssText='display:grid;gap:3px;'; panel.appendChild(host);
-    const rows=[];
-    for(const node of [...nodes].sort((a,b)=>a.path.localeCompare(b.path,undefined,{sensitivity:'base'}))){
-      const row=document.createElement('label'); row.style.cssText='display:flex;align-items:center;gap:8px;overflow-wrap:anywhere;margin-left:'+Math.min(node.path.split('/').length-1,12)*14+'px;'; row.dataset.search=node.path.toLowerCase();
-      const cb=document.createElement('input'); cb.type='checkbox'; const icon=document.createElement('span'); icon.textContent=node.type==='directory'?'📁':'📄'; const name=document.createElement('span'); name.textContent=node.name;
-      row.append(cb,icon,name); host.appendChild(row); rows.push({row,cb,node});
-      cb.addEventListener('change',()=>{
-        if(node.type==='directory') for(const item of rows) if(item.node.path.startsWith(node.path+'/')) item.cb.checked=cb.checked;
-        const selected=[],excluded=[]; for(const item of rows)(item.cb.checked?selected:excluded).push({path:item.node.path,type:item.node.type});
-        selectedByCatalog.set(id,selected); excludedByCatalog.set(id,excluded); updateConfirm();
-      });
+    const loaded=new Set(), checks=new Map();
+    function recordSelection(){const selected=[],excluded=[];for(const [path,item] of checks){if(item.cb.checked)selected.push({path,type:item.node.type});else if(item.touched)excluded.push({path,type:item.node.type});}selectedByCatalog.set(id,selected);excludedByCatalog.set(id,excluded);updateConfirm();}
+    async function loadChildren(parentPath,target,depth){
+      if(loaded.has(parentPath))return; loaded.add(parentPath);
+      const url='/api/catalog-operations/tree?operation='+encodeURIComponent(operation)+'&catalog_id='+encodeURIComponent(id)+'&parent_path='+encodeURIComponent(parentPath);
+      const response=await fetch(url,{cache:'no-store'}),data=await response.json();
+      if(!response.ok){loaded.delete(parentPath);throw new Error(data.message||'No se pudieron cargar los ficheros.');}
+      const children=[...(data.nodes||[])].sort((a,b)=>a.type===b.type?a.name.localeCompare(b.name,undefined,{sensitivity:'base'}):(a.type==='directory'?-1:1));
+      for(const node of children){
+        const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:7px;min-width:0;padding:2px 0;margin-left:'+Math.min(depth,12)*14+'px;';
+        const expander=document.createElement('button');expander.type='button';expander.textContent=node.type==='directory'?'▸':'';expander.setAttribute('aria-label',en?'Expand folder':'Desplegar carpeta');expander.style.cssText='width:22px;padding:0;border:0;background:transparent;flex:none;';
+        const cb=document.createElement('input');cb.type='checkbox';const icon=document.createElement('span');icon.textContent=node.type==='directory'?'📁':'📄';
+        const name=document.createElement('span');name.textContent=node.name;name.style.cssText='overflow-wrap:anywhere;min-width:0;';
+        row.append(expander,cb,icon,name);target.appendChild(row);
+        const item={node,cb,row,childrenHost:null,expanded:false,touched:false};checks.set(node.path,item);
+        if(node.type==='directory'){
+          const childrenHost=document.createElement('div');childrenHost.style.display='none';target.appendChild(childrenHost);item.childrenHost=childrenHost;
+          expander.addEventListener('click',async()=>{if(!item.expanded){try{await loadChildren(node.path,childrenHost,depth+1);item.expanded=true;childrenHost.style.display='';expander.textContent='▾';}catch(error){message.textContent=error.message;}}else{item.expanded=false;childrenHost.style.display='none';expander.textContent='▸';}});
+        }else{expander.disabled=true;expander.style.visibility='hidden';}
+        cb.addEventListener('change',()=>{item.touched=true;for(const [path,descendant] of checks)if(path.startsWith(node.path+'/')){descendant.cb.checked=cb.checked;descendant.touched=true;}recordSelection();});
+      }
     }
-    search.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();for(const item of rows)item.row.style.display=!q||item.row.dataset.search.includes(q)?'':'none';});
+    search.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();for(const item of checks.values()){item.row.style.display=!q||item.node.path.toLowerCase().includes(q)?'':'none';if(item.childrenHost&&q)item.childrenHost.style.display='';}});
+    loadChildren('',host,0).catch(error=>{message.textContent=error.message;});
     tree.appendChild(panel);
   }
   function updateConfirm(){
