@@ -473,7 +473,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None):
             (scan_id, filepath, status, error, last_checked)
         SELECT ?, filepath, status, error, CURRENT_TIMESTAMP
         FROM photos
-        WHERE last_scan_id = ? AND status IN ('CORRUPT', 'MISSING')
+        WHERE last_scan_id = ?
     """, (scan_id, scan_id))
 
     if cancel_scan_flag.is_set():
