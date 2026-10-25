@@ -95,7 +95,7 @@ async function showTaskDetail(taskId){
       const scopeBody=document.createElement('tbody');
       Object.entries(chosenPaths).forEach(([catalogId,entries])=>{
         const tr=document.createElement('tr'),included=Array.isArray(entries)?entries:[],excluded=task.payload?.excluded_paths?.[catalogId]||[];
-        [catalogId,included.map(item=>(item.type==='directory'?'📁 ':'📄 ')+item.path).join('\\n')||'—',excluded.map(item=>(item.type==='directory'?'📁 ':'📄 ')+item.path).join('\\n')||'—'].forEach(value=>{const td=document.createElement('td');td.textContent=value;td.style.whiteSpace='pre-wrap';td.style.overflowWrap='anywhere';tr.appendChild(td);});
+        [catalogId,included.map(item=>(item.type==='directory'?'📁 ':'📄 ')+item.path).join('\n')||'—',excluded.map(item=>(item.type==='directory'?'📁 ':'📄 ')+item.path).join('\n')||'—'].forEach(value=>{const td=document.createElement('td');td.textContent=value;td.style.whiteSpace='pre-wrap';td.style.overflowWrap='anywhere';tr.appendChild(td);});
         scopeBody.appendChild(tr);
       });
       scopeTable.appendChild(scopeBody);host.appendChild(scopeTable);
