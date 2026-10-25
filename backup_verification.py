@@ -50,7 +50,8 @@ def ensure_verification_tables(db_path):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backup_verification_issues_run ON backup_verification_issues(run_id)")
 
 
-def run_backup_verification(db_path, get_config_func, progress_callback=None):
+def run_backup_verification(db_path, get_config_func, progress_callback=None,
+                            selected_paths=None, excluded_paths=None):
     """Compare existing backup files to manifest CRCs without changing either file."""
     if not verification_lock.acquire(blocking=False):
         return {"result": "already_running"}
@@ -70,6 +71,33 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None):
             rows = conn.execute(
                 "SELECT filepath, backup_path, crc32, size FROM backup_manifest ORDER BY filepath"
             ).fetchall()
+            if selected_paths is not None:
+                from filesystem_backup import list_filesystem_backup_relations
+                relations = list_filesystem_backup_relations(db_path, enabled_only=True)
+                def is_selected_source(filepath):
+                    real_file = os.path.realpath(filepath)
+                    for relation in relations:
+                        relation_id = str(relation["id"])
+                        chosen = selected_paths.get(relation_id, selected_paths.get(relation["id"], []))
+                        excluded = (excluded_paths or {}).get(relation_id, (excluded_paths or {}).get(relation["id"], []))
+                        source = os.path.realpath(relation["source_path"])
+                        try:
+                            if os.path.commonpath([source, real_file]) != source:
+                                continue
+                        except ValueError:
+                            continue
+                        rel = os.path.relpath(real_file, source).replace(os.sep, "/")
+                        best_depth, state = -1, False
+                        for entries, selected_state in ((chosen, True), (excluded, False)):
+                            for entry in entries:
+                                base = str(entry.get("path", "")).strip("/")
+                                if base and (rel == base or (entry.get("type") == "directory" and rel.startswith(base + "/"))):
+                                    depth = base.count("/") + 1
+                                    if depth > best_depth or (depth == best_depth and not selected_state):
+                                        best_depth, state = depth, selected_state
+                        return state
+                    return False
+                rows = [row for row in rows if is_selected_source(row[0])]
             cursor = conn.execute(
                 "INSERT INTO backup_verification_runs (start_time, status, total_count, detail) VALUES (?, 'RUNNING', ?, '')",
                 (started, len(rows)),
