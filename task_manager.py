@@ -104,11 +104,11 @@ class TaskManager:
                 CREATE TABLE IF NOT EXISTS task_file_results (
                     task_id TEXT NOT NULL,
                     filepath TEXT NOT NULL,
-                    catalog_name TEXT,
+                    catalog_name TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL,
                     detail TEXT,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (task_id, filepath),
+                    PRIMARY KEY (task_id, catalog_name, filepath),
                     FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
                 )
             """)
@@ -318,12 +318,11 @@ class TaskManager:
             conn.execute("""
                 INSERT INTO task_file_results(task_id, filepath, catalog_name, status, detail, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(task_id, filepath) DO UPDATE SET
-                    catalog_name=COALESCE(excluded.catalog_name, task_file_results.catalog_name),
+                ON CONFLICT(task_id, catalog_name, filepath) DO UPDATE SET
                     status=excluded.status,
                     detail=excluded.detail,
                     updated_at=excluded.updated_at
-            """, (task_id, filepath, catalog_name, status, detail, utc_now()))
+            """, (task_id, filepath, catalog_name or "", status, detail, utc_now()))
 
     def list_file_results(self, task_id: str, *, limit: int = 5000) -> list[dict[str, Any]]:
         limit = max(1, min(int(limit), 10000))
