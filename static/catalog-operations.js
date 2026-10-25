@@ -38,8 +38,9 @@
     try {
       const response = await fetch('/api/catalog-operations/catalogs?operation=' + encodeURIComponent(operation), {cache:'no-store'});
       const data = await response.json(); if (!response.ok) throw new Error(data.message || 'No se pudieron cargar los catálogos.');
+      const root = document.createElement('div'); root.textContent = '/'; root.setAttribute('aria-label', en ? 'Root' : 'Raíz'); root.style.cssText = 'font-weight:700;padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px;'; list.appendChild(root);
       for (const catalog of data.catalogs || []) {
-        const row = document.createElement('label'); row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--line);border-radius:8px;';
+        const row = document.createElement('label'); row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:8px;margin-left:18px;border:1px solid var(--line);border-radius:8px;';
         const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = String(catalog.id);
         const name = document.createElement('span'); name.textContent = catalog.name; row.append(checkbox,name); list.appendChild(row);
         checkbox.addEventListener('change', async () => {
@@ -61,7 +62,7 @@
   }
   function renderTree(catalog, nodes) {
     const id=String(catalog.id), panel=document.createElement('section'); panel.dataset.treeCatalog=id;
-    panel.style.cssText='border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0;';
+    panel.style.cssText='border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0 6px 36px;';
     const heading=document.createElement('strong'); heading.textContent=catalog.name; panel.appendChild(heading);
     const search=document.createElement('input'); search.type='search'; search.placeholder=en?'Filter files/folders…':'Filtrar ficheros/carpetas…'; search.style.cssText='width:100%;margin:8px 0;padding:8px;'; panel.appendChild(search);
     const host=document.createElement('div'); host.style.cssText='display:grid;gap:3px;'; panel.appendChild(host);
