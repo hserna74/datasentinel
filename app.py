@@ -932,6 +932,7 @@ def run_manual_backup(task_id, selected_paths=None, excluded_paths=None):
                 run_id, state, copied, skipped, errors, conflicts, step, get_ui_language()
             )
             send_email_notification(subject, body, has_issues=has_issues)
+        backup_status.pop("task_id", None)
 
 
 @app.route('/api/status')
