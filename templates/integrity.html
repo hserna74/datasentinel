@@ -73,7 +73,17 @@
     </div>
     <div class="scan-controls">
       <span id="status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Idle{% else %}En reposo{% endif %}</span>
-      <button id="btn-scan" type="button" data-catalog-operation="integrity">{% if ui_language == 'en' %}Scan now{% else %}Escanear ahora{% endif %}</button>
+      <div class="crc-processing-control" style="display:flex;flex-direction:column;align-items:flex-start;gap:6px">
+        <button id="btn-scan" type="button" data-catalog-operation="integrity">{% if ui_language == 'en' %}Process CRC32{% else %}Procesar CRC32{% endif %}</button>
+        <label for="force-crc-recalculation" style="display:flex;align-items:center;gap:7px;font-size:.9em">
+          <input id="force-crc-recalculation" type="checkbox">
+          {% if ui_language == 'en' %}Update stored CRC32 reference{% else %}Actualizar referencia CRC32 guardada{% endif %}
+        </label>
+        <small style="display:block;max-width:520px;color:var(--muted)">
+          {% if ui_language == 'en' %}Every run recalculates the CRC32 from disk and compares it with the database. Unchecked: report changes and keep the previous reference. Checked: report changes and replace the reference with the current CRC32.{% else %}Cada ejecución calcula el CRC32 real del disco y lo compara con la base de datos. Sin marcar: registra los cambios y conserva la referencia anterior. Marcado: registra los cambios y sustituye la referencia por el CRC32 actual.{% endif %}
+        </small>
+        <small id="force-crc-warning" hidden style="max-width:520px;color:var(--warning,#9a6700)">{% if ui_language == 'en' %}The current CRC32 will become the new reference. Any difference detected in this run will still be reported as an incident.{% else %}El CRC32 actual pasará a ser la nueva referencia. Cualquier diferencia detectada durante esta ejecución seguirá registrada como incidencia.{% endif %}</small>
+      </div>
       <button id="btn-cancel" class="btn-cancel" onclick="window.location.href='/tasks'">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>
     </div>
   </div>

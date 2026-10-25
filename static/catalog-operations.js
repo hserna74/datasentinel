@@ -23,6 +23,13 @@
   const cancel = document.getElementById('cancel-catalog-selection');
   const help = document.getElementById('catalog-selection-help');
   const title = document.getElementById('catalog-selection-title');
+  const forceCrcCheckbox = document.getElementById('force-crc-recalculation');
+  const forceCrcWarning = document.getElementById('force-crc-warning');
+  if (forceCrcCheckbox && forceCrcWarning) {
+    forceCrcCheckbox.addEventListener('change', () => {
+      forceCrcWarning.hidden = !forceCrcCheckbox.checked;
+    });
+  }
   document.querySelectorAll('[data-catalog-operation]').forEach(button => {
     button.addEventListener('click', () => openSelection(button.dataset.catalogOperation, button));
   });
@@ -453,7 +460,8 @@
       const submittedOperation = operation;
       const endpoint = submittedOperation === 'integrity' ? '/api/scan/start' : '/api/catalog-operations/enqueue';
       const payload = submittedOperation === 'integrity'
-        ? {library:'all', selected_paths:selectedPaths, excluded_paths:excludedPaths}
+        ? {library:'all', selected_paths:selectedPaths, excluded_paths:excludedPaths,
+           force_crc_recalculation: Boolean(forceCrcCheckbox && forceCrcCheckbox.checked)}
         : {operation:submittedOperation,catalog_ids:ids,selected_paths:selectedPaths,excluded_paths:excludedPaths};
       const response = await fetch(endpoint, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       const data = await response.json();
