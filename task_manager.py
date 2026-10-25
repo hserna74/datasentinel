@@ -91,6 +91,29 @@ class TaskManager:
                 conn.execute("ALTER TABLE tasks ADD COLUMN idempotency_key TEXT")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at)")
             conn.execute("""
+                CREATE TABLE IF NOT EXISTS task_execution_refs (
+                    task_id TEXT NOT NULL,
+                    ref_type TEXT NOT NULL,
+                    ref_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (task_id, ref_type, ref_id),
+                    FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS task_file_results (
+                    task_id TEXT NOT NULL,
+                    filepath TEXT NOT NULL,
+                    catalog_name TEXT,
+                    status TEXT NOT NULL,
+                    detail TEXT,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (task_id, filepath),
+                    FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_task_file_results_task ON task_file_results(task_id, status)")
+            conn.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_active_idempotency
                 ON tasks(task_type, idempotency_key)
                 WHERE idempotency_key IS NOT NULL AND status IN ('pending', 'running')
@@ -275,6 +298,50 @@ class TaskManager:
             result["result"] = None
         result["cancel_requested"] = bool(result["cancel_requested"])
         return result
+
+    def link_execution(self, task_id: str, ref_type: str, ref_id: Any) -> None:
+        """Associate a task with a legacy operation-history record without duplicating it."""
+        if ref_type not in {"scan", "backup", "backup_verification"}:
+            raise ValueError("Tipo de referencia de ejecución no válido")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO task_execution_refs(task_id, ref_type, ref_id) VALUES (?, ?, ?)",
+                (task_id, ref_type, str(ref_id)),
+            )
+
+    def record_file_result(self, task_id: str, filepath: str, status: str,
+                           *, catalog_name: Optional[str] = None, detail: Optional[str] = None) -> None:
+        """Persist the latest per-file outcome for this task, independent of live file state."""
+        if not task_id or not filepath:
+            return
+        with self._connect() as conn:
+            conn.execute("""
+                INSERT INTO task_file_results(task_id, filepath, catalog_name, status, detail, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(task_id, filepath) DO UPDATE SET
+                    catalog_name=COALESCE(excluded.catalog_name, task_file_results.catalog_name),
+                    status=excluded.status,
+                    detail=excluded.detail,
+                    updated_at=excluded.updated_at
+            """, (task_id, filepath, catalog_name, status, detail, utc_now()))
+
+    def list_file_results(self, task_id: str, *, limit: int = 5000) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 10000))
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT filepath, catalog_name, status, detail, updated_at
+                FROM task_file_results WHERE task_id=?
+                ORDER BY filepath COLLATE NOCASE LIMIT ?
+            """, (task_id, limit)).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_execution_refs(self, task_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT ref_type, ref_id, created_at FROM task_execution_refs
+                WHERE task_id=? ORDER BY created_at, ref_type, ref_id
+            """, (task_id,)).fetchall()
+        return [dict(row) for row in rows]
 
     def _worker_loop(self) -> None:
         while True:
