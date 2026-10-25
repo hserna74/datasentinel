@@ -322,7 +322,21 @@
         list.style.cssText = 'margin:8px 0 0;padding-left:22px;overflow-wrap:anywhere;';
         for (const file of matchedFiles) {
           const item = document.createElement('li');
-          item.textContent = (file.catalog ? file.catalog + ' — ' : '') + (file.path || '');
+          item.style.cssText = 'margin:10px 0;overflow-wrap:anywhere;';
+          const filepath = file.path || '';
+          const ext = filepath.split('.').pop().toLowerCase();
+          const imageExtensions = new Set(['jpg','jpeg','png','gif','webp','bmp','tif','tiff','avif','heic','heif']);
+          if (imageExtensions.has(ext)) {
+            const preview = document.createElement('img');
+            preview.src = '/api/photo/preview?path=' + encodeURIComponent(filepath);
+            preview.alt = en ? 'Duplicate image preview' : 'Vista previa de imagen duplicada';
+            preview.loading = 'lazy';
+            preview.style.cssText = 'display:block;max-width:240px;max-height:160px;object-fit:contain;margin:6px 0;border-radius:6px;background:var(--surface);';
+            item.appendChild(preview);
+          }
+          const label = document.createElement('div');
+          label.textContent = (file.catalog ? file.catalog + ' — ' : '') + filepath;
+          item.appendChild(label);
           list.appendChild(item);
         }
         card.appendChild(list);
