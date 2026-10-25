@@ -1049,6 +1049,8 @@ def api_start_scan():
         if not isinstance(selected_paths, dict) or not isinstance(excluded_paths, dict):
             return jsonify({"result": "error", "message": "La selección de rutas no es válida."}), 400
         allowed_ids = {str(item["id"]) for item in roots}
+        if not selected_paths or any(str(key) not in allowed_ids for key in selected_paths):
+            return jsonify({"result": "error", "message": "Selecciona al menos un catálogo activo."}), 400
         def valid_path_map(mapping):
             cleaned = {}
             for key, entries in mapping.items():
@@ -1070,7 +1072,7 @@ def api_start_scan():
             excluded_paths = valid_path_map(excluded_paths)
         except ValueError as exc:
             return jsonify({"result": "error", "message": str(exc)}), 400
-        if any(not selected_paths.get(str(item["id"])) for item in roots):
+        if any(not selected_paths.get(str(key)) for key in selected_paths):
             return jsonify({"result": "error", "message": "Selecciona al menos una carpeta o fichero por catálogo."}), 400
     task = task_manager.submit("scan", "Escaneo de integridad", catalog_name=library,
                                payload={"library": library, "selected_paths": selected_paths,
