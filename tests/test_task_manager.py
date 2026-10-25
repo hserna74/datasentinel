@@ -69,11 +69,18 @@ class TaskManagerTests(unittest.TestCase):
         self.assertEqual(len(refs), 1)
         self.assertEqual(refs[0]["ref_type"], "scan")
         self.assertEqual(refs[0]["ref_id"], "42")
+        self.manager.record_file_result(
+            task_id, "/media/a.jpg", "OK",
+            catalog_name="Videos", detail="Separate catalog result",
+        )
         files = self.manager.list_file_results(task_id)
-        self.assertEqual(len(files), 1)
-        self.assertEqual(files[0]["filepath"], "/media/a.jpg")
-        self.assertEqual(files[0]["status"], "CORRUPT")
-        self.assertEqual(files[0]["detail"], "Updated outcome")
+        self.assertEqual(len(files), 2)
+        photos = next(row for row in files if row["catalog_name"] == "Photos")
+        videos = next(row for row in files if row["catalog_name"] == "Videos")
+        self.assertEqual(photos["filepath"], "/media/a.jpg")
+        self.assertEqual(photos["status"], "CORRUPT")
+        self.assertEqual(photos["detail"], "Updated outcome")
+        self.assertEqual(videos["status"], "OK")
 
     def test_idempotency_key_reuses_active_task(self):
         started = threading.Event()
