@@ -85,6 +85,21 @@ async function showTaskDetail(taskId){
     const task=data.task||{};
     title.textContent=task.title||task.task_type||taskId;
     summary.textContent=[TASK_EN?'Status: ':'Estado: ',TASK_LABELS[task.status]||task.status,' · ',TASK_EN?'Started: ':'Inicio: ',taskDate(task.started_at),' · ',TASK_EN?'Finished: ':'Fin: ',taskDate(task.finished_at),' · ',TASK_EN?'Scope: ':'Alcance: ',task.catalog_name||task.payload?.library||'—'].join('');
+    const chosenPaths=task.payload?.selected_paths;
+    if(chosenPaths&&typeof chosenPaths==='object'){
+      const scopeHeading=document.createElement('h3');scopeHeading.textContent=TASK_EN?'Requested file/folder scope':'Selección solicitada de ficheros/carpetas';host.appendChild(scopeHeading);
+      const scopeTable=document.createElement('table');scopeTable.style.width='100%';
+      const scopeHead=document.createElement('thead'),scopeHeadRow=document.createElement('tr');
+      [(TASK_EN?'Catalog ID':'ID catálogo'),(TASK_EN?'Included paths':'Rutas incluidas'),(TASK_EN?'Excluded paths':'Rutas excluidas')].forEach(label=>{const th=document.createElement('th');th.textContent=label;scopeHeadRow.appendChild(th);});
+      scopeHead.appendChild(scopeHeadRow);scopeTable.appendChild(scopeHead);
+      const scopeBody=document.createElement('tbody');
+      Object.entries(chosenPaths).forEach(([catalogId,entries])=>{
+        const tr=document.createElement('tr'),included=Array.isArray(entries)?entries:[],excluded=task.payload?.excluded_paths?.[catalogId]||[];
+        [catalogId,included.map(item=>(item.type==='directory'?'📁 ':'📄 ')+item.path).join('\\n')||'—',excluded.map(item=>(item.type==='directory'?'📁 ':'📄 ')+item.path).join('\\n')||'—'].forEach(value=>{const td=document.createElement('td');td.textContent=value;td.style.whiteSpace='pre-wrap';td.style.overflowWrap='anywhere';tr.appendChild(td);});
+        scopeBody.appendChild(tr);
+      });
+      scopeTable.appendChild(scopeBody);host.appendChild(scopeTable);
+    }
     const addTable=(heading,rows,columns)=>{
       const h=document.createElement('h3');h.textContent=heading;host.appendChild(h);
       if(!rows||!rows.length){const p=document.createElement('p');p.className='muted';p.textContent=TASK_EN?'No file-level records for this section.':'No hay registros por fichero en esta sección.';host.appendChild(p);return;}
