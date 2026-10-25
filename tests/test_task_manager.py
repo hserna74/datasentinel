@@ -52,6 +52,29 @@ class TaskManagerTests(unittest.TestCase):
         self.assertEqual(self.manager.get(second["id"])["status"], "completed")
         self.assertEqual(self.manager.get(second["id"])["result"], {"processed": 2})
 
+    def test_task_file_results_and_execution_refs_are_persisted(self):
+        self.manager.register_handler("test", lambda payload, cancel_event: {"ok": True})
+        task = self.manager.submit("test", "with details")
+        task_id = task["id"]
+        self.manager.link_execution(task_id, "scan", 42)
+        self.manager.record_file_result(
+            task_id, "/media/a.jpg", "OK",
+            catalog_name="Photos", detail="Integrity check passed",
+        )
+        self.manager.record_file_result(
+            task_id, "/media/a.jpg", "CORRUPT",
+            catalog_name="Photos", detail="Updated outcome",
+        )
+        self.assertEqual(
+            self.manager.list_execution_refs(task_id),
+            [{"ref_type": "scan", "ref_id": "42", "created_at": self.manager.list_execution_refs(task_id)[0]["created_at"]}],
+        )
+        files = self.manager.list_file_results(task_id)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0]["filepath"], "/media/a.jpg")
+        self.assertEqual(files[0]["status"], "CORRUPT")
+        self.assertEqual(files[0]["detail"], "Updated outcome")
+
     def test_idempotency_key_reuses_active_task(self):
         started = threading.Event()
         release = threading.Event()
