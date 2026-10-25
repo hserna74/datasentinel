@@ -1165,7 +1165,7 @@ def _run_queued_verification(payload, cancel_event):
             DB_PATH, get_config,
             selected_paths=payload.get("selected_paths"),
             excluded_paths=payload.get("excluded_paths"),
-            task_id=payload.get("_task_id"),
+            task_id=payload.get("_task_id"), task_manager=task_manager,
         )
         return {
             "verified": verification_status.get("verified", 0),
