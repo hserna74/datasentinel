@@ -451,7 +451,11 @@
     message.textContent = en ? 'Adding task to queue…' : 'Añadiendo tarea a la cola…';
     try {
       const submittedOperation = operation;
-      const response = await fetch('/api/catalog-operations/enqueue', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:submittedOperation,catalog_ids:ids,selected_paths:selectedPaths,excluded_paths:excludedPaths})});
+      const endpoint = submittedOperation === 'integrity' ? '/api/scan/start' : '/api/catalog-operations/enqueue';
+      const payload = submittedOperation === 'integrity'
+        ? {library:'all', selected_paths:selectedPaths, excluded_paths:excludedPaths}
+        : {operation:submittedOperation,catalog_ids:ids,selected_paths:selectedPaths,excluded_paths:excludedPaths};
+      const response = await fetch(endpoint, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || (en ? 'Could not queue operation.' : 'No se pudo encolar la operación.'));
       if (submittedOperation === 'integrity') {

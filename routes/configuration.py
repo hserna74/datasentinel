@@ -358,12 +358,25 @@ def register_configuration_routes(app, core):
                     for item in selected
                 ]
                 return jsonify({"result": "queued", "task": tasks[0], "tasks": tasks}), 202
-            task = task_manager.submit(
-                "catalog_operation", titles[operation],
-                catalog_name=", ".join(labels),
-                payload={"operation": operation, "catalog_ids": catalog_ids, "catalog_names": labels,
-                         "selected_paths": selected_paths, "excluded_paths": excluded_paths},
-            )
+            if operation == "backup":
+                task = task_manager.submit(
+                    "backup", titles[operation],
+                    catalog_name=", ".join(labels),
+                    payload={"selected_paths": selected_paths, "excluded_paths": excluded_paths},
+                )
+            elif operation == "backup_verification":
+                task = task_manager.submit(
+                    "backup_verification", titles[operation],
+                    catalog_name=", ".join(labels),
+                    payload={"selected_paths": selected_paths, "excluded_paths": excluded_paths},
+                )
+            else:
+                task = task_manager.submit(
+                    "catalog_operation", titles[operation],
+                    catalog_name=", ".join(labels),
+                    payload={"operation": operation, "catalog_ids": catalog_ids, "catalog_names": labels,
+                             "selected_paths": selected_paths, "excluded_paths": excluded_paths},
+                )
             return jsonify({"result": "queued", "task": task}), 202
         except ValueError as exc:
             return jsonify({"result": "error", "message": str(exc)}), 400

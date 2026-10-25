@@ -206,7 +206,7 @@ def get_config(key):
     conn.close()
     return row[0] if row else ""
 
-def scan_photos(library="photos"):
+def scan_photos(library="photos", selected_paths=None, excluded_paths=None):
     global current_status, backup_status
     library = library if library in ("photos", "videos", "all") else "photos"
     if current_status["is_running"] or backup_status.get("is_running"):
@@ -245,18 +245,41 @@ def scan_photos(library="photos"):
     image_extensions = ('.jpg', '.jpeg', '.png', '.webp', '.tiff', '.bmp', '.cr2', '.nef', '.arw', '.dng', '.heic', '.heif')
     video_extensions = ('.mp4', '.mov', '.mkv', '.avi', '.m4v', '.mts', '.m2ts', '.3gp', '.webm')
     scan_roots = []
+    selected_paths = selected_paths if isinstance(selected_paths, dict) else None
+    excluded_paths = excluded_paths if isinstance(excluded_paths, dict) else {}
     configured_roots = _configured_source_roots()
     if not configured_roots:
         logger.warning("No hay catálogos activos con rutas de origen configuradas; se omite el escaneo.")
     for relation in configured_roots:
         source_path = relation["source_path"]
         if library in ("photos", "all"):
-            scan_roots.append((source_path, image_extensions))
+            scan_roots.append((relation, source_path, image_extensions))
         if library in ("videos", "all"):
-            scan_roots.append((source_path, video_extensions))
+            scan_roots.append((relation, source_path, video_extensions))
     files_to_scan = []
 
-    for scan_root, valid_extensions in scan_roots:
+    def selected_for_relation(relation_id):
+        key = str(relation_id)
+        chosen = (selected_paths or {}).get(key, (selected_paths or {}).get(relation_id, []))
+        excluded = excluded_paths.get(key, excluded_paths.get(relation_id, []))
+        return chosen, excluded
+
+    def is_selected_path(relation_id, full_path, source_root):
+        if selected_paths is None:
+            return True
+        chosen, excluded = selected_for_relation(relation_id)
+        rel = os.path.relpath(full_path, source_root).replace(os.sep, "/")
+        best_depth, state = -1, False
+        for entries, selected_state in ((chosen, True), (excluded, False)):
+            for entry in entries:
+                base = str(entry.get("path", "")).strip("/")
+                if base and (rel == base or (entry.get("type") == "directory" and rel.startswith(base + "/"))):
+                    depth = base.count("/") + 1
+                    if depth > best_depth or (depth == best_depth and not selected_state):
+                        best_depth, state = depth, selected_state
+        return state
+
+    for relation, scan_root, valid_extensions in scan_roots:
         if not os.path.isdir(scan_root):
             logger.warning("Directorio de biblioteca no accesible: %s", scan_root)
             continue
@@ -267,7 +290,9 @@ def scan_photos(library="photos"):
             for file in files:
                 if (file.lower().endswith(valid_extensions)
                         and os.path.splitext(file)[1].lower() not in excluded_file_extensions):
-                    files_to_scan.append(os.path.join(root, file))
+                    candidate = os.path.join(root, file)
+                    if is_selected_path(relation["id"], candidate, scan_root):
+                        files_to_scan.append(candidate)
 
     if cancel_scan_flag.is_set():
         end_time = datetime.now()
@@ -297,8 +322,8 @@ def scan_photos(library="photos"):
         c.execute(
             """INSERT OR IGNORE INTO photos
                (filepath, status, error, mtime, size, last_scan_id, crc32)
-               VALUES (?, 'PENDING', 'Pendiente de primera validación', ?, ?, ?, NULL)""",
-            (discovered_path, discovered_stat.st_mtime, discovered_stat.st_size, scan_id),
+               VALUES (?, 'PENDING', 'Pendiente de primera validación', ?, ?, NULL, NULL)""",
+            (discovered_path, discovered_stat.st_mtime, discovered_stat.st_size),
         )
     conn.commit()
 
@@ -425,11 +450,13 @@ def scan_photos(library="photos"):
     placeholders = ','.join('?' for _ in resolved_statuses)
     c.execute(f"SELECT filepath FROM photos WHERE status NOT IN ({placeholders})", resolved_statuses)
     db_paths = [r[0] for r in c.fetchall()]
-    scan_root_specs = [(os.path.realpath(root), extensions) for root, extensions in scan_roots]
+    scan_root_specs = [(os.path.realpath(root), extensions, relation, root)
+                       for relation, root, extensions in scan_roots]
     db_paths = [path for path in db_paths if any(
-        os.path.commonpath([root, os.path.realpath(path)]) == root
+        os.path.commonpath([real_root, os.path.realpath(path)]) == real_root
         and path.lower().endswith(extensions)
-        for root, extensions in scan_root_specs
+        and is_selected_path(relation["id"], path, original_root)
+        for real_root, extensions, relation, original_root in scan_root_specs
     )]
 
     for db_path in db_paths:
@@ -446,7 +473,7 @@ def scan_photos(library="photos"):
             (scan_id, filepath, status, error, last_checked)
         SELECT ?, filepath, status, error, CURRENT_TIMESTAMP
         FROM photos
-        WHERE last_scan_id = ? AND status IN ('CORRUPT', 'MISSING')
+        WHERE last_scan_id = ?
     """, (scan_id, scan_id))
 
     if cancel_scan_flag.is_set():
@@ -809,7 +836,7 @@ def update_backup_progress_global(progress):
             emit_event(DB_PATH, "WARNING" if step.startswith("Backup omitido") else "INFO", "backup", ("Copia de seguridad omitida: " + step if get_ui_language() == "es" else "Backup skipped: " + step))
 
 
-def run_manual_backup(task_id):
+def run_manual_backup(task_id, selected_paths=None, excluded_paths=None):
     """Ejecuta un backup explícito de la cola y guarda su historial."""
     if not task_id:
         raise ValueError("Una copia de seguridad requiere una tarea explícita en la cola.")
@@ -838,7 +865,8 @@ def run_manual_backup(task_id):
         if not backup_relations:
             raise RuntimeError("No hay catálogos activos con destino de copia configurado.")
         backup_result = run_configured_filesystem_backups(
-            DB_PATH, update_backup_progress_global, backup_cancel_flag
+            DB_PATH, update_backup_progress_global, backup_cancel_flag,
+            selected_paths=selected_paths, excluded_paths=excluded_paths,
         )
     except Exception as exc:
         logger.exception("Error inesperado durante backup manual")
@@ -895,7 +923,13 @@ def api_start_backup():
     # El backup se encola incluso si hay otro trabajo activo.
     if get_config('backup_enabled') != 'true':
         return jsonify({"result": "backup_disabled"}), 409
-    task = task_manager.submit("backup", "Copia de seguridad")
+    data = request.get_json(silent=True) or {}
+    selected_paths = data.get("selected_paths")
+    excluded_paths = data.get("excluded_paths", {})
+    if selected_paths is not None and (not isinstance(selected_paths, dict) or not isinstance(excluded_paths, dict)):
+        return jsonify({"result": "error", "message": "La selección de rutas no es válida."}), 400
+    task = task_manager.submit("backup", "Copia de seguridad",
+                               payload={"selected_paths": selected_paths, "excluded_paths": excluded_paths})
     return jsonify({"result": "queued", "task": task})
 
 
@@ -1009,8 +1043,40 @@ def api_start_scan():
     missing = [item["source_path"] for item in roots if not os.path.isdir(item["source_path"])]
     if missing:
         return jsonify({"result": "error", "message": "No son accesibles estas rutas de origen configuradas: " + ", ".join(missing)}), 400
+    selected_paths = data.get("selected_paths")
+    excluded_paths = data.get("excluded_paths", {})
+    if selected_paths is not None:
+        if not isinstance(selected_paths, dict) or not isinstance(excluded_paths, dict):
+            return jsonify({"result": "error", "message": "La selección de rutas no es válida."}), 400
+        allowed_ids = {str(item["id"]) for item in roots}
+        if not selected_paths or any(str(key) not in allowed_ids for key in selected_paths):
+            return jsonify({"result": "error", "message": "Selecciona al menos un catálogo activo."}), 400
+        def valid_path_map(mapping):
+            cleaned = {}
+            for key, entries in mapping.items():
+                if str(key) not in allowed_ids or not isinstance(entries, list):
+                    raise ValueError("La selección no corresponde a los catálogos activos.")
+                clean = []
+                for entry in entries:
+                    if not isinstance(entry, dict) or entry.get("type") not in ("file", "directory") or not isinstance(entry.get("path"), str):
+                        raise ValueError("Entrada de ruta no válida.")
+                    path = entry["path"].replace(chr(92), "/")
+                    parts = path.split("/")
+                    if not path or path.startswith("/") or any(part in ("", ".", "..") for part in parts) or ":" in parts[0]:
+                        raise ValueError("La selección contiene una ruta no válida.")
+                    clean.append({"path": path, "type": entry["type"]})
+                cleaned[str(key)] = clean
+            return cleaned
+        try:
+            selected_paths = valid_path_map(selected_paths)
+            excluded_paths = valid_path_map(excluded_paths)
+        except ValueError as exc:
+            return jsonify({"result": "error", "message": str(exc)}), 400
+        if any(not selected_paths.get(str(key)) for key in selected_paths):
+            return jsonify({"result": "error", "message": "Selecciona al menos una carpeta o fichero por catálogo."}), 400
     task = task_manager.submit("scan", "Escaneo de integridad", catalog_name=library,
-                               payload={"library": library})
+                               payload={"library": library, "selected_paths": selected_paths,
+                                        "excluded_paths": excluded_paths})
     return jsonify({"result": "queued", "library": library, "task": task})
 
 
@@ -1055,7 +1121,10 @@ def _run_queued_scan(payload, cancel_event):
     library = payload.get("library", "photos")
     cancel_scan_flag.clear()
     backup_cancel_flag.clear()
-    worker = threading.Thread(target=scan_photos, kwargs={"library": library}, daemon=True)
+    worker = threading.Thread(target=scan_photos, kwargs={
+        "library": library, "selected_paths": payload.get("selected_paths"),
+        "excluded_paths": payload.get("excluded_paths"),
+    }, daemon=True)
     worker.start()
     while worker.is_alive():
         if cancel_event.wait(0.1):
@@ -1087,7 +1156,11 @@ def _run_queued_verification(payload, cancel_event):
     monitor = threading.Thread(target=monitor_cancel, daemon=True)
     monitor.start()
     try:
-        run_backup_verification(DB_PATH, get_config)
+        run_backup_verification(
+            DB_PATH, get_config,
+            selected_paths=payload.get("selected_paths"),
+            excluded_paths=payload.get("excluded_paths"),
+        )
         return {
             "verified": verification_status.get("verified", 0),
             "missing": verification_status.get("missing", 0),
@@ -1129,7 +1202,7 @@ def _run_queued_backup(payload, cancel_event):
     monitor = threading.Thread(target=monitor_cancel_and_progress, daemon=True)
     monitor.start()
     try:
-        run_manual_backup(task_id)
+        run_manual_backup(task_id, payload.get("selected_paths"), payload.get("excluded_paths"))
         status = backup_status.copy()
         processed = int(status.get("processed", 0) or 0)
         total = int(status.get("total", 0) or 0)
