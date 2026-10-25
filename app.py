@@ -823,6 +823,25 @@ def update_backup_progress_global(progress):
     global backup_status
     previous = backup_status.copy()
     backup_status = progress.copy()
+    queue_task_id = previous.get("task_id")
+    if queue_task_id:
+        backup_status["task_id"] = queue_task_id
+    processed_now = int(progress.get("processed", 0) or 0)
+    processed_before = int(previous.get("processed", 0) or 0)
+    if queue_task_id and processed_now > processed_before and progress.get("current_file"):
+        if int(progress.get("errors", 0) or 0) > int(previous.get("errors", 0) or 0):
+            file_status = "ERROR"
+        elif int(progress.get("copied", 0) or 0) > int(previous.get("copied", 0) or 0):
+            file_status = "COPIED"
+        elif int(progress.get("skipped", 0) or 0) > int(previous.get("skipped", 0) or 0):
+            file_status = "SKIPPED"
+        else:
+            file_status = "PROCESSED"
+        task_manager.record_file_result(
+            queue_task_id, str(progress.get("current_file")),
+            file_status, catalog_name=str(progress.get("current_relation") or ""),
+            detail=str(progress.get("step") or ""),
+        )
     if progress.get("errors", 0) > previous.get("errors", 0):
         logger.warning("Error durante backup manual: %s", progress.get("current_file") or progress.get("step"))
     if progress.get("step") != previous.get("step"):
@@ -856,7 +875,7 @@ def run_manual_backup(task_id, selected_paths=None, excluded_paths=None):
         backup_cancel_flag.clear()
         backup_status = {
             "is_running": True, "step": "Preparando copia de seguridad",
-            "current_file": "", "processed": 0, "total": 0,
+            "task_id": task_id, "current_file": "", "processed": 0, "total": 0,
             "copied": 0, "skipped": 0, "errors": 0, "percent": 0
         }
     backup_result = None
@@ -1237,7 +1256,8 @@ def _run_queued_catalog_operation(payload, cancel_event):
             current_file = update.get("current_file")
             if current_file:
                 task_manager.record_file_result(
-                    task_id, str(current_file), "processed",
+                    task_id, str(current_file), "PROCESSED",
+                    catalog_name=str(update.get("current_relation") or ""),
                     detail=str(update.get("step") or update.get("message") or ""),
                 )
             task_manager.update_progress(
