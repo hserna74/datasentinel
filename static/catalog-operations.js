@@ -73,6 +73,7 @@
       const response=await fetch(url,{cache:'no-store'}),data=await response.json();
       if(!response.ok){loaded.delete(parentPath);throw new Error(data.message||'No se pudieron cargar los ficheros.');}
       const children=[...(data.nodes||[])].sort((a,b)=>a.type===b.type?a.name.localeCompare(b.name,undefined,{sensitivity:'base'}):(a.type==='directory'?-1:1));
+      if(!children.length&&parentPath===''){const empty=document.createElement('p');empty.style.color='var(--muted)';empty.textContent=en?'No indexed files yet. Wait for the periodic catalog refresh.':'Todavía no hay ficheros indexados. Espera a la actualización periódica del catálogo.';target.appendChild(empty);}
       for(const node of children){
         const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:7px;min-width:0;padding:2px 0;margin-left:'+Math.min(depth,12)*14+'px;';
         const expander=document.createElement('button');expander.type='button';expander.textContent=node.type==='directory'?'▸':'';expander.setAttribute('aria-label',en?'Expand folder':'Desplegar carpeta');expander.style.cssText='width:22px;padding:0;border:0;background:transparent;flex:none;';
