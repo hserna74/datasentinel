@@ -277,7 +277,7 @@ def _reusable_integrity_crc(db_path, filepath, max_age_seconds):
         logger.debug("Backup debug: could not reuse destination integrity CRC path=%s", filepath, exc_info=True)
     return None
 
-def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None, relation_ids=None):
+def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None, relation_ids=None, selected_paths=None, excluded_paths=None):
     """Copy files and return timing, cache, CRC, and SQLite statement metrics."""
     started_at = time.perf_counter()
     metrics = {
@@ -291,7 +291,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
     with collect_sqlite_metrics(metrics):
         result = _run_configured_filesystem_backups_impl(
             db_path, progress_callback=progress_callback, cancel_event=cancel_event,
-            relation_ids=relation_ids, _metrics=metrics, _started_at=started_at,
+            relation_ids=relation_ids, selected_paths=selected_paths, excluded_paths=excluded_paths, _metrics=metrics, _started_at=started_at,
         )
     metrics["duration_seconds"] = round(time.perf_counter() - started_at, 4)
     result["metrics"] = dict(metrics)
@@ -300,7 +300,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
 
 def _run_configured_filesystem_backups_impl(
         db_path, progress_callback=None, cancel_event=None, relation_ids=None,
-        _metrics=None, _started_at=None):
+        selected_paths=None, excluded_paths=None, _metrics=None, _started_at=None):
     """Implementation for the public measured backup operation."""
     try:
         with connect_db(db_path) as config_conn:
@@ -359,7 +359,9 @@ def _run_configured_filesystem_backups_impl(
             stats["errors"] += 1
             emit_event(db_path, "ERROR", "backup", detail, details={"relation_id": relation["id"], "relation_name": relation["name"], "source_path": source, "destination_path": destination})
             continue
-        for root, dirs, files in os.walk(source):
+        selected_entries = (selected_paths or {}).get(str(relation["id"]), (selected_paths or {}).get(relation["id"], []))
+        excluded_entries = (excluded_paths or {}).get(str(relation["id"]), (excluded_paths or {}).get(relation["id"], []))
+        for root, dirs, files in os.walk(source, followlinks=False):
             dirs[:] = sorted(
                 d for d in dirs
                 if d not in excluded_folders and not os.path.islink(os.path.join(root, d))
@@ -370,8 +372,10 @@ def _run_configured_filesystem_backups_impl(
                     continue
                 if os.path.splitext(filename)[1].lower() in excluded_extensions:
                     continue
-                rel_path = os.path.relpath(src_path, source)
-                all_files.append((relation, src_path, os.path.join(destination, rel_path)))
+                rel_path = os.path.relpath(src_path, source).replace(os.sep, '/')
+                if selected_paths and not _path_is_selected(rel_path, selected_entries, excluded_entries):
+                    continue
+                all_files.append((relation, src_path, os.path.join(destination, rel_path.replace('/', os.sep))))
                 stats["total"] += 1
     total = len(all_files)
     _metrics["files_discovered"] = total
@@ -1017,7 +1021,21 @@ def _find_duplicate_groups_from_cache(db_path, catalog_files, *, max_age_seconds
     ]
 
 
-def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, progress_callback=None):
+def _path_is_selected(relative_path, selected_entries, excluded_entries):
+    """Apply explicit file/folder selection; the most specific node wins."""
+    rel = relative_path.replace(os.sep, '/').strip('/')
+    best_depth, selected = -1, False
+    for entries, state in ((selected_entries, True), (excluded_entries, False)):
+        for entry in entries:
+            base = entry.get("path", "").strip("/")
+            if base and (rel == base or (entry.get("type") == "directory" and rel.startswith(base + "/"))):
+                depth = base.count("/") + 1
+                if depth > best_depth or (depth == best_depth and not state):
+                    best_depth, selected = depth, state
+    return selected
+
+
+def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, progress_callback=None, selected_paths=None, excluded_paths=None):
     """Run a selected operation against currently configured logical catalogs."""
     from collections import defaultdict
 
@@ -1034,10 +1052,12 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
         without_destination = [r["name"] for r in relations if not r.get("destination_path")]
         if without_destination:
             raise ValueError("Estas operaciones requieren destino: " + ", ".join(without_destination))
+    selected_paths = selected_paths or {}
+    excluded_paths = excluded_paths or {}
     if operation == "backup":
         return run_configured_filesystem_backups(
             db_path, progress_callback=progress_callback, cancel_event=cancel_event,
-            relation_ids=selected_ids,
+            relation_ids=selected_ids, selected_paths=selected_paths, excluded_paths=excluded_paths,
         )
     result = {"operation": operation, "catalogs": [r["name"] for r in relations],
               "processed": 0, "errors": 0, "issues": [], "groups": []}
@@ -1082,15 +1102,21 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 "catalog_total": files_discovered,
                 "pending_total": 0,
             })
-        for root, dirs, files in os.walk(source):
-            dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
+        selected_entries = selected_paths.get(str(relation["id"]), selected_paths.get(relation["id"], []))
+        excluded_entries = excluded_paths.get(str(relation["id"]), excluded_paths.get(relation["id"], []))
+        for root, dirs, files in os.walk(source, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if d not in excluded_folders and not os.path.islink(os.path.join(root, d)))
             for filename in sorted(files):
                 if os.path.splitext(filename)[1].lower() in excluded_extensions:
                     continue
                 src = os.path.join(root, filename)
                 if operation == "crc" and src not in registered_crc_paths.get(relation["id"], set()):
                     continue
-                rel = os.path.relpath(src, source)
+                rel = os.path.relpath(src, source).replace(os.sep, '/')
+                if selected_paths and not _path_is_selected(rel, selected_entries, excluded_entries):
+                    continue
+                if os.path.islink(src) or not os.path.isfile(src):
+                    continue
                 dst = os.path.join(destination, rel) if destination else None
                 catalog_files.append((relation, src, filename, rel, dst))
                 files_discovered += 1

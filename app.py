@@ -1162,6 +1162,7 @@ def _run_queued_catalog_operation(payload, cancel_event):
     return run_catalog_operation(
         DB_PATH, operation, catalog_ids, cancel_event=cancel_event,
         progress_callback=report_progress,
+        selected_paths=payload.get("selected_paths"), excluded_paths=payload.get("excluded_paths"),
     )
 
 

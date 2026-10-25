@@ -220,6 +220,40 @@ def register_configuration_routes(app, core):
             for item in relations
         ]})
 
+    @app.route('/api/catalog-operations/tree')
+    def catalog_operation_tree():
+        import os
+        from filesystem_backup import _configured_excluded_extensions, _configured_excluded_folders, ensure_filesystem_backup_table, list_filesystem_backup_relations
+        operation = (request.args.get('operation') or '').strip()
+        catalog_id = request.args.get('catalog_id', type=int)
+        if operation not in ('backup', 'backup_verification', 'crc', 'duplicates', 'integrity') or catalog_id is None:
+            return jsonify({"result": "error", "message": "Parámetros no válidos."}), 400
+        ensure_filesystem_backup_table(DB_PATH)
+        relation = next((item for item in list_filesystem_backup_relations(DB_PATH, enabled_only=True) if item["id"] == catalog_id), None)
+        if not relation:
+            return jsonify({"result": "error", "message": "El catálogo ya no existe o está desactivado."}), 404
+        if operation in ('backup', 'backup_verification') and not relation.get('destination_path'):
+            return jsonify({"result": "error", "message": "La operación requiere un destino configurado."}), 400
+        source = relation["source_path"]
+        if not os.path.isdir(source):
+            return jsonify({"result": "error", "message": "No se puede acceder al origen del catálogo."}), 400
+        excluded_folders = _configured_excluded_folders(DB_PATH)
+        excluded_extensions = _configured_excluded_extensions(DB_PATH)
+        nodes = []
+        for root, dirs, files in os.walk(source, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if d not in excluded_folders and not os.path.islink(os.path.join(root, d)))
+            for dirname in dirs:
+                path = os.path.relpath(os.path.join(root, dirname), source).replace(os.sep, '/')
+                nodes.append({"path": path, "name": dirname, "type": "directory"})
+            for filename in sorted(files):
+                filepath = os.path.join(root, filename)
+                if os.path.islink(filepath) or not os.path.isfile(filepath) or os.path.splitext(filename)[1].lower() in excluded_extensions:
+                    continue
+                path = os.path.relpath(filepath, source).replace(os.sep, '/')
+                nodes.append({"path": path, "name": filename, "type": "file"})
+        nodes.sort(key=lambda node: (node["path"].count('/'), node["path"].lower(), node["type"] != 'directory'))
+        return jsonify({"catalog_id": catalog_id, "catalog_name": relation["name"], "nodes": nodes})
+
     @app.route('/api/catalog-operations/enqueue', methods=['POST'])
     def enqueue_catalog_operation():
         from filesystem_backup import ensure_filesystem_backup_table, list_filesystem_backup_relations
@@ -242,6 +276,37 @@ def register_configuration_routes(app, core):
         selected = [by_id[catalog_id] for catalog_id in catalog_ids]
         if operation in ('backup', 'backup_verification') and any(not item.get('destination_path') for item in selected):
             return jsonify({"result": "error", "message": "La operación requiere destino en todos los catálogos seleccionados."}), 400
+        raw_selected = data.get('selected_paths', {})
+        raw_excluded = data.get('excluded_paths', {})
+        if not isinstance(raw_selected, dict) or not isinstance(raw_excluded, dict):
+            return jsonify({"result": "error", "message": "La selección de ficheros no es válida."}), 400
+        def validate_path_map(raw_map):
+            cleaned = {}
+            for key, entries in raw_map.items():
+                try:
+                    catalog_id = int(key)
+                except (TypeError, ValueError):
+                    raise ValueError("Identificador de catálogo no válido.")
+                if catalog_id not in catalog_ids or not isinstance(entries, list):
+                    raise ValueError("La selección de rutas no corresponde a los catálogos elegidos.")
+                clean_entries = []
+                for entry in entries:
+                    if not isinstance(entry, dict) or entry.get('type') not in ('file', 'directory') or not isinstance(entry.get('path'), str):
+                        raise ValueError("Entrada de ruta no válida.")
+                    path = entry['path'].replace(chr(92), '/')
+                    parts = path.split('/')
+                    if not path or path.startswith('/') or any(part in ('', '.', '..') for part in parts) or ':' in parts[0]:
+                        raise ValueError("La selección contiene una ruta no válida.")
+                    clean_entries.append({"path": path, "type": entry['type']})
+                cleaned[str(catalog_id)] = clean_entries
+            return cleaned
+        try:
+            selected_paths = validate_path_map(raw_selected)
+            excluded_paths = validate_path_map(raw_excluded)
+        except ValueError as exc:
+            return jsonify({"result": "error", "message": str(exc)}), 400
+        if any(str(catalog_id) not in selected_paths or not selected_paths[str(catalog_id)] for catalog_id in catalog_ids):
+            return jsonify({"result": "error", "message": "Selecciona al menos una carpeta o fichero por catálogo."}), 400
         labels = [item["name"] for item in selected]
         titles = {
             "backup": "Backup de catálogos",
@@ -260,7 +325,9 @@ def register_configuration_routes(app, core):
                         f"Refrescando CRCs de catálogo: {item['name']}",
                         catalog_name=item["name"],
                         payload={"operation": "crc", "catalog_ids": [item["id"]],
-                                 "catalog_names": [item["name"]]},
+                                 "catalog_names": [item["name"]],
+                                 "selected_paths": {str(item["id"]): selected_paths[str(item["id"])]},
+                                 "excluded_paths": {str(item["id"]): excluded_paths.get(str(item["id"]), [])}},
                     )
                     for item in selected
                 ]
@@ -268,7 +335,8 @@ def register_configuration_routes(app, core):
             task = task_manager.submit(
                 "catalog_operation", titles[operation],
                 catalog_name=", ".join(labels),
-                payload={"operation": operation, "catalog_ids": catalog_ids, "catalog_names": labels},
+                payload={"operation": operation, "catalog_ids": catalog_ids, "catalog_names": labels,
+                         "selected_paths": selected_paths, "excluded_paths": excluded_paths},
             )
             return jsonify({"result": "queued", "task": task}), 202
         except ValueError as exc:
