@@ -1017,7 +1017,21 @@ def _find_duplicate_groups_from_cache(db_path, catalog_files, *, max_age_seconds
     ]
 
 
-def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, progress_callback=None):
+def _path_is_selected(relative_path, selected_entries, excluded_entries):
+    """Apply explicit file/folder selection; the most specific node wins."""
+    rel = relative_path.replace(os.sep, '/').strip('/')
+    best_depth, selected = -1, False
+    for entries, state in ((selected_entries, True), (excluded_entries, False)):
+        for entry in entries:
+            base = entry.get("path", "").strip("/")
+            if base and (rel == base or (entry.get("type") == "directory" and rel.startswith(base + "/"))):
+                depth = base.count("/") + 1
+                if depth > best_depth or (depth == best_depth and not state):
+                    best_depth, selected = depth, state
+    return selected
+
+
+def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, progress_callback=None, selected_paths=None, excluded_paths=None):
     """Run a selected operation against currently configured logical catalogs."""
     from collections import defaultdict
 
@@ -1034,10 +1048,12 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
         without_destination = [r["name"] for r in relations if not r.get("destination_path")]
         if without_destination:
             raise ValueError("Estas operaciones requieren destino: " + ", ".join(without_destination))
+    selected_paths = selected_paths or {}
+    excluded_paths = excluded_paths or {}
     if operation == "backup":
         return run_configured_filesystem_backups(
             db_path, progress_callback=progress_callback, cancel_event=cancel_event,
-            relation_ids=selected_ids,
+            relation_ids=selected_ids, selected_paths=selected_paths, excluded_paths=excluded_paths,
         )
     result = {"operation": operation, "catalogs": [r["name"] for r in relations],
               "processed": 0, "errors": 0, "issues": [], "groups": []}
@@ -1082,15 +1098,21 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 "catalog_total": files_discovered,
                 "pending_total": 0,
             })
-        for root, dirs, files in os.walk(source):
-            dirs[:] = sorted(d for d in dirs if d not in excluded_folders)
+        selected_entries = selected_paths.get(str(relation["id"]), selected_paths.get(relation["id"], []))
+        excluded_entries = excluded_paths.get(str(relation["id"]), excluded_paths.get(relation["id"], []))
+        for root, dirs, files in os.walk(source, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if d not in excluded_folders and not os.path.islink(os.path.join(root, d)))
             for filename in sorted(files):
                 if os.path.splitext(filename)[1].lower() in excluded_extensions:
                     continue
                 src = os.path.join(root, filename)
                 if operation == "crc" and src not in registered_crc_paths.get(relation["id"], set()):
                     continue
-                rel = os.path.relpath(src, source)
+                rel = os.path.relpath(src, source).replace(os.sep, '/')
+                if selected_paths and not _path_is_selected(rel, selected_entries, excluded_entries):
+                    continue
+                if os.path.islink(src) or not os.path.isfile(src):
+                    continue
                 dst = os.path.join(destination, rel) if destination else None
                 catalog_files.append((relation, src, filename, rel, dst))
                 files_discovered += 1
