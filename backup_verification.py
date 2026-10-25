@@ -51,7 +51,8 @@ def ensure_verification_tables(db_path):
 
 
 def run_backup_verification(db_path, get_config_func, progress_callback=None,
-                            selected_paths=None, excluded_paths=None):
+                            selected_paths=None, excluded_paths=None, task_id=None,
+                            task_manager=None):
     """Compare existing backup files to manifest CRCs without changing either file."""
     if not verification_lock.acquire(blocking=False):
         return {"result": "already_running"}
@@ -103,6 +104,9 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None,
                 (started, len(rows)),
             )
             run_id = cursor.lastrowid
+
+        if task_id and task_manager is not None:
+            task_manager.link_execution(task_id, "backup_verification", run_id)
 
         status = {
             "is_running": True, "step": "Verificando copias de seguridad",
@@ -192,6 +196,11 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None,
             with connect_db(db_path) as conn:
                 conn.execute("INSERT INTO backup_verification_issues (run_id, filepath, backup_path, status, expected_crc32, actual_crc32, detail) VALUES (?, ?, ?, ?, ?, ?, ?)", (run_id, filepath, backup_path, issue_status or "OK", expected_crc, actual_crc, detail))
                 conn.execute("UPDATE backup_verification_runs SET verified_count = ?, missing_count = ?, mismatch_count = ?, error_count = ?, detail = ? WHERE id = ?", (status["verified"], status["missing"], status["mismatched"], status["errors"], "Verificación en curso", run_id))
+            if task_id and task_manager is not None:
+                task_manager.record_file_result(
+                    task_id, str(filepath), issue_status or "OK",
+                    detail=detail or ("Verificación correcta" if issue_status is None else str(detail)),
+                )
             verification_status.update(status)
             if progress_callback:
                 progress_callback(dict(status))
