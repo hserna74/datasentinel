@@ -22,6 +22,56 @@ def register_task_queue_routes(app, core):
                    if task["status"] not in ("pending", "running")]
         return jsonify({"active": active, "history": history})
 
+    @app.route("/api/tasks/<task_id>/detail")
+    def api_task_detail(task_id):
+        try:
+            task = manager.get(task_id)
+        except TaskNotFound:
+            return jsonify({"result": "not_found", "message": "No existe esa tarea."}), 404
+
+        detail = {
+            "task": task,
+            "files": manager.list_file_results(task_id),
+            "executions": [],
+        }
+        refs = manager.list_execution_refs(task_id)
+        with core.connect_db(core.DB_PATH) as conn:
+            for ref in refs:
+                item = {"type": ref["ref_type"], "id": ref["ref_id"], "files": []}
+                if ref["ref_type"] == "scan":
+                    row = conn.execute(
+                        "SELECT start_time, end_time, status, total_scanned, corrupt_count, missing_count, duration_seconds FROM scans WHERE id=?",
+                        (int(ref["ref_id"]),),
+                    ).fetchone()
+                    if row:
+                        item["summary"] = dict(row)
+                    rows = conn.execute(
+                        "SELECT filepath, status, error, last_checked FROM scan_issues WHERE scan_id=? ORDER BY filepath COLLATE NOCASE",
+                        (int(ref["ref_id"]),),
+                    ).fetchall()
+                    item["files"] = [dict(row) for row in rows]
+                elif ref["ref_type"] == "backup":
+                    row = conn.execute(
+                        "SELECT start_time, end_time, status, copied_count, skipped_count, error_count, detail FROM backup_runs WHERE id=?",
+                        (int(ref["ref_id"]),),
+                    ).fetchone()
+                    if row:
+                        item["summary"] = dict(row)
+                elif ref["ref_type"] == "backup_verification":
+                    row = conn.execute(
+                        "SELECT start_time, end_time, status, total_count, verified_count, missing_count, mismatch_count, error_count, detail FROM backup_verification_runs WHERE id=?",
+                        (int(ref["ref_id"]),),
+                    ).fetchone()
+                    if row:
+                        item["summary"] = dict(row)
+                    rows = conn.execute(
+                        "SELECT filepath, backup_path, status, expected_crc32, actual_crc32, detail, checked_at FROM backup_verification_issues WHERE run_id=? ORDER BY filepath COLLATE NOCASE",
+                        (int(ref["ref_id"]),),
+                    ).fetchall()
+                    item["files"] = [dict(row) for row in rows]
+                detail["executions"].append(item)
+        return jsonify(detail)
+
     @app.route("/api/tasks/cancel-all", methods=["POST"])
     def api_cancel_all_tasks():
         return jsonify(manager.cancel_all())
