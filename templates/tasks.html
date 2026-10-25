@@ -41,6 +41,15 @@ function taskDate(value) {
     }).format(d);
   } catch (_) { return d.toLocaleString(); }
 }
+function taskDuration(start,end){
+  if(!start||!end)return '—';
+  const a=new Date(start).getTime(),b=new Date(end).getTime();
+  if(!Number.isFinite(a)||!Number.isFinite(b)||b<a)return '—';
+  const seconds=Math.round((b-a)/1000);
+  if(seconds<60)return seconds+' s';
+  if(seconds<3600)return Math.floor(seconds/60)+' min '+(seconds%60)+' s';
+  return Math.floor(seconds/3600)+' h '+Math.floor((seconds%3600)/60)+' min';
+}
 function renderTaskRows(target, tasks) {
   const body=document.getElementById(target); body.replaceChildren();
   if(!tasks.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=7;td.textContent=TASK_EN?'No tasks to show.':'No hay tareas que mostrar.';tr.appendChild(td);body.appendChild(tr);if(window.refreshTableTools)window.refreshTableTools(body);return;}
@@ -76,7 +85,7 @@ async function showTaskDetail(taskId){
     const data=await response.json();if(!response.ok)throw new Error(data.message||'HTTP '+response.status);
     const task=data.task||{};
     title.textContent=task.title||task.task_type||taskId;
-    summary.textContent=[TASK_EN?'Status: ':'Estado: ',TASK_LABELS[task.status]||task.status,' · ',TASK_EN?'Started: ':'Inicio: ',taskDate(task.started_at),' · ',TASK_EN?'Finished: ':'Fin: ',taskDate(task.finished_at),' · ',TASK_EN?'Scope: ':'Alcance: ',task.catalog_name||task.payload?.library||'—'].join('');
+    summary.textContent=[TASK_EN?'Status: ':'Estado: ',TASK_LABELS[task.status]||task.status,' · ',TASK_EN?'Started: ':'Inicio: ',taskDate(task.started_at),' · ',TASK_EN?'Finished: ':'Fin: ',taskDate(task.finished_at),' · ',TASK_EN?'Duration: ':'Duración: ',taskDuration(task.started_at,task.finished_at),' · ',TASK_EN?'Scope: ':'Alcance: ',task.catalog_name||task.payload?.library||'—'].join('');
     const chosenPaths=task.payload?.selected_paths;
     if(chosenPaths&&typeof chosenPaths==='object'){
       const scopeHeading=document.createElement('h3');scopeHeading.textContent=TASK_EN?'Requested file/folder scope':'Selección solicitada de ficheros/carpetas';host.appendChild(scopeHeading);
