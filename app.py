@@ -206,7 +206,7 @@ def get_config(key):
     conn.close()
     return row[0] if row else ""
 
-def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task_id=None):
+def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task_id=None, force_crc_recalculation=False):
     global current_status, backup_status
     library = library if library in ("photos", "videos", "all") else "photos"
     if current_status["is_running"] or backup_status.get("is_running"):
@@ -375,7 +375,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
         )
         # Reuse a recent validation only when metadata is present and unchanged.
         # In particular, rows with NULL mtime must always recalculate their CRC.
-        if (metadata_unchanged and row[2] == "OK" and previous_crc
+        if (not force_crc_recalculation and metadata_unchanged and row[2] == "OK" and previous_crc
                 and cache_is_valid(
                     DB_PATH, "integrity", 0, full_path, "",
                     max_age_seconds=integrity_cache_ttl_seconds)):
@@ -388,7 +388,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
         corrupt, error = False, None
         if not current_crc:
             corrupt, error = True, "No se pudo calcular el CRC32 del archivo"
-        elif previous_crc and previous_crc != current_crc and not missing_mtime:
+        elif previous_crc and previous_crc != current_crc and not missing_mtime and not force_crc_recalculation:
             corrupt = True
             error = f"CRC32 no coincide: esperado {previous_crc}, actual {current_crc}"
         else:
@@ -405,7 +405,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
         # establish the current CRC instead of treating it as a mismatch.
         # Otherwise preserve the reference CRC when a discrepancy is detected.
         saved_crc = (
-            current_crc if missing_mtime
+            current_crc if force_crc_recalculation or missing_mtime
             else previous_crc if previous_crc and current_crc and previous_crc != current_crc
             else current_crc
         )
@@ -1099,7 +1099,8 @@ def api_start_scan():
             return jsonify({"result": "error", "message": "Selecciona al menos una carpeta o fichero por catálogo."}), 400
     task = task_manager.submit("scan", "Escaneo de integridad", catalog_name=library,
                                payload={"library": library, "selected_paths": selected_paths,
-                                        "excluded_paths": excluded_paths})
+                                        "excluded_paths": excluded_paths,
+                                        "force_crc_recalculation": bool(data.get("force_crc_recalculation", False))})
     return jsonify({"result": "queued", "library": library, "task": task})
 
 
@@ -1149,6 +1150,7 @@ def _run_queued_scan(payload, cancel_event):
         "library": library, "selected_paths": payload.get("selected_paths"),
         "task_id": task_id,
         "excluded_paths": payload.get("excluded_paths"),
+        "force_crc_recalculation": bool(payload.get("force_crc_recalculation", False)),
     }, daemon=True)
     worker.start()
     while worker.is_alive():
