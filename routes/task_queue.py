@@ -44,13 +44,21 @@ def register_task_queue_routes(app, core):
             filepath = issue.get("filepath") or issue.get("path")
             if not filepath:
                 continue
-            detail["files"].append({
+            catalog_name = issue.get("catalog") or issue.get("catalog_name") or ""
+            issue_row = {
                 "filepath": str(filepath),
-                "catalog_name": issue.get("catalog") or issue.get("catalog_name") or "",
+                "catalog_name": catalog_name,
                 "status": issue.get("status") or ("ERROR" if issue.get("error") else "ISSUE"),
                 "detail": issue.get("detail") or issue.get("error") or "",
                 "updated_at": task.get("finished_at") or task.get("started_at"),
-            })
+            }
+            existing = next((row for row in detail["files"]
+                             if row.get("filepath") == str(filepath)
+                             and (row.get("catalog_name") or "") == catalog_name), None)
+            if existing is None:
+                detail["files"].append(issue_row)
+            else:
+                existing.update(issue_row)
         refs = manager.list_execution_refs(task_id)
         with core.connect_db(core.DB_PATH) as conn:
             for ref in refs:
