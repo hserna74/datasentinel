@@ -838,7 +838,7 @@ def update_backup_progress_global(progress):
         else:
             file_status = "PROCESSED"
         task_manager.record_file_result(
-            queue_task_id, str(progress.get("current_file")),
+            queue_task_id, str(progress.get("current_path") or progress.get("current_file")),
             file_status, catalog_name=str(progress.get("current_relation") or ""),
             detail=str(progress.get("step") or ""),
         )
