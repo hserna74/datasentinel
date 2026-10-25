@@ -1156,7 +1156,11 @@ def _run_queued_verification(payload, cancel_event):
     monitor = threading.Thread(target=monitor_cancel, daemon=True)
     monitor.start()
     try:
-        run_backup_verification(DB_PATH, get_config)
+        run_backup_verification(
+            DB_PATH, get_config,
+            selected_paths=payload.get("selected_paths"),
+            excluded_paths=payload.get("excluded_paths"),
+        )
         return {
             "verified": verification_status.get("verified", 0),
             "missing": verification_status.get("missing", 0),
