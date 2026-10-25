@@ -836,7 +836,7 @@ def update_backup_progress_global(progress):
             emit_event(DB_PATH, "WARNING" if step.startswith("Backup omitido") else "INFO", "backup", ("Copia de seguridad omitida: " + step if get_ui_language() == "es" else "Backup skipped: " + step))
 
 
-def run_manual_backup(task_id):
+def run_manual_backup(task_id, selected_paths=None, excluded_paths=None):
     """Ejecuta un backup explícito de la cola y guarda su historial."""
     if not task_id:
         raise ValueError("Una copia de seguridad requiere una tarea explícita en la cola.")
@@ -865,7 +865,8 @@ def run_manual_backup(task_id):
         if not backup_relations:
             raise RuntimeError("No hay catálogos activos con destino de copia configurado.")
         backup_result = run_configured_filesystem_backups(
-            DB_PATH, update_backup_progress_global, backup_cancel_flag
+            DB_PATH, update_backup_progress_global, backup_cancel_flag,
+            selected_paths=selected_paths, excluded_paths=excluded_paths,
         )
     except Exception as exc:
         logger.exception("Error inesperado durante backup manual")
@@ -922,7 +923,13 @@ def api_start_backup():
     # El backup se encola incluso si hay otro trabajo activo.
     if get_config('backup_enabled') != 'true':
         return jsonify({"result": "backup_disabled"}), 409
-    task = task_manager.submit("backup", "Copia de seguridad")
+    data = request.get_json(silent=True) or {}
+    selected_paths = data.get("selected_paths")
+    excluded_paths = data.get("excluded_paths", {})
+    if selected_paths is not None and (not isinstance(selected_paths, dict) or not isinstance(excluded_paths, dict)):
+        return jsonify({"result": "error", "message": "La selección de rutas no es válida."}), 400
+    task = task_manager.submit("backup", "Copia de seguridad",
+                               payload={"selected_paths": selected_paths, "excluded_paths": excluded_paths})
     return jsonify({"result": "queued", "task": task})
 
 
@@ -1189,7 +1196,7 @@ def _run_queued_backup(payload, cancel_event):
     monitor = threading.Thread(target=monitor_cancel_and_progress, daemon=True)
     monitor.start()
     try:
-        run_manual_backup(task_id)
+        run_manual_backup(task_id, payload.get("selected_paths"), payload.get("excluded_paths"))
         status = backup_status.copy()
         processed = int(status.get("processed", 0) or 0)
         total = int(status.get("total", 0) or 0)
