@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}{% if ui_language == 'en' %}Backup integrity verification{% else %}Verificación de integridad de copias{% endif %} · DataSentinel{% endblock %}
+{% block title %}{% if ui_language == 'en' %}Backup CRC verification{% else %}Verificación de copias por CRC registrado{% endif %} · DataSentinel{% endblock %}
 {% block content %}
-<h1>{% if ui_language == 'en' %}Backup integrity verification{% else %}Verificación de integridad de copias{% endif %}</h1>
-<p class="page-intro">{% if ui_language == 'en' %}Read-only check against the stored CRC32 manifest. Files and manifest are never repaired or modified.{% else %}Comprobación de solo lectura contra los CRC32 guardados. No se reparan ni modifican los archivos ni el manifiesto.{% endif %}</p>
+<h1>{% if ui_language == 'en' %}Backup CRC verification{% else %}Verificación de copias por CRC registrado{% endif %}</h1>
+<p class="page-intro">{% if ui_language == 'en' %}Read-only verification of backup files against the CRC32 values stored in the backup manifest. It checks the destination copy, without modifying files or the manifest.{% else %}Verificación de solo lectura de los archivos de copia contra los valores CRC32 guardados en el manifiesto. Comprueba la copia de destino sin modificar los archivos ni el manifiesto.{% endif %}</p>
 <div class="card">
   <button id="start" data-catalog-operation="backup_verification">{% if ui_language == 'en' %}Verify now{% else %}Verificar ahora{% endif %}</button>
   <button id="stop" onclick="window.location.href='/tasks'" disabled style="background:#b42318">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>

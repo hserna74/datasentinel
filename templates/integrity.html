@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}{% if ui_language == 'en' %}DataSentinel — Data Integrity{% else %}DataSentinel — Integridad de datos{% endif %}{% endblock %}
+{% block title %}{% if ui_language == 'en' %}DataSentinel — Source Integrity{% else %}DataSentinel — Integridad en origen{% endif %}{% endblock %}
 {% block content %}
 <section class="integrity-hero card">
   <div class="hero-icon" aria-hidden="true">⬡</div>
   <div class="hero-copy">
-    <h1>{% if ui_language == 'en' %}Integrity check{% else %}Comprobación de integridad{% endif %}</h1>
-    <p class="page-intro">{% if ui_language == 'en' %}Monitor file health, run integrity scans and review execution history, incidents and activity logs.{% else %}Supervisa el estado de tus archivos, ejecuta escaneos de integridad y consulta el historial de ejecuciones, incidencias y registros de actividad.{% endif %}</p>
+    <h1>{% if ui_language == 'en' %}Source integrity check{% else %}Comprobación de integridad en origen{% endif %}</h1>
+    <p class="page-intro">{% if ui_language == 'en' %}Check the integrity and readability of files in the source catalogs. This scan does not compare source files with backup copies; use the backup verification or audit tools for that.{% else %}Comprueba la integridad y legibilidad de los archivos de los catálogos de origen. Este escaneo no compara los archivos de origen con las copias de seguridad; para ello, utiliza las opciones de verificación o auditoría de copias.{% endif %}</p>
   </div>
 </section>
 
