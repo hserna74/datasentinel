@@ -322,8 +322,8 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None):
         c.execute(
             """INSERT OR IGNORE INTO photos
                (filepath, status, error, mtime, size, last_scan_id, crc32)
-               VALUES (?, 'PENDING', 'Pendiente de primera validación', ?, ?, ?, NULL)""",
-            (discovered_path, discovered_stat.st_mtime, discovered_stat.st_size, scan_id),
+               VALUES (?, 'PENDING', 'Pendiente de primera validación', ?, ?, NULL, NULL)""",
+            (discovered_path, discovered_stat.st_mtime, discovered_stat.st_size),
         )
     conn.commit()
 
