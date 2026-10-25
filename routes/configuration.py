@@ -364,6 +364,12 @@ def register_configuration_routes(app, core):
                     catalog_name=", ".join(labels),
                     payload={"selected_paths": selected_paths, "excluded_paths": excluded_paths},
                 )
+            elif operation == "backup_verification":
+                task = task_manager.submit(
+                    "backup_verification", titles[operation],
+                    catalog_name=", ".join(labels),
+                    payload={"selected_paths": selected_paths, "excluded_paths": excluded_paths},
+                )
             else:
                 task = task_manager.submit(
                     "catalog_operation", titles[operation],
