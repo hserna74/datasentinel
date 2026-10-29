@@ -17,6 +17,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterator, Optional
 
+from database import connect_db
+
 
 logger = logging.getLogger(__name__)
 
@@ -57,14 +59,11 @@ class TaskManager:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.row_factory = sqlite3.Row
-        try:
-            conn.execute("PRAGMA busy_timeout=30000")
+        # Use the same SQLite policy as the rest of the application, including
+        # foreign_keys, busy timeout, WAL-compatible settings and SQL diagnostics.
+        with connect_db(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
             yield conn
-            conn.commit()
-        finally:
-            conn.close()
 
     def _init_db(self) -> None:
         with self._connect() as conn:
@@ -83,12 +82,10 @@ class TaskManager:
                     message TEXT,
                     result_json TEXT,
                     error TEXT,
-                    cancel_requested INTEGER NOT NULL DEFAULT 0
+                    cancel_requested INTEGER NOT NULL DEFAULT 0,
+                    idempotency_key TEXT
                 )
             """)
-            columns = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
-            if "idempotency_key" not in columns:
-                conn.execute("ALTER TABLE tasks ADD COLUMN idempotency_key TEXT")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at)")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS task_execution_refs (

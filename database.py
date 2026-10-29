@@ -111,6 +111,8 @@ def connect_db(db_path):
         factory=_DebugConnection,
     )
     conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
+    # Enforce declared foreign keys on every connection, not only during migrations.
+    conn.execute("PRAGMA foreign_keys = ON")
     # synchronous is connection-local in SQLite, so apply NORMAL to every connection.
     conn.execute("PRAGMA synchronous = NORMAL")
     return conn
