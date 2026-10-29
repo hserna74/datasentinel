@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 
 from backup import calculate_crc32
+from file_validation import AUDIO_EXTENSIONS, is_audio_corrupt
 from database import collect_sqlite_metrics, connect_db
 from operation_manifest import (
     backup_cache_ttl_seconds, cache_is_valid,
@@ -223,6 +224,11 @@ def _semantic_validation(path, db_path=None, configured_extensions=None):
         "Fotos" if ext in IMAGE_EXTENSIONS else "Vídeos" if ext in VIDEO_EXTENSIONS else "Otros"
     )
     try:
+        if ext in AUDIO_EXTENSIONS:
+            corrupt, detail = is_audio_corrupt(path)
+            if corrupt and detail and any(token in detail.lower() for token in ("no está instalado", "not installed")):
+                return "UNVALIDATED", detail
+            return ("INVALID" if corrupt else "VALIDATED", detail or "")
         if category == "Fotos":
             from photo_validation import is_image_corrupt
             corrupt, detail = is_image_corrupt(path)
