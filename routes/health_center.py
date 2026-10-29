@@ -47,7 +47,7 @@ def register_health_center_routes(app, core):
             photo_counts = {
                 row[0]: row[1]
                 for row in conn.execute(
-                    "SELECT UPPER(COALESCE(status, 'UNKNOWN')), COUNT(*) FROM photos GROUP BY UPPER(COALESCE(status, 'UNKNOWN'))"
+                    "SELECT UPPER(COALESCE(status, 'UNKNOWN')), COUNT(*) FROM files GROUP BY UPPER(COALESCE(status, 'UNKNOWN'))"
                 ).fetchall()
             }
             latest_scan_row = conn.execute("""

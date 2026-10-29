@@ -43,7 +43,7 @@ def register_photo_routes(app, core):
             return jsonify({"result": "invalid_path"}), 400
     
         conn = connect_db(DB_PATH)
-        photo = conn.execute("SELECT status FROM photos WHERE filepath = ?", (filepath,)).fetchone()
+        photo = conn.execute("SELECT status FROM files WHERE filepath = ?", (filepath,)).fetchone()
         conn.close()
         if not photo or photo[0] not in ("CORRUPT", "MISSING"):
             return jsonify({"result": "invalid_photo_status"}), 409
@@ -85,7 +85,7 @@ def register_photo_routes(app, core):
                 raise
             conn = connect_db(DB_PATH)
             stat = os.stat(filepath)
-            conn.execute("UPDATE photos SET status = 'OK', error = 'Restaurado desde backup verificado', mtime = ?, size = ?, crc32 = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
+            conn.execute("UPDATE files SET status = 'OK', error = 'Restaurado desde backup verificado', mtime = ?, size = ?, crc32 = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
                          (stat.st_mtime, stat.st_size, backup_crc, filepath))
             conn.execute("INSERT INTO file_actions (action, original_path, resulting_path, detail) VALUES (?, ?, ?, ?)",
                          ("restore", filepath, quarantine_path, f"Restaurado desde {backup_path}; CRC32={backup_crc}"))
@@ -115,7 +115,7 @@ def register_photo_routes(app, core):
         # Compatibilidad con ejecuciones antiguas anteriores a scan_issues.
         if not rows:
             c.execute(
-                "SELECT filepath, status, error FROM photos "
+                "SELECT filepath, status, error FROM files "
                 "WHERE last_scan_id = ? AND status IN ('CORRUPT', 'MISSING')",
                 (scan_id,)
             )
@@ -148,7 +148,7 @@ def register_photo_routes(app, core):
         # Compatibilidad con ejecuciones antiguas anteriores a scan_issues.
         if not rows:
             c.execute(
-                "SELECT filepath, status, error, last_checked FROM photos "
+                "SELECT filepath, status, error, last_checked FROM files "
                 "WHERE last_scan_id = ? AND status IN ('CORRUPT', 'MISSING')",
                 (scan_id,)
             )
@@ -207,7 +207,7 @@ def register_photo_routes(app, core):
             shutil.move(filepath, dest_path)
             conn = connect_db(DB_PATH)
             c = conn.cursor()
-            c.execute("UPDATE photos SET status = 'QUARANTINED', filepath = ? WHERE filepath = ?", (dest_path, filepath))
+            c.execute("UPDATE files SET status = 'QUARANTINED', filepath = ? WHERE filepath = ?", (dest_path, filepath))
             c.execute("INSERT INTO file_actions (action, original_path, resulting_path, detail) VALUES (?, ?, ?, ?)",
                       ("quarantine", filepath, dest_path, "Movimiento manual desde la interfaz"))
             conn.commit()
@@ -232,7 +232,7 @@ def register_photo_routes(app, core):
                        else 'Excluido manualmente de futuras alertas')
         conn = connect_db(DB_PATH)
         c = conn.cursor()
-        c.execute("UPDATE photos SET status = ?, error = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ? AND status = 'MISSING'",
+        c.execute("UPDATE files SET status = ?, error = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ? AND status = 'MISSING'",
                   (new_status, description, filepath))
         changed = c.rowcount
         if changed:

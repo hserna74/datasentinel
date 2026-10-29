@@ -27,7 +27,7 @@ def register_library_routes(app, core):
         """Resumen del estado de la fototeca y del almacenamiento."""
         conn = connect_db(DB_PATH)
         c = conn.cursor()
-        c.execute("SELECT status, COUNT(*) FROM photos GROUP BY status")
+        c.execute("SELECT status, COUNT(*) FROM files GROUP BY status")
         counts = dict(c.fetchall())
         c.execute("SELECT start_time, end_time, status, backup_count, duration_seconds FROM scans ORDER BY id DESC LIMIT 1")
         last_scan = c.fetchone()
@@ -100,7 +100,7 @@ def register_library_routes(app, core):
         conn.row_factory = sqlite3.Row
         try:
             library_rows = conn.execute(
-                "SELECT status, COUNT(*) AS amount FROM photos GROUP BY status"
+                "SELECT status, COUNT(*) AS amount FROM files GROUP BY status"
             ).fetchall()
             library = {row["status"]: row["amount"] for row in library_rows}
     
@@ -220,7 +220,7 @@ def register_library_routes(app, core):
         """Calcula duplicados dentro del worker central, con cancelación cooperativa."""
         conn = connect_db(DB_PATH)
         try:
-            rows = conn.execute("SELECT filepath, mtime, size, crc32 FROM photos WHERE status = 'OK' ORDER BY filepath").fetchall()
+            rows = conn.execute("SELECT filepath, mtime, size, crc32 FROM files WHERE status = 'OK' ORDER BY filepath").fetchall()
         finally:
             conn.close()
         grouped, errors, crc_updates = {}, 0, []
@@ -248,7 +248,7 @@ def register_library_routes(app, core):
         if crc_updates and not is_read_only_mode():
             conn = connect_db(DB_PATH)
             try:
-                conn.executemany("UPDATE photos SET crc32 = ? WHERE filepath = ? AND mtime = ? AND size = ?", crc_updates)
+                conn.executemany("UPDATE files SET crc32 = ? WHERE filepath = ? AND mtime = ? AND size = ?", crc_updates)
                 conn.commit()
             finally:
                 conn.close()
@@ -372,7 +372,7 @@ def register_library_routes(app, core):
                 try:
                     os.remove(filepath)
                     conn.execute(
-                        "UPDATE photos SET status = 'MISSING_DELETED', error = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
+                        "UPDATE files SET status = 'MISSING_DELETED', error = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
                         ("Duplicado eliminado intencionadamente desde la herramienta de duplicados", filepath)
                     )
                     conn.execute(

@@ -30,11 +30,11 @@ class BackupIntegrityTests(unittest.TestCase):
 
             db_path = os.path.join(temp, "photos.db")
             conn = sqlite3.connect(db_path)
-            conn.execute("CREATE TABLE photos (filepath TEXT, status TEXT)")
+            conn.execute("CREATE TABLE files (filepath TEXT, status TEXT)")
             conn.execute("""CREATE TABLE backup_manifest (
                 filepath TEXT PRIMARY KEY, backup_path TEXT NOT NULL, crc32 TEXT NOT NULL,
                 size INTEGER NOT NULL, verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
-            conn.execute("INSERT INTO photos VALUES (?, 'OK')", (source_path,))
+            conn.execute("INSERT INTO files VALUES (?, 'OK')", (source_path,))
             conn.commit()
             conn.close()
 
@@ -73,9 +73,9 @@ class BackupIntegrityTests(unittest.TestCase):
                 handle.write(b"photo contents")
             db_path = os.path.join(temp, "photos.db")
             conn = sqlite3.connect(db_path)
-            conn.execute("CREATE TABLE photos (filepath TEXT, status TEXT)")
+            conn.execute("CREATE TABLE files (filepath TEXT, status TEXT)")
             conn.execute("CREATE TABLE backup_manifest (filepath TEXT PRIMARY KEY, backup_path TEXT NOT NULL, crc32 TEXT NOT NULL, size INTEGER NOT NULL, verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
-            conn.execute("INSERT INTO photos VALUES (?, 'OK')", (source_path,))
+            conn.execute("INSERT INTO files VALUES (?, 'OK')", (source_path,))
             conn.commit()
             conn.close()
             cancel = threading.Event()
@@ -101,7 +101,7 @@ class BackupIntegrityTests(unittest.TestCase):
             os.makedirs(destination)
             db_path = os.path.join(temp, "photos.db")
             conn = sqlite3.connect(db_path)
-            conn.execute("CREATE TABLE photos (filepath TEXT, status TEXT)")
+            conn.execute("CREATE TABLE files (filepath TEXT, status TEXT)")
             conn.execute("""CREATE TABLE backup_manifest (
                 filepath TEXT PRIMARY KEY, backup_path TEXT NOT NULL, crc32 TEXT NOT NULL,
                 size INTEGER NOT NULL, verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
