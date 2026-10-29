@@ -85,8 +85,8 @@ def init_db():
     # tables or delete configuration values as a side effect.
     c = conn.cursor()
     
-    # Tabla para el detalle de fotos
-    c.execute('''CREATE TABLE IF NOT EXISTS photos 
+    # Tabla genérica para el inventario de archivos
+    c.execute('''CREATE TABLE IF NOT EXISTS files 
                  (filepath TEXT PRIMARY KEY, 
                   status TEXT, 
                   error TEXT, 
@@ -125,7 +125,7 @@ def init_db():
                   detail TEXT)''')
 
     # Historial permanente de incidencias por ejecución.
-    # No depende del estado actual de cada foto en la tabla photos.
+    # No depende del estado actual de cada archivo en la tabla files.
     c.execute('''CREATE TABLE IF NOT EXISTS scan_issues
                  (scan_id INTEGER NOT NULL,
                   filepath TEXT NOT NULL,
@@ -303,7 +303,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
         except OSError:
             continue
         c.execute(
-            """INSERT OR IGNORE INTO photos
+            """INSERT OR IGNORE INTO files
                (filepath, status, error, mtime, size, last_scan_id, crc32)
                VALUES (?, 'PENDING', 'Pendiente de primera validación', ?, ?, NULL, NULL)""",
             (discovered_path, discovered_stat.st_mtime, discovered_stat.st_size),
@@ -312,7 +312,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
 
     current_status["total_estimated"] = len(files_to_scan)
     logger.info("Inventario completado: %s archivos encontrados para comprobar.", len(files_to_scan))
-    current_status["step"] = "Verificando imágenes..."
+    current_status["step"] = "Verificando archivos multimedia..."
 
     try:
         integrity_validity_hours = max(1, min(8760, int(get_config("integrity_validity_hours") or "8")))
@@ -341,7 +341,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
         except OSError:
             continue
 
-        c.execute("SELECT mtime, size, status, crc32 FROM photos WHERE filepath = ?", (full_path,))
+        c.execute("SELECT mtime, size, status, crc32 FROM files WHERE filepath = ?", (full_path,))
         row = c.fetchone()
         extension = os.path.splitext(full_path)[1].lower()
         previous_crc = row[3] if row else None
@@ -380,7 +380,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
             current_crc if current_crc and (force_crc_recalculation or not previous_crc or not crc_changed)
             else previous_crc
         )
-        c.execute('''INSERT OR REPLACE INTO photos
+        c.execute('''INSERT OR REPLACE INTO files
                      (filepath, status, error, mtime, size, last_scan_id, last_checked, crc32)
                      VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)''',
                   (full_path, status, error or "OK", current_mtime, current_size, scan_id, saved_crc))
@@ -421,7 +421,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
     current_status["step"] = "Verificando archivos desaparecidos..."
     resolved_statuses = ('MISSING_DELETED', 'MISSING_IGNORED', 'QUARANTINED')
     placeholders = ','.join('?' for _ in resolved_statuses)
-    c.execute(f"SELECT filepath FROM photos WHERE status NOT IN ({placeholders})", resolved_statuses)
+    c.execute(f"SELECT filepath FROM files WHERE status NOT IN ({placeholders})", resolved_statuses)
     db_paths = [r[0] for r in c.fetchall()]
     scan_root_specs = [(os.path.realpath(root), extensions, relation, root)
                        for relation, root, extensions in scan_roots]
@@ -436,7 +436,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
         if cancel_scan_flag.is_set():
             break
         if db_path not in existing_paths and not os.path.exists(db_path):
-            c.execute("UPDATE photos SET status = 'MISSING', error = 'Archivo no encontrado en disco; requiere confirmación manual', last_scan_id = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
+            c.execute("UPDATE files SET status = 'MISSING', error = 'Archivo no encontrado en disco; requiere confirmación manual', last_scan_id = ?, last_checked = CURRENT_TIMESTAMP WHERE filepath = ?",
                       (scan_id, db_path))
 
     # Snapshot de incidencias de esta ejecución antes de que otros análisis
@@ -445,7 +445,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
         INSERT OR REPLACE INTO scan_issues
             (scan_id, filepath, status, error, last_checked)
         SELECT ?, filepath, status, error, CURRENT_TIMESTAMP
-        FROM photos
+        FROM files
         WHERE last_scan_id = ?
     """, (scan_id, scan_id))
 
@@ -462,7 +462,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
         return
 
     # Cuenta todos los desaparecidos aún pendientes, no solo los nuevos.
-    c.execute("SELECT COUNT(*) FROM photos WHERE status = 'MISSING'")
+    c.execute("SELECT COUNT(*) FROM files WHERE status = 'MISSING'")
     missing_count = c.fetchone()[0]
 
     logger.info("Comprobación de integridad finalizada: revisados=%s, dañados=%s, ausentes=%s.", scanned_count, corrupt_in_this_scan, missing_count)
@@ -617,7 +617,7 @@ def reconcile_media_catalog_registry():
                         continue
                     discovered += 1
                     cursor = conn.execute(
-                        """INSERT OR IGNORE INTO photos
+                        """INSERT OR IGNORE INTO files
                            (filepath, status, error, mtime, size, last_scan_id, crc32)
                            VALUES (?, 'PENDING', 'Pendiente de primera validación', ?, ?, NULL, NULL)""",
                         (filepath, stat.st_mtime, stat.st_size),
@@ -625,7 +625,7 @@ def reconcile_media_catalog_registry():
                     inserted += max(0, cursor.rowcount)
                     if cursor.rowcount == 0:
                         existing = conn.execute(
-                            "SELECT mtime, size FROM photos WHERE filepath = ?",
+                            "SELECT mtime, size FROM files WHERE filepath = ?",
                             (filepath,),
                         ).fetchone()
                         if existing and (
@@ -636,7 +636,7 @@ def reconcile_media_catalog_registry():
                             # Queue a dedicated task for every existing file
                             # whose filesystem metadata needs to be repaired.
                             conn.execute(
-                                """UPDATE photos
+                                """UPDATE files
                                    SET mtime = ?, size = ?, status = 'PENDING',
                                        error = 'Metadatos actualizados; CRC pendiente de regeneración',
                                        crc32 = NULL
@@ -1289,7 +1289,7 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
             )
         with connect_db(DB_PATH) as conn:
             conn.execute(
-                """UPDATE photos
+                """UPDATE files
                    SET mtime=?, size=?, crc32=?, status='PENDING',
                        error='CRC regenerado; pendiente de validación de integridad',
                        last_checked=CURRENT_TIMESTAMP
@@ -1314,7 +1314,7 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
             mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
                             state="error", detail=str(exc))
             with connect_db(DB_PATH) as conn:
-                conn.execute("UPDATE photos SET status='PENDING', error=? WHERE filepath=?",
+                conn.execute("UPDATE files SET status='PENDING', error=? WHERE filepath=?",
                              (f"Error al regenerar CRC: {exc}", filepath))
         except Exception:
             logger.exception("No se pudo guardar el error de CRC para %s", filepath)
