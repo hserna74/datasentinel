@@ -54,13 +54,13 @@ class DuplicateScanSqliteLockTests(unittest.TestCase):
             db_path = os.path.join(temp, "photos.db")
             with connect_db(db_path) as conn:
                 conn.execute(
-                    "CREATE TABLE photos (filepath TEXT PRIMARY KEY, status TEXT, "
+                    "CREATE TABLE files (filepath TEXT PRIMARY KEY, status TEXT, "
                     "mtime REAL, size INTEGER, crc32 TEXT)"
                 )
                 for path in paths:
                     stat = os.stat(path)
                     conn.execute(
-                        "INSERT INTO photos (filepath, status, mtime, size, crc32) "
+                        "INSERT INTO files (filepath, status, mtime, size, crc32) "
                         "VALUES (?, 'OK', ?, ?, NULL)",
                         (path, stat.st_mtime, stat.st_size),
                     )
@@ -120,7 +120,7 @@ class DuplicateScanSqliteLockTests(unittest.TestCase):
             self.assertEqual(connection_count, 2)
 
             with connect_db(db_path) as conn:
-                cached = conn.execute("SELECT COUNT(*) FROM photos WHERE crc32 IS NOT NULL").fetchone()[0]
+                cached = conn.execute("SELECT COUNT(*) FROM files WHERE crc32 IS NOT NULL").fetchone()[0]
             self.assertEqual(cached, 2)
 
 
