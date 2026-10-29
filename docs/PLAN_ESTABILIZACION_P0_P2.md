@@ -1,8 +1,15 @@
 # Plan de estabilización P0–P2
 
-Este plan prioriza coherencia de datos y comportamiento antes de refactorizar módulos. Los cambios deben ser compatibles con bases SQLite existentes y no destructivos.
+Este plan prioriza coherencia de datos y comportamiento antes de refactorizar módulos. Los cambios deben ser compatibles con bases SQLite existentes y no destructivos. También aborda la neutralidad del dominio en el esquema: los componentes genéricos no deben depender de nombres o conceptos exclusivos de fotos y vídeos.
 
-## P0 — Modelo de datos del manifiesto de copias
+## P0 — Modelo de datos del manifiesto de copias y neutralidad del esquema
+
+- [ ] Inventariar tablas, columnas, índices, claves, consultas y rutas que usan nombres específicos de medios (por ejemplo, `photos`, `photo_checker.db` o términos que impliquen solo imágenes/vídeos); clasificar cada elemento como legado específico o infraestructura genérica.
+- [ ] Definir el modelo canónico genérico para archivos, catálogos, relaciones origen-destino, estado de integridad y ejecuciones. Mantener las tablas específicas de medios solo para las reglas de validación/historial que realmente sean exclusivas de ese flujo.
+- [ ] Diseñar una migración versionada e idempotente que preserve registros, claves y relaciones de bases de datos existentes. No eliminar ni renombrar tablas en producción sin migración, compatibilidad temporal y pruebas de rollback/recuperación.
+- [ ] Desacoplar gradualmente la ruta/nombre físico de la base de datos de la identidad del producto; definir compatibilidad con instalaciones existentes que usan `/data/photo_checker.db` antes de cambiar el valor por defecto.
+- [ ] Revisar la nomenclatura pública y las consultas para que el flujo genérico use nombres neutrales, sin cambiar el comportamiento específico de la búsqueda de duplicados de fotografías.
+
 
 - [ ] Definir la identidad de una copia como relación origen-destino + ruta relativa/origen; no asumir que `filepath` identifica una única copia.
 - [ ] Añadir una migración idempotente desde el esquema legado `backup_manifest(filepath PRIMARY KEY, ...)`, conservando todos los registros que puedan recuperarse y sin borrar datos de usuario.
@@ -10,7 +17,7 @@ Este plan prioriza coherencia de datos y comportamiento antes de refactorizar m�
 - [ ] Mantener compatibilidad con instalaciones que solo tienen el destino global tradicional.
 - [ ] Añadir pruebas de migración desde DB antigua, mismo origen en dos destinos, re-ejecución de migración y rollback/errores de migración.
 
-**Criterio de aceptación:** el mismo archivo de origen puede tener dos copias independientes con CRC32/tamaño/ruta verificados sin que una sustituya a la otra.
+**Criterios de aceptación:** el mismo archivo de origen puede tener dos copias independientes con CRC32/tamaño/ruta verificados sin que una sustituya a la otra; una operación genérica puede funcionar con archivos no multimedia sin depender de tablas llamadas `photos` ni de semántica exclusiva de medios.
 
 ## P1 — Verificación y Centro de salud coherentes
 
