@@ -1071,7 +1071,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
         grouped = defaultdict(list)
         with connect_db(db_path) as conn:
             try:
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_status_crc32_size ON photos(status, crc32, size)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_files_status_crc32_size ON files(status, crc32, size)")
             except Exception:
                 # Index creation is an optimization; the query remains correct without it.
                 pass
@@ -1085,7 +1085,7 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
                 if not selected_entries:
                     continue
                 rows = conn.execute(
-                    "SELECT filepath, size, crc32 FROM photos "
+                    "SELECT filepath, size, crc32 FROM files "
                     "WHERE status = 'OK' AND crc32 IS NOT NULL AND TRIM(crc32) != '' "
                     "AND filepath LIKE ? ORDER BY filepath",
                     (root.rstrip(os.sep) + os.sep + "%",),
