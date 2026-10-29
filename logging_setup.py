@@ -4,13 +4,13 @@ import os
 from logging.handlers import RotatingFileHandler
 
 LOG_DIR = os.environ.get("LOG_DIR", "/data/logs")
-LOG_PATH = os.path.join(LOG_DIR, "photo_checker.log")
+LOG_PATH = os.path.join(LOG_DIR, "datasentinel.log")
 
 
 def configure_logging():
     """Configure bounded persistent logs and keep container stdout logging."""
     root = logging.getLogger()
-    if getattr(root, "_photo_checker_configured", False):
+    if getattr(root, "_datasentinel_configured", False):
         return LOG_PATH
     debug_enabled = os.environ.get("DATASENTINEL_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
     root.setLevel(logging.DEBUG if debug_enabled else logging.INFO)
