@@ -13,7 +13,7 @@ from flask import Flask, render_template, jsonify, Response, send_file, request
 from apscheduler.schedulers.background import BackgroundScheduler
 from backup import calculate_crc32
 from settings import get_ui_language, is_read_only_mode
-from photo_validation import is_image_corrupt, is_video_corrupt
+from file_validation import is_image_corrupt, is_video_corrupt, is_audio_corrupt, AUDIO_EXTENSIONS
 from notifications import send_webhook_notification
 from logging_setup import configure_logging, set_debug_mode, LOG_PATH
 from email_notifications import build_backup_email_summary, send_email_notification
@@ -227,6 +227,7 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
     }
     image_extensions = ('.jpg', '.jpeg', '.png', '.webp', '.tiff', '.bmp', '.cr2', '.nef', '.arw', '.dng', '.heic', '.heif')
     video_extensions = ('.mp4', '.mov', '.mkv', '.avi', '.m4v', '.mts', '.m2ts', '.3gp', '.webm')
+    audio_extensions = tuple(sorted(AUDIO_EXTENSIONS))
     scan_roots = []
     selected_paths = selected_paths if isinstance(selected_paths, dict) else None
     excluded_paths = excluded_paths if isinstance(excluded_paths, dict) else {}
@@ -239,6 +240,8 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
             scan_roots.append((relation, source_path, image_extensions))
         if library in ("videos", "all"):
             scan_roots.append((relation, source_path, video_extensions))
+        if library in ("audio", "all"):
+            scan_roots.append((relation, source_path, audio_extensions))
     files_to_scan = []
 
     def selected_for_relation(relation_id):
@@ -355,6 +358,8 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
             validation_error = "No se pudo calcular el CRC32 del archivo"
         elif extension in video_extensions:
             validation_corrupt, validation_error = is_video_corrupt(full_path)
+        elif extension in AUDIO_EXTENSIONS:
+            validation_corrupt, validation_error = is_audio_corrupt(full_path)
         else:
             validation_corrupt, validation_error = is_image_corrupt(full_path)
 
@@ -581,7 +586,8 @@ def reconcile_media_catalog_registry():
     video_extensions = (
         ".mp4", ".mov", ".mkv", ".avi", ".m4v", ".mts", ".m2ts", ".3gp", ".webm"
     )
-    roots = [(relation["source_path"], image_extensions + video_extensions, relation)
+    audio_extensions = tuple(sorted(AUDIO_EXTENSIONS))
+    roots = [(relation["source_path"], image_extensions + video_extensions + audio_extensions, relation)
              for relation in _configured_source_roots()]
     discovered = inserted = errors = 0
     metadata_repairs = []
@@ -780,8 +786,12 @@ def get_verified_backup(filepath):
 
         extension = os.path.splitext(filepath)[1].lower()
         video_extensions = ('.mp4', '.mov', '.mkv', '.avi', '.m4v', '.mts', '.m2ts', '.3gp', '.webm')
-        corrupt, _ = (is_video_corrupt(backup_path) if extension in video_extensions
-                      else is_image_corrupt(backup_path))
+        if extension in AUDIO_EXTENSIONS:
+            corrupt, _ = is_audio_corrupt(backup_path)
+        elif extension in video_extensions:
+            corrupt, _ = is_video_corrupt(backup_path)
+        else:
+            corrupt, _ = is_image_corrupt(backup_path)
         if corrupt:
             return None, None, "backup_format_invalid"
     except OSError:
