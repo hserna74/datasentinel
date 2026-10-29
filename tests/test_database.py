@@ -17,6 +17,16 @@ class DatabasePolicyTests(unittest.TestCase):
             with self.assertRaises(sqlite3.ProgrammingError):
                 conn.execute("SELECT 1")
 
+    def test_foreign_keys_are_enabled_on_every_connection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = os.path.join(temp, "photos.db")
+            with connect_db(path) as conn:
+                self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+                conn.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+                conn.execute("CREATE TABLE child (parent_id INTEGER REFERENCES parent(id))")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("INSERT INTO child(parent_id) VALUES (404)")
+
     def test_configure_database_enables_wal(self):
         with tempfile.TemporaryDirectory() as temp:
             path = os.path.join(temp, "photos.db")
