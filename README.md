@@ -261,12 +261,11 @@ DataSentinel should complement, not replace, an independent backup strategy and 
 
 Potential future improvements under consideration include:
 
-- [ ] Configurable alerts when the last successful backup verification is older than a user-defined threshold.
 - [ ] Optional email summaries for independent backup-verification runs.
 - [ ] Expanded file integrity validation for additional data types.
 - [ ] Further improvements to backup monitoring and reporting.
 
-The application already supports configurable file-extension exclusions and optional SMTP notifications for integrity scans and backup runs. Roadmap items above are proposals, not promises of availability. See the [User Guide](docs/USER_GUIDE.md) for practical operating instructions.
+The application already supports configurable file-extension exclusions, warnings when backup verification is stale, and optional SMTP notifications for integrity scans and backup runs. Remaining roadmap items are proposals, not promises of availability. See the [User Guide](docs/USER_GUIDE.md) for practical operating instructions. The planned stabilization work is tracked in [Plan de estabilización P0–P2](docs/PLAN_ESTABILIZACION_P0_P2.md).
 
 ## 🐛 Troubleshooting
 
