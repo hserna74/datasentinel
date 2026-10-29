@@ -80,13 +80,9 @@ def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     configure_database(DB_PATH)
     conn = connect_db(DB_PATH)
-    # Remove legacy photo-similarity state; backups and CRC checks do not use it.
-    try:
-        conn.execute("DELETE FROM config WHERE key = 'photo_similarity_threshold'")
-    except sqlite3.OperationalError:
-        pass  # Fresh databases may not have the config table yet.
-    conn.execute("DROP TABLE IF EXISTS visual_hash_bands")
-    conn.execute("DROP TABLE IF EXISTS visual_hashes")
+    # Schema bootstrap is additive and non-destructive. A deployment that starts
+    # with a new SQLite file gets a clean schema; startup must never drop legacy
+    # tables or delete configuration values as a side effect.
     c = conn.cursor()
     
     # Tabla para el detalle de fotos
@@ -111,20 +107,6 @@ def init_db():
                   status TEXT,
                   backup_count INTEGER DEFAULT 0,
                   duration_seconds REAL DEFAULT 0)''')
-
-    # Compatibilidad con bases de datos creadas en versiones anteriores
-    c.execute("PRAGMA table_info(scans)")
-    scan_columns = {row[1] for row in c.fetchall()}
-    if "backup_count" not in scan_columns:
-        c.execute("ALTER TABLE scans ADD COLUMN backup_count INTEGER DEFAULT 0")
-    if "duration_seconds" not in scan_columns:
-        c.execute("ALTER TABLE scans ADD COLUMN duration_seconds REAL DEFAULT 0")
-
-    # CRC32 cache compatible con bases de datos existentes.
-    c.execute("PRAGMA table_info(photos)")
-    photo_columns = {row[1] for row in c.fetchall()}
-    if "crc32" not in photo_columns:
-        c.execute("ALTER TABLE photos ADD COLUMN crc32 TEXT")
 
     c.execute('''CREATE TABLE IF NOT EXISTS backup_manifest
                  (filepath TEXT PRIMARY KEY,
@@ -181,7 +163,6 @@ def init_db():
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('integrity_validity_hours', '8')")
-    c.execute("DELETE FROM config WHERE key IN ('scan_interval_hours', 'backup_verify_interval_hours')")
 
     debug_row = c.execute("SELECT value FROM config WHERE key = 'debug_mode'").fetchone()
     set_debug_mode(bool(debug_row and str(debug_row[0]).lower() == 'true'))
