@@ -1,21 +1,25 @@
 # Plan de estabilización P0–P2
 
-Este plan prioriza coherencia de datos y comportamiento antes de refactorizar módulos. Los cambios deben ser compatibles con bases SQLite existentes y no destructivos. También aborda la neutralidad del dominio en el esquema: los componentes genéricos no deben depender de nombres o conceptos exclusivos de fotos y vídeos.
+Este plan prioriza coherencia de datos y comportamiento antes de refactorizar módulos. Se autoriza una única reinicialización destructiva de la BBDD actual para esta transición, siempre que se confirme y documente que es la última limpieza general planificada. Antes de desplegarla deben estar definidos el esquema final, las relaciones, restricciones, índices y migraciones futuras. Los archivos de origen y las copias de seguridad no se borran. La BBDD nueva debe ser genérica y no depender de nombres o conceptos exclusivos de fotos y vídeos.
 
 ## P0 — Modelo de datos del manifiesto de copias y neutralidad del esquema
 
 - [ ] Inventariar tablas, columnas, índices, claves, consultas y rutas que usan nombres específicos de medios (por ejemplo, `photos`, `photo_checker.db` o términos que impliquen solo imágenes/vídeos); clasificar cada elemento como legado específico o infraestructura genérica.
 - [ ] Definir el modelo canónico genérico para archivos, catálogos, relaciones origen-destino, estado de integridad y ejecuciones. Mantener las tablas específicas de medios solo para las reglas de validación/historial que realmente sean exclusivas de ese flujo.
-- [ ] Diseñar una migración versionada e idempotente que preserve registros, claves y relaciones de bases de datos existentes. No eliminar ni renombrar tablas en producción sin migración, compatibilidad temporal y pruebas de rollback/recuperación.
+- [ ] Diseñar una transición única y explícita desde la BBDD actual al esquema nuevo. Se permite descartar los datos de la BBDD actual, pero solo después de confirmar la advertencia, conservar una copia de seguridad de la BBDD previa para contingencia y documentar exactamente qué se reinicia. No borrar archivos originales ni backups de usuario.
+- [ ] Introducir versionado de esquema desde la primera versión y migraciones incrementales idempotentes para todos los cambios posteriores. Evitar que las futuras actualizaciones requieran volver a vaciar la BBDD.
 - [ ] Desacoplar gradualmente la ruta/nombre físico de la base de datos de la identidad del producto; definir compatibilidad con instalaciones existentes que usan `/data/photo_checker.db` antes de cambiar el valor por defecto.
 - [ ] Revisar la nomenclatura pública y las consultas para que el flujo genérico use nombres neutrales, sin cambiar el comportamiento específico de la búsqueda de duplicados de fotografías.
+- [ ] Definir desde el inicio claves primarias/foráneas, `UNIQUE`, `CHECK` y política de borrado explícita; activar y verificar `PRAGMA foreign_keys=ON` en cada conexión.
+- [ ] Diseñar los índices junto con las consultas principales: claves foráneas consultadas, catálogo/relación habilitada, ruta y destino de copia, estado/fecha de ejecución, incidencias por ejecución y búsquedas del Centro de salud. Evitar índices redundantes y validar los planes con `EXPLAIN QUERY PLAN`.
+- [ ] Añadir pruebas de esquema que comprueben tablas, restricciones, índices, foreign keys y versión de BBDD en una instalación limpia; medir consultas representativas con volúmenes de prueba razonables.
 
 
 - [ ] Definir la identidad de una copia como relación origen-destino + ruta relativa/origen; no asumir que `filepath` identifica una única copia.
 - [ ] Añadir una migración idempotente desde el esquema legado `backup_manifest(filepath PRIMARY KEY, ...)`, conservando todos los registros que puedan recuperarse y sin borrar datos de usuario.
 - [ ] Actualizar escritores, lectores, verificación, recuperación y auditoría para consultar por copia/destino y evitar sobrescrituras entre destinos.
 - [ ] Mantener compatibilidad con instalaciones que solo tienen el destino global tradicional.
-- [ ] Añadir pruebas de migración desde DB antigua, mismo origen en dos destinos, re-ejecución de migración y rollback/errores de migración.
+- [ ] Añadir pruebas de transición única desde la BBDD antigua, creación limpia, mismo origen en dos destinos, re-ejecución de migraciones posteriores y rollback/errores de migración.
 
 **Criterios de aceptación:** el mismo archivo de origen puede tener dos copias independientes con CRC32/tamaño/ruta verificados sin que una sustituya a la otra; una operación genérica puede funcionar con archivos no multimedia sin depender de tablas llamadas `photos` ni de semántica exclusiva de medios.
 
@@ -39,6 +43,14 @@ Este plan prioriza coherencia de datos y comportamiento antes de refactorizar m�
 - [ ] Ejecutar la suite completa, pruebas de migración, build Docker y validación en NAS/Portainer antes de cerrar la fase.
 
 **Criterio de aceptación:** cambios estructurales pequeños, cubiertos por pruebas y sin cambios involuntarios en las interfaces públicas ni en la configuración existente.
+
+## Política de transición de BBDD
+
+- La pérdida de datos de la BBDD actual está autorizada para esta transición, pero debe ocurrir una sola vez y estar explícitamente documentada en la versión de despliegue.
+- Antes de reinicializar, crear una copia de contingencia de la BBDD y verificar que existe; no hace falta conservar sus datos en el modelo nuevo, pero sí poder investigar o volver atrás si el despliegue falla.
+- La transición debe ser idempotente: reiniciar o volver a arrancar la aplicación no debe volver a borrar datos nuevos.
+- Después de la transición, cualquier evolución del esquema se hará mediante migraciones versionadas y pruebas; no mediante borrado general.
+- Los índices se eligen a partir de patrones reales de consulta y cardinalidad, no por añadir índices indiscriminadamente a cada columna.
 
 ## Límites de alcance
 
