@@ -61,26 +61,17 @@ def ensure_operation_file_state_table(db_path):
                     PRIMARY KEY (operation, relation_id, filepath, destination_path)
                 )
             """)
-            columns = {row[1] for row in conn.execute("PRAGMA table_info(operation_file_state)")}
-            # Existing installations need these additional identity/change markers.
-            # Legacy integrity rows with a stored CRC have a compatibility path
-            # in cache_is_valid; other operations require these markers to match.
-            for column, declaration in (
-                ("source_ctime_ns", "INTEGER"),
-                ("source_inode", "INTEGER"),
-                ("destination_ctime_ns", "INTEGER"),
-                ("destination_inode", "INTEGER"),
-            ):
-                if column not in columns:
-                    conn.execute(f"ALTER TABLE operation_file_state ADD COLUMN {column} {declaration}")
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_operation_file_state_state
                 ON operation_file_state(operation, relation_id, state)
             """)
-            # Keep schema evolution versioned and additive. Migration v1 replaces
-            # the historical wide CRC index with the narrower grouping index.
-            from db_migrations import apply_schema_migrations
-            apply_schema_migrations(conn)
+            # Fresh-schema policy: create the narrow CRC grouping index directly.
+            # Existing databases are intentionally not migrated; deployment starts
+            # with a new SQLite file as agreed for this schema reset.
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_operation_file_state_crc_groups
+                ON operation_file_state(operation, state, source_crc, source_size)
+            """)
         _initialized_paths.add(normalized)
 
 
