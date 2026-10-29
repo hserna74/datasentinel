@@ -106,7 +106,7 @@ def run_photo_backup(db_path, media_dir, get_config_func, init_db_func, progress
     conn = connect_db(db_path)
     c = conn.cursor()
     # Seleccionar únicamente archivos marcados estrictamente como 'OK' tras la comprobación
-    c.execute("SELECT filepath FROM photos WHERE status = 'OK'")
+    c.execute("SELECT filepath FROM files WHERE status = 'OK'")
     healthy_photos = [row[0] for row in c.fetchall()]
     conn.close()
     
