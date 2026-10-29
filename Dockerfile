@@ -34,6 +34,7 @@ COPY database.py .
 COPY backup.py .
 COPY backup_recovery.py .
 COPY settings.py .
+COPY file_validation.py .
 COPY photo_validation.py .
 COPY filesystem_backup.py .
 COPY notifications.py .
