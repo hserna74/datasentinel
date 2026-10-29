@@ -40,6 +40,21 @@ Esta matriz parte de los SQL y esquemas presentes en la rama principal. Es una e
 | P1 | Contadores del Centro de salud por estado y últimos resultados | Para el nuevo modelo, índice por entidad/operación y estado; para ejecuciones, `(catalog_id, started_at DESC)` o equivalente si ese es el patrón de consulta | No crear índices sobre las tablas legacy de fotos como sustituto del modelo genérico. El Centro de salud debe consultar tanto el flujo genérico como el legado que se conserve. |
 | P1 | Búsqueda por CRC exacto | Añadir un índice que comience por CRC solo en la tabla que realmente almacena el checksum usado por esa consulta; considerar `(crc32, size)` o `(operation, state, crc32, size)` según el ámbito de búsqueda | Un índice únicamente en `crc32` puede ser adecuado para igualdad global, pero no reemplaza al índice compuesto si primero se filtra por operación/estado. No indexar CRCs de una tabla si el flujo consulta otra. |
 
+
+### Resultado de benchmark sintético inicial (SQLite local)
+
+Se hizo una prueba aislada en SQLite en memoria con 150.000 filas sintéticas de `operation_file_state`, manteniendo la clave primaria y el índice de estado, y comparando la consulta de agrupación por `source_crc, source_size` entre tres variantes. Se ejecutaron tres lecturas por variante y se tomó la media. Es una microprueba reproducible del patrón SQL, no una medición de NAS ni de la aplicación completa.
+
+| Variante | Tiempo medio por consulta | Índice CRC adicional | Tamaño total de la BBDD |
+|---|---:|---:|---:|
+| Sin índice CRC | 153,9 ms | 0 | 22,8 MB |
+| Índice compuesto estrecho `(operation, state, source_crc, source_size)` | 28,3 ms | 6,0 MB | 28,8 MB |
+| Índice compuesto ancho actual, incluyendo relación/ruta/metadatos | 30,4 ms | 10,8 MB | 33,6 MB |
+
+En esta muestra, el índice estrecho fue aproximadamente **5,4 veces más rápido** que no tener índice CRC y un **6,9 % más rápido** que el índice ancho; ocupó aproximadamente **4,8 MB menos** que el ancho. `EXPLAIN QUERY PLAN` mostró que ambos índices CRC permiten una búsqueda cubierta y eliminan el `TEMP B-TREE FOR GROUP BY`; sin ellos SQLite usó el índice de estado y creó ese árbol temporal.
+
+**Decisión provisional:** el índice estrecho es mejor candidato para el esquema nuevo. No se debe convertir aún en una afirmación de rendimiento de producción: la prueba fue en memoria, con datos sintéticos, sin concurrencia y sin medir el coste de escrituras ni I/O de NAS. Antes de cerrar el diseño hay que repetir con duplicados deliberados, distribución realista, lecturas y escrituras mixtas, tamaño persistente y versiones de SQLite equivalentes a Docker/NAS. La prueba también debe verificar el filtro de extensiones fotográficas en la consulta real de duplicados; el benchmark SQL por sí solo no valida esa regla de negocio.
+
 ### Reglas de aceptación de rendimiento
 
 - [ ] Registrar el SQL exacto de cada consulta crítica y el número aproximado de filas que procesa.
