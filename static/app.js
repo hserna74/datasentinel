@@ -815,6 +815,10 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                         '<td><code>' + escapeFilesystemText(rel.destination_path || (UI_LANGUAGE === 'en' ? 'Not configured' : 'Sin configurar')) + '</code></td>' +
                         '<td>' + (rel.source_read_only ? (UI_LANGUAGE === 'en' ? 'Yes' : 'Sí') : (UI_LANGUAGE === 'en' ? 'No' : 'No')) + '</td>' +
                         '<td>' + (rel.enabled ? (UI_LANGUAGE === 'en' ? 'Active' : 'Activa') : (UI_LANGUAGE === 'en' ? 'Disabled' : 'Inactiva')) + '</td>' +
+                        '<td><label><input type="checkbox" ' + (rel.dynamic_monitoring ? 'checked' : '') +
+                        ' onchange="setFilesystemBackupMonitoring(' + rel.id + ', this.checked)"> ' +
+                        (rel.dynamic_monitoring ? (UI_LANGUAGE === 'en' ? 'On' : 'Sí') : (UI_LANGUAGE === 'en' ? 'Off' : 'No')) +
+                        '</label></td>' +
                         '<td><button type="button" class="button-secondary" onclick="deleteFilesystemBackupRelation(' + rel.id + ')">' +
                         (UI_LANGUAGE === 'en' ? 'Delete' : 'Eliminar') + '</button></td></tr>').join('');
                 })
@@ -832,7 +836,8 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                 source_path: document.getElementById('fs-backup-source').value.trim(),
                 destination_path: document.getElementById('fs-backup-destination').value.trim(),
                 source_read_only: document.getElementById('fs-backup-read-only').checked,
-                enabled: document.getElementById('fs-backup-enabled').checked
+                enabled: document.getElementById('fs-backup-enabled').checked,
+                dynamic_monitoring: document.getElementById('fs-backup-dynamic-monitoring').checked
             };
             message.textContent = UI_LANGUAGE === 'en' ? 'Saving…' : 'Guardando…';
             fetch('/api/filesystem-backups', {
@@ -846,10 +851,49 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                     return;
                 }
                 document.getElementById('fs-backup-name').value = '';
-                message.textContent = UI_LANGUAGE === 'en' ? 'Relation added.' : 'Relación añadida.';
+                if (data.dynamic_monitoring && !data.watching) {
+                    message.textContent = !data.catalog_enabled
+                        ? (UI_LANGUAGE === 'en' ? 'Setting saved; monitoring starts when the catalog is active.' : 'Configuración guardada; la supervisión se iniciará cuando el catálogo esté activo.')
+                        : (UI_LANGUAGE === 'en'
+                            ? 'Relation saved, but real-time monitoring is inactive. Check the NAS inotify watch limit and source mount.'
+                            : 'Relación guardada, pero la supervisión en tiempo real está inactiva. Comprueba el límite INOTIFY del NAS y el montaje del origen.');
+                } else {
+                    message.textContent = UI_LANGUAGE === 'en' ? 'Relation added.' : 'Relación añadida.';
+                }
                 loadFilesystemBackupRelations();
             })
             .catch(() => { message.textContent = UI_LANGUAGE === 'en' ? 'Communication error.' : 'Error de comunicación.'; });
+        }
+
+        function setFilesystemBackupMonitoring(id, enabled) {
+            const message = document.getElementById('fs-backup-message');
+            fetch('/api/filesystem-backups/' + encodeURIComponent(id), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ dynamic_monitoring: Boolean(enabled) })
+            })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ ok, data }) => {
+                if (!ok) {
+                    message.textContent = data.message || (UI_LANGUAGE === 'en' ? 'Could not update monitoring.' : 'No se pudo actualizar la supervisión.');
+                    loadFilesystemBackupRelations();
+                    return;
+                }
+                if (enabled && !data.watching) {
+                    message.textContent = !data.catalog_enabled
+                        ? (UI_LANGUAGE === 'en' ? 'Setting saved; monitoring starts when the catalog is active.' : 'Configuración guardada; la supervisión se iniciará cuando el catálogo esté activo.')
+                        : (UI_LANGUAGE === 'en'
+                            ? 'Setting saved, but real-time monitoring is inactive. Check the NAS inotify watch limit and source mount.'
+                            : 'Configuración guardada, pero la supervisión en tiempo real está inactiva. Comprueba el límite INOTIFY del NAS y el montaje del origen.');
+                } else {
+                    message.textContent = UI_LANGUAGE === 'en' ? 'Monitoring setting saved.' : 'Configuración de supervisión guardada.';
+                }
+                loadFilesystemBackupRelations();
+            })
+            .catch(() => {
+                message.textContent = UI_LANGUAGE === 'en' ? 'Communication error.' : 'Error de comunicación.';
+                loadFilesystemBackupRelations();
+            });
         }
 
         function deleteFilesystemBackupRelation(id) {
