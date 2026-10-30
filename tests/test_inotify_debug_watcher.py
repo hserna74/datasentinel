@@ -1,7 +1,7 @@
 import os
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from watchdog.events import FileClosedEvent, FileCreatedEvent, FileDeletedEvent, FileMovedEvent
 
@@ -53,19 +53,21 @@ class InotifyDebugWatcherTests(unittest.TestCase):
         self.assertTrue(_is_ignored_path("/media/Video/Test/@eaDir/thumb.jpg"))
         self.assertFalse(_is_ignored_path("/media/Video/Test/fichero.txt"))
 
-    @patch.dict(os.environ, {"DATASENTINEL_INOTIFY_DEBUG_PATH": ""})
     @patch("inotify_debug_watcher.platform.system", return_value="Linux")
     @patch("inotify_debug_watcher.Observer")
     def test_observes_only_configured_test_folder_non_recursively(self, observer_cls, _platform):
-        with tempfile.TemporaryDirectory() as test_dir:
-            observer = observer_cls.return_value
-            watcher = start_inotify_debug_watcher([
-                {"id": 7, "name": "Grabaciones", "source_path": os.path.dirname(test_dir)}
-            ])
+        with tempfile.TemporaryDirectory() as catalog_root:
+            test_dir = os.path.join(catalog_root, "Test")
+            os.mkdir(test_dir)
+            with patch.dict(os.environ, {"DATASENTINEL_INOTIFY_DEBUG_PATH": test_dir}):
+                observer = observer_cls.return_value
+                watcher = start_inotify_debug_watcher([
+                    {"id": 7, "name": "Grabaciones", "source_path": catalog_root}
+                ])
             observer.schedule.assert_called_once()
             args, kwargs = observer.schedule.call_args
-            self.assertEqual(args[1], os.path.realpath(test_dir) if False else os.path.realpath("/media/Video/Test"))
-            self.assertIs(kwargs.get("recursive", False), False)
+            self.assertEqual(args[1], os.path.realpath(test_dir))
+            self.assertIs(kwargs.get("recursive"), False)
             observer.start.assert_called_once()
             self.assertIsNotNone(watcher)
 
