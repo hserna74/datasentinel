@@ -35,6 +35,7 @@ COPY backup.py .
 COPY backup_recovery.py .
 COPY settings.py .
 COPY file_validation.py .
+COPY inotify_debug_watcher.py .
 COPY pdf_validation.py .
 COPY photo_validation.py .
 COPY filesystem_backup.py .

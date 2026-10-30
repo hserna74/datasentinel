@@ -8,3 +8,4 @@ setuptools
 urllib3
 msgpack
 pypdf
+watchdog>=4.0,<7.0
