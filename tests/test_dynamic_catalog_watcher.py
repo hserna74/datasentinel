@@ -81,6 +81,22 @@ class DynamicCatalogWatcherTests(unittest.TestCase):
                 self.assertEqual({item["id"] for item in scheduled_handler.relations}, {10, 11})
             finally:
                 watcher.stop()
+    def test_manager_can_enable_first_catalog_without_restarting_application(self):
+        with tempfile.TemporaryDirectory() as root:
+            relation = {"id": 3, "name": "Catálogo nuevo", "source_path": root,
+                        "enabled": True, "dynamic_monitoring": True}
+            with patch("dynamic_catalog_watcher.Observer", FakeObserver), \\
+                 patch("dynamic_catalog_watcher._read_kernel_limit",
+                       side_effect=lambda name: 65536 if name == "max_user_watches" else 128):
+                watcher = DynamicCatalogWatcher([], lambda *_: None, lambda: set(),
+                                                lambda: set(), reserve_watches=0)
+                self.assertFalse(watcher.observer.started)
+                self.assertTrue(watcher.refresh([relation]))
+            try:
+                self.assertTrue(watcher.observer.started)
+                self.assertEqual(len(watcher.observer.scheduled), 1)
+            finally:
+                watcher.stop()
     def test_insufficient_kernel_watch_limit_does_not_start_partial_monitoring(self):
         with tempfile.TemporaryDirectory() as root:
             os.makedirs(os.path.join(root, "one", "two"))
