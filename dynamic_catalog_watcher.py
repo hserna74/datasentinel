@@ -112,12 +112,15 @@ class DynamicCatalogWatcher:
         reserve = max(1024, required) if self.reserve_watches is None else self.reserve_watches
         needed = required + reserve
         enough_watches = kernel_limit is not None and kernel_limit >= needed
-        enough_instances = instances_limit is not None and instances_limit >= len(roots) + 1
+        debug_enabled = os.getenv("DATASENTINEL_INOTIFY_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
+        instances_required = len(roots) + 1 + int(debug_enabled)
+        enough_instances = instances_limit is not None and instances_limit >= instances_required
         self.last_capacity = {
             "directories_required": required,
             "reserve_watches": reserve,
             "kernel_max_user_watches": kernel_limit,
             "kernel_max_user_instances": instances_limit,
+            "inotify_instances_required": instances_required,
             "catalog_roots": len(roots),
             "ready": bool(enough_watches and enough_instances),
         }
@@ -132,7 +135,7 @@ class DynamicCatalogWatcher:
             logger.error(
                 "Supervisión dinámica no iniciada: se necesitan al menos %s instancias "
                 "INOTIFY y fs.inotify.max_user_instances=%s.",
-                len(roots), instances_limit,
+                instances_required, instances_limit,
             )
         return enough_watches and enough_instances
 
