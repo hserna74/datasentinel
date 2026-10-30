@@ -68,6 +68,19 @@ def ensure_filesystem_backup_table(db_path):
             conn.execute("DROP TABLE filesystem_backup_relations")
             conn.execute("ALTER TABLE filesystem_backup_relations_new RENAME TO filesystem_backup_relations")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_fs_backup_enabled ON filesystem_backup_relations(enabled)")
+        # Dynamic monitoring belongs to the catalog/source, not to a backup destination.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS filesystem_catalog_settings (
+                source_path TEXT PRIMARY KEY,
+                dynamic_monitoring INTEGER NOT NULL DEFAULT 0,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        conn.execute("""
+            INSERT OR IGNORE INTO filesystem_catalog_settings (source_path, dynamic_monitoring)
+            SELECT DISTINCT source_path, 0 FROM filesystem_backup_relations
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_catalog_settings_monitoring ON filesystem_catalog_settings(dynamic_monitoring)")
 
 
 DEFAULT_FILE_TYPE_EXTENSIONS = {
@@ -161,15 +174,20 @@ def classify_file_type(path, db_path, configured=None):
 
 def list_filesystem_backup_relations(db_path, enabled_only=False):
     ensure_filesystem_backup_table(db_path)
-    query = "SELECT id, name, source_path, destination_path, source_read_only, enabled FROM filesystem_backup_relations"
+    query = """
+        SELECT r.id, r.name, r.source_path, r.destination_path,
+               r.source_read_only, r.enabled, COALESCE(s.dynamic_monitoring, 0)
+        FROM filesystem_backup_relations AS r
+        LEFT JOIN filesystem_catalog_settings AS s ON s.source_path = r.source_path
+    """
     if enabled_only:
-        query += " WHERE enabled = 1"
-    query += " ORDER BY id"
+        query += " WHERE r.enabled = 1"
+    query += " ORDER BY r.id"
     with connect_db(db_path) as conn:
         rows = conn.execute(query).fetchall()
     return [
         {"id": row[0], "name": row[1], "source_path": row[2], "destination_path": row[3],
-         "source_read_only": bool(row[4]), "enabled": bool(row[5])}
+         "source_read_only": bool(row[4]), "enabled": bool(row[5]), "dynamic_monitoring": bool(row[6])}
         for row in rows
     ]
 
@@ -198,7 +216,7 @@ def validate_relation(name, source_path, destination_path):
 
 
 def add_filesystem_backup_relation(db_path, name, source_path, destination_path,
-                                   source_read_only=True, enabled=True):
+                                   source_read_only=True, enabled=True, dynamic_monitoring=False):
     name, source, destination = validate_relation(name, source_path, destination_path)
     ensure_filesystem_backup_table(db_path)
     with connect_db(db_path) as conn:
@@ -208,13 +226,73 @@ def add_filesystem_backup_relation(db_path, name, source_path, destination_path,
                VALUES (?, ?, ?, ?, ?)""",
             (name, source, destination, int(bool(source_read_only)), int(bool(enabled)))
         )
+        conn.execute(
+            """INSERT OR IGNORE INTO filesystem_catalog_settings
+               (source_path, dynamic_monitoring) VALUES (?, ?)""",
+            (source, int(bool(dynamic_monitoring))),
+        )
+        if dynamic_monitoring:
+            conn.execute(
+                """UPDATE filesystem_catalog_settings
+                   SET dynamic_monitoring=1, updated_at=CURRENT_TIMESTAMP
+                   WHERE source_path=?""", (source,)
+            )
         return cursor.lastrowid
+
+
+
+def update_filesystem_backup_relation(db_path, relation_id, *, name, source_path,
+                                       destination_path, source_read_only=True,
+                                       enabled=True, dynamic_monitoring=None):
+    """Update a relation and optionally its independent source-level setting."""
+    name, source, destination = validate_relation(name, source_path, destination_path)
+    ensure_filesystem_backup_table(db_path)
+    with connect_db(db_path) as conn:
+        previous = conn.execute("SELECT source_path FROM filesystem_backup_relations WHERE id=?",
+                                (int(relation_id),)).fetchone()
+        cursor = conn.execute(
+            """UPDATE filesystem_backup_relations
+               SET name=?, source_path=?, destination_path=?, source_read_only=?, enabled=?
+               WHERE id=?""",
+            (name, source, destination, int(bool(source_read_only)),
+             int(bool(enabled)), int(relation_id)),
+        )
+        if cursor.rowcount:
+            if dynamic_monitoring is None:
+                conn.execute(
+                    """INSERT OR IGNORE INTO filesystem_catalog_settings
+                       (source_path, dynamic_monitoring) VALUES (?, 0)""", (source,)
+                )
+            else:
+                conn.execute(
+                    """INSERT INTO filesystem_catalog_settings
+                       (source_path, dynamic_monitoring) VALUES (?, ?)
+                       ON CONFLICT(source_path) DO UPDATE SET
+                           dynamic_monitoring=excluded.dynamic_monitoring,
+                           updated_at=CURRENT_TIMESTAMP""",
+                    (source, int(bool(dynamic_monitoring))),
+                )
+            if previous and previous[0] != source:
+                conn.execute(
+                    """DELETE FROM filesystem_catalog_settings WHERE source_path=?
+                       AND NOT EXISTS (SELECT 1 FROM filesystem_backup_relations WHERE source_path=?)""",
+                    (previous[0], previous[0]),
+                )
+        return cursor.rowcount > 0
 
 
 def delete_filesystem_backup_relation(db_path, relation_id):
     ensure_filesystem_backup_table(db_path)
     with connect_db(db_path) as conn:
+        row = conn.execute("SELECT source_path FROM filesystem_backup_relations WHERE id = ?",
+                           (relation_id,)).fetchone()
         cursor = conn.execute("DELETE FROM filesystem_backup_relations WHERE id = ?", (relation_id,))
+        if row:
+            conn.execute(
+                """DELETE FROM filesystem_catalog_settings WHERE source_path=?
+                   AND NOT EXISTS (SELECT 1 FROM filesystem_backup_relations WHERE source_path=?)""",
+                (row[0], row[0]),
+            )
         return cursor.rowcount > 0
 
 
