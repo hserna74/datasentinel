@@ -86,7 +86,8 @@ class DynamicCatalogWatcher:
         self.lock = threading.RLock()
         self.scheduled = {}
         self.handlers = {}
-        self.timers = {}
+        self.pending = {}
+        self.flush_timer = None
         self.started = False
         self.stopped = False
         self.last_capacity = None
@@ -169,19 +170,23 @@ class DynamicCatalogWatcher:
             return
         key = (int(relation["id"]), candidate)
         with self.lock:
-            previous = self.timers.pop(key, None)
-            if previous:
-                previous.cancel()
-            timer = threading.Timer(
-                self.debounce_seconds, self._flush, args=(key, relation)
-            )
-            timer.daemon = True
-            self.timers[key] = timer
-            timer.start()
+            self.pending[key] = relation
+            # One debounce timer drains a batch of file events. Do not create
+            # one Python thread/timer for every file in a large directory copy.
+            if self.flush_timer is None:
+                self.flush_timer = threading.Timer(self.debounce_seconds, self._flush_pending)
+                self.flush_timer.daemon = True
+                self.flush_timer.start()
 
-    def _flush(self, key, relation):
+    def _flush_pending(self):
         with self.lock:
-            self.timers.pop(key, None)
+            batch = list(self.pending.items())
+            self.pending.clear()
+            self.flush_timer = None
+        for key, relation in batch:
+            self._flush_one(key, relation)
+
+    def _flush_one(self, key, relation):
         if self.stopped:
             return
         path = key[1]
@@ -264,9 +269,10 @@ class DynamicCatalogWatcher:
     def stop(self):
         self.stopped = True
         with self.lock:
-            timers = list(self.timers.values())
-            self.timers.clear()
-        for timer in timers:
+            timer = self.flush_timer
+            self.flush_timer = None
+            self.pending.clear()
+        if timer:
             timer.cancel()
         if self.started:
             self.observer.stop()
