@@ -201,14 +201,18 @@ class DynamicCatalogWatcher:
         """Apply the persisted monitoring configuration without restarting Flask."""
         desired = [item for item in (relations or [])
                    if item.get("enabled") and item.get("dynamic_monitoring")]
-        missing = [item for item in desired
-                   if not os.path.isdir(str(item.get("source_path") or ""))]
-        if missing:
-            logger.error("Supervisión dinámica no iniciada: origen no accesible para los catálogos %s",
-                         [item.get("name") for item in missing])
-            return False
-        roots, required, kernel_limit, instance_limit = self._capacity(desired)
+        missing_sources = [item for item in desired
+                           if not os.path.isdir(str(item.get("source_path") or ""))]
+        available = [item for item in desired
+                     if os.path.isdir(str(item.get("source_path") or ""))]
+        roots, required, kernel_limit, instance_limit = self._capacity(available)
         capacity_ok = self._capacity_ok(roots, required, kernel_limit, instance_limit)
+        if missing_sources:
+            logger.error("Supervisión dinámica sin cobertura para orígenes inaccesibles: %s",
+                         [item.get("name") for item in missing_sources])
+            if self.last_capacity is not None:
+                self.last_capacity["missing_sources"] = [item.get("source_path") for item in missing_sources]
+                self.last_capacity["ready"] = False
         desired_by_root = {item[0]: item for item in roots}
         with self.lock:
             # One recursive watch group per distinct source path. When the set
@@ -249,7 +253,7 @@ class DynamicCatalogWatcher:
             "límite kernel=%s watches; reserva=%s.",
             len(roots), required, kernel_limit, self.reserve_watches,
         )
-        return True
+        return bool(capacity_ok and not missing_sources)
 
     def status(self):
         return dict(self.last_capacity or {})
@@ -275,7 +279,8 @@ def start_dynamic_catalog_watcher(relations, enqueue, excluded_folders,
         relations, enqueue, excluded_folders, excluded_extensions,
         reserve_watches=reserve_watches,
     )
-    if not watcher.scheduled and relations:
-        # Keep the object available so a later settings change can retry refresh().
-        logger.warning("La supervisión dinámica permanece inactiva por límites del kernel.")
+    if not relations:
+        logger.info("No hay catálogos supervisados al inicio; el gestor queda disponible para cambios posteriores.")
+    elif not watcher.scheduled:
+        logger.warning("La supervisión dinámica permanece inactiva por límites del kernel u origen no accesible.")
     return watcher
