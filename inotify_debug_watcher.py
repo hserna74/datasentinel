@@ -1,4 +1,4 @@
-"""Read-only inotify diagnostics for configured catalog source paths.
+"""Read-only inotify diagnostics for one explicitly selected test directory.
 
 This module only reports filesystem events. It deliberately does not enqueue
 work, inspect file contents, calculate checksums, or write to the DataSentinel DB.
@@ -18,6 +18,7 @@ _TEMP_SUFFIXES = (
     ".crdownload", ".download",
 )
 _IGNORED_COMPONENTS = {"@eaDir", "#recycle", "@Recycle", ".snapshot", "lost+found"}
+_DEFAULT_TEST_PATH = "/media/Video/Test"
 
 
 def _enabled(value):
@@ -50,8 +51,6 @@ class InotifyChangeHandler(FileSystemEventHandler):
         self._timers = {}
 
     def _queue_log(self, event_type, path, destination=None):
-        # For moves, filter by the final destination. A temporary upload file
-        # renamed to its final name is a meaningful change and must be reported.
         if destination:
             if _is_ignored_path(destination):
                 return
@@ -92,13 +91,10 @@ class InotifyChangeHandler(FileSystemEventHandler):
             )
 
     def on_closed(self, event):
-        # Linux inotify IN_CLOSE_WRITE: log after the writer closes the file.
         if not event.is_directory:
             self._queue_log("WRITE_CLOSED", event.src_path)
 
     def on_created(self, event):
-        # File creation is normally followed by IN_CLOSE_WRITE; report directory
-        # creation here and let close-write report the completed file contents.
         if event.is_directory:
             self._queue_log("DIRECTORY_CREATED", event.src_path)
 
@@ -138,54 +134,65 @@ class InotifyDebugWatcher:
 
 
 def start_inotify_debug_watcher(catalog_relations):
-    """Watch active catalog source roots and log changes; never process files."""
+    """Watch only DATASENTINEL_INOTIFY_DEBUG_PATH, non-recursively.
+
+    The test path must be an existing directory contained in an enabled catalog
+    source root. This prevents accidentally watching the full catalog or an
+    unrelated filesystem location.
+    """
     if platform.system() != "Linux":
         logger.warning("INOTIFY_DEBUG no iniciado: el observador requiere Linux.")
         return None
 
-    roots = []
+    test_path = os.path.realpath(
+        os.environ.get("DATASENTINEL_INOTIFY_DEBUG_PATH", _DEFAULT_TEST_PATH).strip()
+        or _DEFAULT_TEST_PATH
+    )
+    if not os.path.isdir(test_path):
+        logger.warning(
+            "INOTIFY_DEBUG carpeta de prueba no accesible: path=%s", test_path,
+        )
+        return None
+
+    matching_catalog = None
     for relation in catalog_relations or []:
         source = str(relation.get("source_path") or "").strip()
         if not source:
             continue
-        root = os.path.realpath(source)
-        if not os.path.isdir(root):
-            logger.warning(
-                "INOTIFY_DEBUG catálogo no accesible: catalog=%s path=%s",
-                relation.get("name") or relation.get("id"), source,
+        source_root = os.path.realpath(source)
+        try:
+            inside_source = os.path.commonpath([source_root, test_path]) == source_root
+        except ValueError:
+            inside_source = False
+        if inside_source:
+            matching_catalog = str(
+                relation.get("name") or relation.get("id") or "Catálogo"
             )
-            continue
-        if any(root == existing or root.startswith(existing + os.sep)
-               for existing, _name in roots):
-            continue
-        roots = [(existing, name) for existing, name in roots
-                 if not existing.startswith(root + os.sep)]
-        roots.append((root, str(relation.get("name") or relation.get("id") or "Catálogo")))
+            break
 
-    if not roots:
-        logger.warning("INOTIFY_DEBUG activado, pero no hay rutas de origen accesibles para observar.")
+    if matching_catalog is None:
+        logger.warning(
+            "INOTIFY_DEBUG ruta de prueba fuera de los orígenes de catálogo habilitados: path=%s",
+            test_path,
+        )
         return None
 
-    # The dedicated logger emits DEBUG even when general application debug is off.
     logger.setLevel(logging.DEBUG)
     observer = Observer()
-    handlers = []
+    handler = InotifyChangeHandler(matching_catalog, test_path)
     try:
-        for root, catalog_name in roots:
-            handler = InotifyChangeHandler(catalog_name, root)
-            observer.schedule(handler, root, recursive=True)
-            handlers.append(handler)
+        # Critical: never recurse into the catalog tree. One watch for this folder.
+        observer.schedule(handler, test_path, recursive=False)
         observer.start()
     except Exception:
         observer.stop()
-        for handler in handlers:
-            handler.stop_pending_logs()
+        handler.stop_pending_logs()
         logger.exception("No se pudo iniciar el observador inotify de diagnóstico.")
         return None
 
-    for root, catalog_name in roots:
-        logger.info(
-            "INOTIFY_DEBUG observando catálogo=%s ruta=%s (solo diagnóstico; sin procesamiento)",
-            catalog_name, root,
-        )
-    return InotifyDebugWatcher(observer, handlers)
+    logger.info(
+        "INOTIFY_DEBUG observando únicamente carpeta=%s catálogo=%s "
+        "(recursive=false; solo diagnóstico; sin procesamiento)",
+        test_path, matching_catalog,
+    )
+    return InotifyDebugWatcher(observer, [handler])
