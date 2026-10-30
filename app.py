@@ -1338,7 +1338,7 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
                 (filepath, file_status, detail, stat_after.st_mtime,
                  stat_after.st_size, crc),
             )
-        manifest_state = "completed" if validation_status == "VALIDATED" else "invalid" if validation_status == "INVALID" else "pending"
+        manifest_state = "completed" if validation_status == "VALIDATED" else "invalid" if validation_status == "INVALID" else "unvalidated"
         mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
                         state=manifest_state, source_crc=crc, detail=detail,
                         verified=(validation_status == "VALIDATED"))
