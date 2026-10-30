@@ -9,6 +9,7 @@ from datetime import datetime
 
 from backup import calculate_crc32
 from file_validation import AUDIO_EXTENSIONS, is_audio_corrupt, is_image_corrupt, is_video_corrupt
+from pdf_validation import validate_pdf
 from database import collect_sqlite_metrics, connect_db
 from operation_manifest import (
     backup_cache_ttl_seconds, cache_is_valid,
@@ -242,17 +243,7 @@ def _semantic_validation(path, db_path=None, configured_extensions=None):
                 return "UNVALIDATED", detail
             return ("INVALID" if corrupt else "VALIDATED", detail or "")
         if ext == ".pdf":
-            try:
-                from pypdf import PdfReader
-                reader = PdfReader(path, strict=True)
-                if reader.is_encrypted:
-                    return "UNVALIDATED", "PDF cifrado: solo se ha comprobado el CRC."
-                _ = len(reader.pages)
-                return "VALIDATED", ""
-            except ImportError:
-                return "UNVALIDATED", "No hay validador PDF instalado; se ha comprobado el CRC."
-            except Exception as exc:
-                return "INVALID", str(exc)
+            return validate_pdf(path)
         if ext in DOCUMENT_EXTENSIONS:
             return "UNVALIDATED", "No hay validador semántico instalado para este formato; se ha comprobado el CRC."
         return "UNVALIDATED", "Categoría Otros: comprobación CRC sin validador semántico disponible."
