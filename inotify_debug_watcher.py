@@ -50,9 +50,12 @@ class InotifyChangeHandler(FileSystemEventHandler):
         self._timers = {}
 
     def _queue_log(self, event_type, path, destination=None):
-        if _is_ignored_path(path):
-            return
-        if destination and _is_ignored_path(destination) and _is_ignored_path(path):
+        # For moves, filter by the final destination. A temporary upload file
+        # renamed to its final name is a meaningful change and must be reported.
+        if destination:
+            if _is_ignored_path(destination):
+                return
+        elif _is_ignored_path(path):
             return
         key = (event_type, os.path.normcase(os.path.realpath(path)),
                os.path.normcase(os.path.realpath(destination)) if destination else "")

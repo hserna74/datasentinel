@@ -33,6 +33,15 @@ class InotifyDebugWatcherTests(unittest.TestCase):
         self.assertIn("/media/Photos/final.jpg", debug.call_args.args)
 
     @patch("inotify_debug_watcher.logger.debug")
+    def test_temporary_upload_renamed_to_final_name_is_reported(self, debug):
+        self.handler.on_moved(FileMovedEvent(
+            "/media/Photos/upload.part", "/media/Photos/final.jpg"
+        ))
+        debug.assert_called_once()
+        self.assertIn("FILE_MOVED", debug.call_args.args[0])
+        self.assertIn("/media/Photos/final.jpg", debug.call_args.args)
+
+    @patch("inotify_debug_watcher.logger.debug")
     def test_delete_logs_file(self, debug):
         self.handler.on_deleted(FileDeletedEvent("/media/Photos/old.jpg"))
         debug.assert_called_once()
