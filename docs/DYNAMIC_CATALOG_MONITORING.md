@@ -44,18 +44,16 @@ En DSM, se puede utilizar **Panel de control → Programador de tareas → Crear
 ```sh
 #!/bin/sh
 WATCHES=65536
+sleep 90
 echo "$WATCHES" > /proc/sys/fs/inotify/max_user_watches
-(
-    sleep 90
-    echo "$WATCHES" > /proc/sys/fs/inotify/max_user_watches
-) &
+cat /proc/sys/fs/inotify/max_user_watches
 ```
 
-Algunas versiones de DSM pueden restablecer los límites durante el arranque; por eso el ejemplo vuelve a aplicarlo tras una espera. Verificar el valor después del arranque del NAS y después de actualizaciones de DSM. La persistencia debe probarse en la versión concreta de DSM antes de considerar la supervisión dinámica operativa.
+La espera permite que finalicen las tareas tempranas de arranque que pudieran restablecer el valor. Verificar el resultado después del arranque del NAS y después de actualizaciones de DSM. La persistencia debe probarse en la versión concreta de DSM antes de considerar la supervisión dinámica operativa.
 
 ## Otros límites
 
-- `max_user_instances=128` es suficiente para los dos catálogos actuales: se crea una instancia INOTIFY por catálogo supervisado (más una instancia opcional si está activado el watcher de diagnóstico).
+- `max_user_instances=128` es suficiente para los dos orígenes actuales. Con la versión de Watchdog fijada por `requirements.txt` (`>=4,<7`), cada raíz programada recursivamente crea una instancia INOTIFY; se reserva además una instancia de margen y otra si está activado el watcher de diagnóstico. El requisito exacto se calcula al iniciar y se registra en los logs.
 - `max_queued_events=16384` limita la cola de eventos por instancia. INOTIFY puede descartar eventos si la cola se desborda; la reconciliación periódica sigue siendo necesaria para recuperar cambios que no se hayan procesado.
 - Si el límite de watches no deja al menos el doble de margen respecto al árbol actual, DataSentinel no inicia nuevos watches y registra un error explícito. No informa de cobertura dinámica completa cuando el kernel no ofrece capacidad suficiente.
 - Los límites son por UID real y se comparten con otros programas. El margen de capacidad ayuda, pero debe tenerse en cuenta el uso de otros servicios.
