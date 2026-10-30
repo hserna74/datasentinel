@@ -6,7 +6,7 @@ La supervisión dinámica utiliza INOTIFY del kernel Linux a través de Watchdog
 
 La opción se persiste en la tabla SQLite `filesystem_catalog_settings`, con `source_path` como clave del catálogo. Es independiente de `filesystem_backup_relations`: varias relaciones/destinos que apunten al mismo origen comparten la misma política dinámica. Los catálogos existentes se inicializan con supervisión desactivada.
 
-INOTIFY necesita un watch por cada directorio del árbol supervisado; no hace falta un watch por fichero. Watchdog en modo recursivo administra esos watches con una instancia INOTIFY por catálogo. Evita programar un observador independiente por carpeta, ya que eso agotaría el límite de instancias del usuario.
+INOTIFY necesita un watch por cada directorio del árbol supervisado; no hace falta un watch por fichero. Watchdog en modo recursivo administra esos watches mediante un grupo recursivo por ruta de origen distinta. En la versión de Watchdog fijada por el proyecto, cada raíz programada consume una instancia INOTIFY; catálogos que comparten exactamente el mismo origen comparten el grupo y sus eventos se distribuyen a cada relación. Evita programar un observador independiente por subdirectorio, ya que multiplicaría las instancias.
 
 En el NAS de referencia se han contado aproximadamente 29.593 directorios entre los dos orígenes. La aplicación exige que `fs.inotify.max_user_watches` sea al menos el doble del número estimado de directorios, para dejar margen a crecimiento y otros procesos. Con el inventario actual, el valor recomendado es **65.536**.
 
