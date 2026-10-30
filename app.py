@@ -738,6 +738,13 @@ from backup_verification import ensure_verification_tables
 ensure_verification_tables(DB_PATH)
 cleanup_orphaned_scans()
 
+# Observador opcional de diagnóstico: solo registra eventos inotify en los
+# orígenes configurados. No crea tareas ni invoca validadores o CRC.
+inotify_debug_watcher = None
+if os.getenv("DATASENTINEL_INOTIFY_DEBUG", "").strip().lower() in ("1", "true", "yes", "on"):
+    from inotify_debug_watcher import start_inotify_debug_watcher
+    inotify_debug_watcher = start_inotify_debug_watcher(_configured_source_roots())
+
 # Programador: las tareas se cargan desde SQLite al registrar las rutas.
 scheduler = BackgroundScheduler(daemon=True)
 scheduler.add_job(
