@@ -177,6 +177,8 @@ def register_configuration_routes(app, core):
         if request.method == 'GET':
             return jsonify({"relations": list_filesystem_backup_relations(DB_PATH)})
         data = request.get_json(silent=True) or {}
+        if not isinstance(data.get('dynamic_monitoring', False), bool):
+            return jsonify({"result": "error", "message": "dynamic_monitoring debe ser booleano."}), 400
         try:
             relation_id = add_filesystem_backup_relation(
                 DB_PATH,
@@ -185,8 +187,17 @@ def register_configuration_routes(app, core):
                 data.get('destination_path'),
                 source_read_only=data.get('source_read_only', True),
                 enabled=data.get('enabled', True),
+                dynamic_monitoring=data.get('dynamic_monitoring', False),
             )
-            return jsonify({"result": "saved", "id": relation_id}), 201
+            saved_relation = next(item for item in list_filesystem_backup_relations(DB_PATH)
+                                  if int(item["id"]) == relation_id)
+            watcher = getattr(core, 'dynamic_catalog_watcher', None)
+            refresh_ok = watcher.refresh(core._configured_source_roots()) if watcher else False
+            watching = bool(saved_relation["dynamic_monitoring"] and saved_relation["enabled"] and refresh_ok)
+            return jsonify({"result": "saved", "id": relation_id,
+                            "dynamic_monitoring": saved_relation["dynamic_monitoring"],
+                            "catalog_enabled": saved_relation["enabled"],
+                            "watching": watching}), 201
         except ValueError as exc:
             return jsonify({"result": "error", "message": str(exc)}), 400
         except Exception as exc:
@@ -197,10 +208,41 @@ def register_configuration_routes(app, core):
             logger.exception("No se pudo guardar la relación de backup")
             return jsonify({"result": "error", "message": "No se pudo guardar la relación."}), 500
 
+    @app.route('/api/filesystem-backups/<int:relation_id>', methods=['PUT'])
+    def update_filesystem_backup_api(relation_id):
+        from filesystem_backup import list_filesystem_backup_relations, update_filesystem_backup_relation
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data.get('dynamic_monitoring'), bool):
+            return jsonify({"result": "error", "message": "dynamic_monitoring debe ser booleano."}), 400
+        relation = next((item for item in list_filesystem_backup_relations(DB_PATH)
+                         if int(item["id"]) == relation_id), None)
+        if relation is None:
+            return jsonify({"result": "not_found"}), 404
+        try:
+            update_filesystem_backup_relation(
+                DB_PATH, relation_id, name=relation["name"],
+                source_path=relation["source_path"],
+                destination_path=relation.get("destination_path"),
+                source_read_only=relation.get("source_read_only", True),
+                enabled=relation.get("enabled", True),
+                dynamic_monitoring=data["dynamic_monitoring"],
+            )
+            watcher = getattr(core, 'dynamic_catalog_watcher', None)
+            refresh_ok = watcher.refresh(core._configured_source_roots()) if watcher else False
+            watching = bool(data["dynamic_monitoring"] and relation["enabled"] and refresh_ok)
+            return jsonify({"result": "saved", "id": relation_id,
+                            "dynamic_monitoring": data["dynamic_monitoring"],
+                            "catalog_enabled": relation["enabled"],
+                            "watching": watching})
+        except (ValueError, OSError) as exc:
+            return jsonify({"result": "error", "message": str(exc)}), 400
     @app.route('/api/filesystem-backups/<int:relation_id>', methods=['DELETE'])
     def delete_filesystem_backup_api(relation_id):
         from filesystem_backup import delete_filesystem_backup_relation
         if delete_filesystem_backup_relation(DB_PATH, relation_id):
+            watcher = getattr(core, 'dynamic_catalog_watcher', None)
+            if watcher:
+                watcher.refresh(core._configured_source_roots())
             return jsonify({"result": "deleted"})
         return jsonify({"result": "not_found"}), 404
 

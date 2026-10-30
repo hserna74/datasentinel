@@ -558,7 +558,8 @@ def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
             catalog_name=relation["name"],
             payload={"relation_id": relation_id, "catalog_name": relation["name"],
                      "filepath": filepath,
-                     "repair_photo_metadata": bool(item.get("repair_photo_metadata"))},
+                     "repair_photo_metadata": bool(item.get("repair_photo_metadata")),
+                     "dynamic_event": bool(item.get("dynamic_event"))},
             idempotency_key=f"file:{relation_id}:{filepath}",
         )
 
@@ -1042,6 +1043,8 @@ def api_backup_conflict_thumbnail():
         return jsonify({"result": "error", "message": str(exc)}), 400
 
 
+
+
 @app.route('/api/scan/start', methods=['POST'])
 def api_start_scan():
     data = request.get_json(silent=True) or {}
@@ -1291,30 +1294,54 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
     if cancel_event.is_set():
         return {"relation_id": relation_id, "filepath": filepath,
                 "processed": 0, "errors": 0, "cancelled": True}
-    report("Calculando CRC32", 1.0)
+    report("Validando estructura", 1.0)
     try:
         stat_before = os.stat(filepath)
         file_size = stat_before.st_size
+        from filesystem_backup import _semantic_validation, list_filesystem_backup_relations
+        relation = next((item for item in list_filesystem_backup_relations(DB_PATH, enabled_only=True)
+                         if int(item["id"]) == relation_id), None)
+        if relation is None or (payload.get("dynamic_event") and not relation.get("dynamic_monitoring")):
+            return {"relation_id": relation_id, "filepath": filepath,
+                    "processed": 0, "errors": 0, "cancelled": False, "ignored": True}
+        source_root, candidate = os.path.realpath(relation["source_path"]), os.path.realpath(filepath)
+        if os.path.commonpath([source_root, candidate]) != source_root or not os.path.isfile(candidate):
+            raise ValueError("El fichero ya no pertenece al origen supervisado o no existe.")
+        validation_status, validation_detail = _semantic_validation(filepath, DB_PATH)
+        if cancel_event.is_set():
+            return {"relation_id": relation_id, "filepath": filepath,
+                    "processed": 0, "errors": 0, "cancelled": True}
+        report("Calculando CRC32", 50.0)
         crc = calculate_crc32(filepath)
         if not crc:
             raise IOError("No se pudo calcular el CRC32.")
         stat_after = os.stat(filepath)
-        if ((stat_before.st_mtime, stat_before.st_size) !=
-                (stat_after.st_mtime, stat_after.st_size)):
-            raise RuntimeError(
-                "El archivo cambió durante el recálculo del CRC32; se requiere otro intento."
-            )
+        signature_before = (stat_before.st_size, getattr(stat_before, "st_mtime_ns", int(stat_before.st_mtime * 1e9)),
+                            getattr(stat_before, "st_ctime_ns", int(stat_before.st_ctime * 1e9)),
+                            getattr(stat_before, "st_ino", None))
+        signature_after = (stat_after.st_size, getattr(stat_after, "st_mtime_ns", int(stat_after.st_mtime * 1e9)),
+                           getattr(stat_after, "st_ctime_ns", int(stat_after.st_ctime * 1e9)),
+                           getattr(stat_after, "st_ino", None))
+        if signature_before != signature_after:
+            raise RuntimeError("El archivo cambió durante la validación o el recálculo del CRC32; se requiere otro intento.")
+        file_status = "CORRUPT" if validation_status == "INVALID" else "OK" if validation_status == "VALIDATED" else "PENDING"
+        detail = validation_detail or ("Validación estructural correcta" if validation_status == "VALIDATED" else "CRC calculado; validación estructural no disponible")
         with connect_db(DB_PATH) as conn:
             conn.execute(
-                """UPDATE files
-                   SET mtime=?, size=?, crc32=?, status='PENDING',
-                       error='CRC regenerado; pendiente de validación de integridad',
-                       last_checked=CURRENT_TIMESTAMP
-                   WHERE filepath=?""",
-                (stat_after.st_mtime, stat_after.st_size, crc, filepath),
+                """INSERT INTO files
+                   (filepath, status, error, mtime, size, last_checked, crc32)
+                   VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+                   ON CONFLICT(filepath) DO UPDATE SET
+                       mtime=excluded.mtime, size=excluded.size, crc32=excluded.crc32,
+                       status=excluded.status, error=excluded.error,
+                       last_checked=CURRENT_TIMESTAMP""",
+                (filepath, file_status, detail, stat_after.st_mtime,
+                 stat_after.st_size, crc),
             )
+        manifest_state = "completed" if validation_status == "VALIDATED" else "invalid" if validation_status == "INVALID" else "unvalidated"
         mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
-                        state="completed", source_crc=crc, verified=True)
+                        state=manifest_state, source_crc=crc, detail=detail,
+                        verified=(validation_status == "VALIDATED"))
         logger.debug("CRC individual completado: task_id=%s relation_id=%s archivo=%s "
                      "crc32=%s tamaño=%s bytes duración=%.2fs",
                      task_id, relation_id, filepath, crc, stat_after.st_size,
@@ -1345,6 +1372,28 @@ task_manager.register_handler("scan", _run_queued_scan)
 task_manager.register_handler("backup", _run_queued_backup)
 task_manager.register_handler("backup_verification", _run_queued_verification)
 task_manager.start()
+
+# Source-only dynamic monitoring; callbacks enqueue per-file work and never hash inline.
+dynamic_catalog_watcher = None
+try:
+    from dynamic_catalog_watcher import start_dynamic_catalog_watcher
+    dynamic_catalog_watcher = start_dynamic_catalog_watcher(
+        [item for item in _configured_source_roots() if item.get("dynamic_monitoring")],
+        lambda relation, path: _enqueue_discovered_catalog_files(
+            files=[{"relation_id": relation["id"], "filepath": path, "dynamic_event": True}]
+        ),
+        excluded_folders=lambda: {
+            value.strip() for value in get_config("exclude_folders").split(",") if value.strip()
+        },
+        excluded_extensions=lambda: {
+            (value.strip().lower() if value.strip().startswith(".") else "." + value.strip().lower())
+            for value in get_config("exclude_file_extensions").replace(";", ",").split(",")
+            if value.strip()
+        },
+    )
+except Exception:
+    logger.exception("No se pudo iniciar la supervisión dinámica de catálogos.")
+
 if _pending_catalog_refresh_ids:
     _enqueue_discovered_catalog_files(files=[
         {"relation_id": relation_id, "filepath": filepath,

@@ -55,9 +55,10 @@
                         <th>{% if ui_language == 'en' %}Source path{% else %}Ruta de origen{% endif %}</th>
                         <th>{% if ui_language == 'en' %}Destination path{% else %}Ruta de destino{% endif %}</th>
                         <th>{% if ui_language == 'en' %}Read-only source{% else %}Origen de solo lectura{% endif %}</th>
-                        <th>{% if ui_language == 'en' %}Active{% else %}Activa{% endif %}</th><th></th>
+                        <th>{% if ui_language == 'en' %}Active{% else %}Activa{% endif %}</th>
+                        <th>{% if ui_language == 'en' %}Dynamic monitoring{% else %}Supervisión dinámica{% endif %}</th><th></th>
                     </tr></thead>
-                    <tbody id="filesystem-backup-relations"><tr><td colspan="6">{% if ui_language == 'en' %}Loading…{% else %}Cargando…{% endif %}</td></tr></tbody>
+                    <tbody id="filesystem-backup-relations"><tr><td colspan="7">{% if ui_language == 'en' %}Loading…{% else %}Cargando…{% endif %}</td></tr></tbody>
                 </table>
             </div>
             <div class="form-group">
@@ -75,6 +76,8 @@
             <div class="form-group">
                 <label><input type="checkbox" id="fs-backup-read-only" checked> {% if ui_language == 'en' %}Source filesystem is read-only{% else %}El sistema de archivos de origen es de solo lectura{% endif %}</label>
                 <label><input type="checkbox" id="fs-backup-enabled" checked> {% if ui_language == 'en' %}Relation active{% else %}Relación activa{% endif %}</label>
+                <label><input type="checkbox" id="fs-backup-dynamic-monitoring"> {% if ui_language == 'en' %}Monitor source changes dynamically{% else %}Supervisar dinámicamente los cambios del origen{% endif %}</label>
+                <small style="color:var(--muted);">{% if ui_language == 'en' %}Uses Linux inotify watches on source directories only. The NAS kernel limit must be raised when the catalog is large.{% else %}Utiliza watches INOTIFY de Linux únicamente sobre los directorios de origen. En catálogos grandes es necesario aumentar el límite del kernel del NAS.{% endif %}</small>
             </div>
             <button type="button" onclick="addFilesystemBackupRelation()">{% if ui_language == 'en' %}Add relation{% else %}Añadir relación{% endif %}</button>
             <span id="fs-backup-message" role="status" style="margin-left:10px;color:var(--muted);"></span>
