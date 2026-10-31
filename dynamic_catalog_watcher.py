@@ -15,13 +15,6 @@ from watchdog.observers import Observer
 logger = logging.getLogger(__name__)
 
 
-def _diagnostic_enabled():
-    return os.environ.get("DATASENTINEL_INOTIFY_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
-
-
-def _diagnostic(message, *args):
-    if _diagnostic_enabled():
-        logger.info("[INOTIFY-DIAG] " + message, *args)
 _TEMP_SUFFIXES = (".tmp", ".temp", ".part", ".partial", ".swp", ".swo",
                   ".crdownload", ".download")
 _IGNORED_COMPONENTS = {"@eaDir", "#recycle", "@Recycle", ".snapshot", "lost+found"}
@@ -68,26 +61,22 @@ class _CatalogHandler(FileSystemEventHandler):
             self.owner.defer(relation, path, event_type=event_type)
 
     def on_created(self, event):
-        _diagnostic("evento=created ruta=%s directorio=%s", event.src_path, event.is_directory)
         if event.is_directory:
             self.owner.defer_tree(self.relations, event.src_path, event_type="created")
         else:
             self._dispatch(event.src_path, "created")
 
     def on_modified(self, event):
-        _diagnostic("evento=modified ruta=%s directorio=%s", event.src_path, event.is_directory)
         if not event.is_directory:
             self._dispatch(event.src_path, "modified")
 
     def on_closed(self, event):
-        _diagnostic("evento=closed ruta=%s directorio=%s", event.src_path, event.is_directory)
         if not event.is_directory:
             # Linux close-write is the final signal after a writer closes the file.
             # Preserve an earlier create classification when events are coalesced.
             self._dispatch(event.src_path, "modified")
 
     def on_moved(self, event):
-        _diagnostic("evento=moved origen=%s destino=%s directorio=%s", event.src_path, event.dest_path, event.is_directory)
         if event.is_directory:
             self.owner.defer_tree(self.relations, event.dest_path, event_type="created")
         else:
@@ -165,14 +154,12 @@ class DynamicCatalogWatcher:
     def defer_tree(self, relations, directory, event_type="created"):
         """Queue files already present in a new or moved-in directory tree."""
         if not os.path.isdir(directory):
-            _diagnostic("árbol descartado: no es directorio ruta=%s", directory)
             return
         base = os.path.realpath(directory)
         for relation in relations:
             source_root = os.path.realpath(relation["source_path"])
             try:
                 if os.path.commonpath([source_root, base]) != source_root:
-                    _diagnostic("árbol fuera de catálogo descartado catalogo=%s ruta=%s", relation.get("name"), directory)
                     continue
             except ValueError:
                 continue
@@ -184,19 +171,15 @@ class DynamicCatalogWatcher:
 
     def defer(self, relation, path, event_type="modified"):
         if self.stopped:
-            _diagnostic("evento descartado: watcher detenido ruta=%s", path)
             return
         if _ignored(path, set(self.excluded_folders()), set(self.excluded_extensions())):
-            _diagnostic("evento descartado por exclusiones ruta=%s catalogo=%s", path, relation.get("name"))
             return
         try:
             root = os.path.realpath(relation["source_path"])
             candidate = os.path.realpath(path)
             if os.path.commonpath([root, candidate]) != root:
-                _diagnostic("evento fuera de raíz descartado catalogo=%s ruta=%s raiz=%s", relation.get("name"), candidate, root)
                 return
-        except (OSError, ValueError, KeyError) as exc:
-            _diagnostic("evento no normalizable descartado ruta=%s error=%s", path, exc)
+        except (OSError, ValueError, KeyError):
             return
         key = (int(relation["id"]), candidate)
         with self.lock:
@@ -208,7 +191,6 @@ class DynamicCatalogWatcher:
             self.pending[key] = {"relation": relation, "event_type": event_type}
             # One debounce timer drains a batch of file events. Do not create
             # one Python thread/timer for every file in a large directory copy.
-            _diagnostic("evento acumulado catalogo=%s tipo=%s ruta=%s pendientes=%s", relation.get("name"), event_type, candidate, len(self.pending))
             if self.flush_timer is None:
                 self.flush_timer = threading.Timer(self.debounce_seconds, self._flush_pending)
                 self.flush_timer.daemon = True
@@ -219,7 +201,6 @@ class DynamicCatalogWatcher:
             batch = list(self.pending.items())
             self.pending.clear()
             self.flush_timer = None
-        _diagnostic("debounce vaciado: %s fichero(s) pendientes", len(batch))
         for key, pending in batch:
             self._flush_one(key, pending["relation"], pending["event_type"])
 
@@ -231,19 +212,13 @@ class DynamicCatalogWatcher:
             root = os.path.realpath(relation["source_path"])
             candidate = os.path.realpath(path)
             if os.path.commonpath([root, candidate]) != root:
-                _diagnostic("flush descartado: fuera de raíz catalogo=%s ruta=%s", relation.get("name"), candidate)
                 return
             if not os.path.isfile(candidate):
-                _diagnostic("flush descartado: ya no es fichero catalogo=%s ruta=%s", relation.get("name"), candidate)
                 return
             if _ignored(candidate, set(self.excluded_folders()), set(self.excluded_extensions())):
-                _diagnostic("flush descartado por exclusiones catalogo=%s ruta=%s", relation.get("name"), candidate)
                 return
-            _diagnostic("callback enqueue catalogo=%s tipo=%s ruta=%s", relation.get("name"), event_type, candidate)
             self.enqueue_callback(relation, candidate, event_type)
-            _diagnostic("callback enqueue finalizado catalogo=%s ruta=%s", relation.get("name"), candidate)
-        except (OSError, ValueError, KeyError) as exc:
-            _diagnostic("flush descartado por error de ruta catalogo=%s ruta=%s error=%s", relation.get("name"), path, exc)
+        except (OSError, ValueError, KeyError):
             return
         except Exception:
             logger.exception("No se pudo encolar el cambio del catálogo %s: %s",
