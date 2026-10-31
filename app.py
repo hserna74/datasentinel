@@ -164,6 +164,7 @@ def init_db():
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('integrity_validity_hours', '1440')")
+    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('crc_refresh_max_per_hour', '100')")
 
     debug_row = c.execute("SELECT value FROM config WHERE key = 'debug_mode'").fetchone()
     set_debug_mode(bool(debug_row and str(debug_row[0]).lower() == 'true'))
@@ -781,7 +782,7 @@ def _schedule_periodic_crc_refreshes():
     """Enqueue a bounded batch of CRC refreshes whose persisted due time has arrived."""
     from crc_refresh_scheduler import schedule_due_crc_refreshes
     try:
-        summary = schedule_due_crc_refreshes(DB_PATH, task_manager, max_per_hour=100)
+        summary = schedule_due_crc_refreshes(DB_PATH, task_manager)
         if summary.get("enqueued"):
             logger.info(
                 "Planificación periódica CRC: %s tareas encoladas; %s pendientes vencidas; "
