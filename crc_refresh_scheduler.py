@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 SCHEDULE_TABLE = "crc_refresh_schedule"
 DEFAULT_MAX_PER_HOUR = 100
+MAX_ALLOWED_PER_HOUR = 10000
 RETRY_INTERVAL_SECONDS = 60 * 60
 
 
@@ -38,6 +39,19 @@ def _validity_seconds(db_path: str) -> int:
     except (TypeError, ValueError, OSError):
         hours = 1440
     return hours * 3600
+
+
+def _configured_max_per_hour(db_path: str) -> int:
+    """Read the global CRC refresh rate limit from persistent application settings."""
+    try:
+        with connect_db(db_path) as conn:
+            row = conn.execute(
+                "SELECT value FROM config WHERE key='crc_refresh_max_per_hour'"
+            ).fetchone()
+        value = int(row[0]) if row and row[0] else DEFAULT_MAX_PER_HOUR
+        return max(1, min(MAX_ALLOWED_PER_HOUR, value))
+    except (TypeError, ValueError, OSError):
+        return DEFAULT_MAX_PER_HOUR
 
 
 def ensure_crc_refresh_schedule_table(db_path: str) -> None:
@@ -77,7 +91,7 @@ def mark_crc_refresh_completed(db_path: str, relation_id: int, filepath: str,
 
 
 def schedule_due_crc_refreshes(db_path: str, task_manager, *,
-                               max_per_hour: int = DEFAULT_MAX_PER_HOUR,
+                               max_per_hour: int | None = None,
                                now: float | None = None) -> dict:
     """Seed a stable schedule and enqueue at most max_per_hour due file refreshes.
 
@@ -88,7 +102,7 @@ def schedule_due_crc_refreshes(db_path: str, task_manager, *,
     from filesystem_backup import list_filesystem_backup_relations
 
     current_time = time.time() if now is None else float(now)
-    limit = max(1, int(max_per_hour))
+    limit = _configured_max_per_hour(db_path) if max_per_hour is None else max(1, min(MAX_ALLOWED_PER_HOUR, int(max_per_hour)))
     ttl_seconds = _validity_seconds(db_path)
     ensure_operation_file_state_table(db_path)
     ensure_crc_refresh_schedule_table(db_path)
