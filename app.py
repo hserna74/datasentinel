@@ -777,6 +777,23 @@ def _catalog_reconciliation_interval_minutes():
         return 1440
 
 
+def _schedule_periodic_crc_refreshes():
+    """Enqueue a bounded batch of CRC refreshes whose persisted due time has arrived."""
+    from crc_refresh_scheduler import schedule_due_crc_refreshes
+    try:
+        summary = schedule_due_crc_refreshes(DB_PATH, task_manager, max_per_hour=100)
+        if summary.get("enqueued"):
+            logger.info(
+                "Planificación periódica CRC: %s tareas encoladas; %s pendientes vencidas; "
+                "límite horario=%s.",
+                summary["enqueued"], summary["due_remaining"], summary["max_per_hour"],
+            )
+        return summary
+    except Exception:
+        logger.exception("No se pudo ejecutar la planificación periódica de CRC.")
+        raise
+
+
 # Inicializar la base de datos y las tablas de verificación antes de registrar rutas.
 init_db()
 from backup_verification import ensure_verification_tables
@@ -791,6 +808,16 @@ scheduler.add_job(
     minutes=_catalog_reconciliation_interval_minutes(),
     id="periodic_catalog_reconciliation",
     name="Sincronización periódica de catálogos",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+)
+scheduler.add_job(
+    _schedule_periodic_crc_refreshes,
+    trigger="interval",
+    hours=1,
+    id="periodic_crc_refresh",
+    name="Regeneración periódica y distribuida de CRC",
     replace_existing=True,
     max_instances=1,
     coalesce=True,
@@ -1420,6 +1447,8 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
         mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
                         state=manifest_state, source_crc=crc, detail=detail,
                         verified=True)
+        from crc_refresh_scheduler import mark_crc_refresh_completed
+        mark_crc_refresh_completed(DB_PATH, relation_id, filepath)
         logger.debug("CRC individual completado: task_id=%s relation_id=%s archivo=%s "
                      "crc32=%s tamaño=%s bytes duración=%.2fs",
                      task_id, relation_id, filepath, crc, stat_after.st_size,
