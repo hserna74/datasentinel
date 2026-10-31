@@ -113,8 +113,9 @@ class DynamicCatalogWatcher:
         reserve = max(1024, required) if self.reserve_watches is None else self.reserve_watches
         needed = required + reserve
         enough_watches = kernel_limit is not None and kernel_limit >= needed
-        debug_enabled = os.getenv("DATASENTINEL_INOTIFY_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
-        instances_required = len(roots) + 1 + int(debug_enabled)
+        # Only the catalog watcher instances are counted; diagnostic test watchers
+        # are not part of the production monitoring lifecycle.
+        instances_required = len(roots) + 1
         enough_instances = instances_limit is not None and instances_limit >= instances_required
         self.last_capacity = {
             "directories_required": required,
