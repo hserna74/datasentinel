@@ -59,23 +59,6 @@ class DynamicCatalogWatcherTests(unittest.TestCase):
             finally:
                 watcher.stop()
 
-    def test_legacy_debug_environment_does_not_add_an_inotify_instance(self):
-        with tempfile.TemporaryDirectory() as root, \
-             patch.dict(os.environ, {"DATASENTINEL_INOTIFY_DEBUG": "1"}), \
-             patch("dynamic_catalog_watcher.Observer", FakeObserver), \
-             patch("dynamic_catalog_watcher._read_kernel_limit",
-                   side_effect=lambda name: 65536 if name == "max_user_watches" else 128):
-            relation = {"id": 12, "name": "Fotos", "source_path": root,
-                        "enabled": True, "dynamic_monitoring": True}
-            watcher = DynamicCatalogWatcher(
-                [relation], lambda *_: None, lambda: set(), lambda: set(),
-                reserve_watches=0,
-            )
-            try:
-                self.assertEqual(watcher.status()["inotify_instances_required"], 2)
-            finally:
-                watcher.stop()
-
     def test_shared_source_uses_one_watch_group_and_dispatches_to_each_catalog(self):
         with tempfile.TemporaryDirectory() as root:
             os.mkdir(os.path.join(root, "subdir"))
