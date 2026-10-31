@@ -130,6 +130,30 @@ class TaskManagerTests(unittest.TestCase):
         second = self.manager.submit("test", "second", idempotency_key="/media/a.jpg")
         self.assertNotEqual(first["id"], second["id"])
 
+    def test_migrates_legacy_permanent_idempotency_constraint(self):
+        # Simulate a database created by an older release with a table-level UNIQUE.
+        import sqlite3
+        self.manager.close()
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("""CREATE TABLE tasks (
+                id TEXT PRIMARY KEY, task_type TEXT NOT NULL, title TEXT NOT NULL,
+                catalog_name TEXT, payload_json TEXT NOT NULL DEFAULT '{}',
+                status TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT,
+                finished_at TEXT, progress REAL NOT NULL DEFAULT 0, message TEXT,
+                result_json TEXT, error TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
+                idempotency_key TEXT, UNIQUE(task_type, idempotency_key)
+            )""")
+            conn.execute("""INSERT INTO tasks
+                (id, task_type, title, status, created_at, idempotency_key)
+                VALUES ('old-task', 'test', 'historical', 'completed',
+                        '2026-01-01T00:00:00+00:00', 'same-key')""")
+        migrated = TaskManager(self.db, auto_start=False)
+        self.addCleanup(migrated.close)
+        migrated.register_handler("test", lambda payload, cancel_event: {"ok": True})
+        new_task = migrated.submit("test", "new execution", idempotency_key="same-key")
+        self.assertNotEqual(new_task["id"], "old-task")
+        self.assertEqual(migrated.get("old-task")["status"], "completed")
+
     def test_pending_task_can_be_cancelled(self):
         gate = threading.Event()
         started = threading.Event()
