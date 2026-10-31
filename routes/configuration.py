@@ -73,10 +73,18 @@ def register_configuration_routes(app, core):
                 except (TypeError, ValueError):
                     conn.close()
                     return jsonify({"result": "error", "message": "La periodicidad de refresco del catálogo debe estar entre 1 y 525600 minutos."}), 400
+            if 'crc_refresh_max_per_hour' in data:
+                try:
+                    crc_refresh_max_per_hour = int(data['crc_refresh_max_per_hour'])
+                    if not 1 <= crc_refresh_max_per_hour <= 10000:
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    conn.close()
+                    return jsonify({"result": "error", "message": "El límite de regeneración de CRC debe estar entre 1 y 10000 archivos por hora."}), 400
             if is_read_only_mode():
                 # En solo lectura no se cambian los ajustes que afectan a los originales,
                 # pero sí se permite configurar las copias de seguridad (solo leen el origen).
-                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'catalog_reconcile_interval_minutes', 'exclude_file_extensions', 'debug_mode']:
+                for key in ['backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'catalog_reconcile_interval_minutes', 'crc_refresh_max_per_hour', 'exclude_file_extensions', 'debug_mode']:
                     if key in data:
                         value = str(data[key])
                         if key in ('backup_enabled', 'backup_after_scan') and value not in ('true', 'false'):
@@ -108,7 +116,7 @@ def register_configuration_routes(app, core):
                             minutes=interval_minutes,
                         )
                 return jsonify({"result": "saved"})
-            for key in ['webhook_url', 'exclude_folders', 'exclude_file_extensions', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'catalog_reconcile_interval_minutes', 'debug_mode']:
+            for key in ['webhook_url', 'exclude_folders', 'exclude_file_extensions', 'backup_enabled', 'backup_after_scan', 'backup_destination_dir', 'integrity_validity_hours', 'catalog_reconcile_interval_minutes', 'crc_refresh_max_per_hour', 'debug_mode']:
                 if key in data:
                     value = str(data[key])
                     if key == 'integrity_validity_hours':
@@ -153,6 +161,7 @@ def register_configuration_routes(app, core):
                     )
                 except (TypeError, ValueError):
                     cfg['catalog_reconcile_interval_minutes'] = '60'
+            cfg.setdefault('crc_refresh_max_per_hour', '100')
             conn.close()
             return jsonify(cfg)
     
