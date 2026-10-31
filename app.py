@@ -598,8 +598,9 @@ def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
             except Exception:
                 logger.exception("No se pudo invalidar el CRC anterior de %s", filepath)
             action = "creación" if event_type == "created" else "modificación"
-            message = (f"Detectada {action} de fichero en supervisión dinámica: "
-                       f"{filepath} (catálogo: {relation['name']}).")
+            message = (f'Detectada {action} del fichero "{os.path.basename(filepath)}" '
+                       f'del catálogo "{relation["name"]}".')
+            logger.info("%s", message)
             emit_event(DB_PATH, "INFO", "catalog_monitoring", message, details={
                 "event_type": event_type, "relation_id": relation_id,
                 "catalog_name": relation["name"], "filepath": filepath,
