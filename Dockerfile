@@ -1,6 +1,5 @@
 FROM python:3.11-alpine
 
-
 WORKDIR /app
 
 # Build metadata is injected by CI; defaults keep local builds usable.
