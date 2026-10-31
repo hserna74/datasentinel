@@ -8,7 +8,6 @@ services:
       TZ: ${TZ:-Europe/Madrid}  # Zona horaria de la aplicación; se puede sobrescribir en el entorno
       APP_LANGUAGE: es  # es = español, en = inglés
       READ_ONLY_MODE: "false"  # true = deshabilita escrituras sobre fotos y configuración
-      DATASENTINEL_INOTIFY_DEBUG: "false"  # true = registra cambios detectados por inotify, sin procesarlos
       DATASENTINEL_BACKUP_CACHE_TTL_SECONDS: "604800"  # Ventana incremental de 7 días; 0 = CRC en cada backup
       BACKUP_KEEP_VERSIONS: "0"  # número de versiones anteriores por archivo (0 = desactivado)
       EMAIL_NOTIFICATIONS: "false"  # activar avisos por SMTP
