@@ -114,6 +114,51 @@ class TaskManagerTests(unittest.TestCase):
         self.assertEqual(duplicate_pending["id"], pending["id"])
         release.set()
 
+    def test_concurrent_submissions_with_same_key_create_one_active_task(self):
+        started = threading.Event()
+        release = threading.Event()
+        barrier = threading.Barrier(8)
+        results = []
+        errors = []
+
+        def handler(payload, cancel_event):
+            started.set()
+            release.wait(3)
+            return {"ok": True}
+
+        self.manager.register_handler("test", handler)
+
+        def submit_same_task():
+            try:
+                barrier.wait(timeout=3)
+                result = self.manager.submit(
+                    "test", "concurrent duplicate", idempotency_key="same-file-version"
+                )
+                results.append(result["id"])
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=submit_same_task) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+
+        try:
+            self.assertFalse(errors, f"Unexpected submission errors: {errors}")
+            self.assertTrue(all(not thread.is_alive() for thread in threads))
+            self.assertEqual(len(results), 8)
+            self.assertEqual(len(set(results)), 1)
+            self.assertTrue(started.wait(2))
+            active = [
+                task for task in self.manager.list_tasks(active_only=True)
+                if task["task_type"] == "test"
+                and task["idempotency_key"] == "same-file-version"
+            ]
+            self.assertEqual(len(active), 1)
+        finally:
+            release.set()
+
     def test_idempotency_key_can_be_reused_after_task_finishes(self):
         def handler(payload, cancel_event):
             return {"ok": True}
