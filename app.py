@@ -595,7 +595,7 @@ def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
                 "event_type": event_type, "relation_id": relation_id,
                 "catalog_name": relation["name"], "filepath": filepath,
             })
-        task_result = task_manager.submit(
+        task_manager.submit(
             "catalog_file_refresh",
             f"Refrescando fichero: {os.path.basename(filepath)}",
             catalog_name=relation["name"],
@@ -606,6 +606,8 @@ def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
                      "dynamic_event_type": event_type},
             idempotency_key=idempotency_key,
         )
+
+
 def reconcile_media_catalog_registry():
     """Register new media paths and enqueue per-file repairs for missing mtime.
 
