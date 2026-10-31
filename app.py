@@ -525,7 +525,7 @@ _pending_catalog_refresh_ids = set()
 
 
 def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
-    """Queue exactly one CRC-refresh task per file, never a catalog-wide worker."""
+    """Queue per-file CRC refreshes and record individual dynamic detections."""
     requested_files = {}
     for item in files or []:
         filepath, relation_id = item.get("filepath"), item.get("relation_id")
@@ -552,6 +552,47 @@ def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
         relation = relations.get(relation_id)
         if not relation:
             continue
+        dynamic_event = bool(item.get("dynamic_event"))
+        event_type = str(item.get("dynamic_event_type") or "modified").lower()
+        if event_type not in {"created", "modified"}:
+            event_type = "modified"
+        idempotency_key = f"file:{relation_id}:{filepath}"
+        if dynamic_event:
+            # New filesystem signatures must enqueue a fresh refresh even if an
+            # earlier version of this path is still queued or being processed.
+            try:
+                current_stat = os.stat(filepath)
+                idempotency_key = "dynamic:{}:{}:{}:{}:{}:{}".format(
+                    relation_id, filepath, current_stat.st_size,
+                    getattr(current_stat, "st_mtime_ns", int(current_stat.st_mtime * 1e9)),
+                    getattr(current_stat, "st_ctime_ns", int(current_stat.st_ctime * 1e9)),
+                    getattr(current_stat, "st_ino", 0),
+                )
+            except OSError:
+                continue
+            # Invalidate the previous checksum immediately, before the queued
+            # worker gets CPU time, so no other operation can reuse a stale CRC.
+            try:
+                from operation_manifest import mark_file_state
+                mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
+                                state="pending", detail="Cambio detectado; CRC pendiente",
+                                clear_source_crc=True)
+                with connect_db(DB_PATH) as conn:
+                    conn.execute(
+                        """UPDATE files SET crc32=NULL, status='PENDING',
+                                  error='Cambio detectado; CRC pendiente'
+                           WHERE filepath=?""",
+                        (filepath,),
+                    )
+            except Exception:
+                logger.exception("No se pudo invalidar el CRC anterior de %s", filepath)
+            action = "creación" if event_type == "created" else "modificación"
+            message = (f"Detectada {action} de fichero en supervisión dinámica: "
+                       f"{filepath} (catálogo: {relation['name']}).")
+            emit_event(DB_PATH, "INFO", "catalog_monitoring", message, details={
+                "event_type": event_type, "relation_id": relation_id,
+                "catalog_name": relation["name"], "filepath": filepath,
+            })
         task_manager.submit(
             "catalog_file_refresh",
             f"Refrescando fichero: {os.path.basename(filepath)}",
@@ -559,8 +600,9 @@ def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
             payload={"relation_id": relation_id, "catalog_name": relation["name"],
                      "filepath": filepath,
                      "repair_photo_metadata": bool(item.get("repair_photo_metadata")),
-                     "dynamic_event": bool(item.get("dynamic_event"))},
-            idempotency_key=f"file:{relation_id}:{filepath}",
+                     "dynamic_event": dynamic_event,
+                     "dynamic_event_type": event_type},
+            idempotency_key=idempotency_key,
         )
 
 
@@ -1304,21 +1346,62 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
         if cancel_event.is_set():
             return {"relation_id": relation_id, "filepath": filepath,
                     "processed": 0, "errors": 0, "cancelled": True}
+
+        signature = lambda value: (
+            value.st_size,
+            getattr(value, "st_mtime_ns", int(value.st_mtime * 1e9)),
+            getattr(value, "st_ctime_ns", int(value.st_ctime * 1e9)),
+            getattr(value, "st_ino", None),
+        )
+        stat_after_validation = os.stat(filepath)
+        if signature(stat_before) != signature(stat_after_validation):
+            raise RuntimeError("El archivo cambió durante la validación; se requiere otro intento.")
+
+        if validation_status == "INVALID":
+            detail = validation_detail or "El validador estructural ha detectado corrupción."
+            with connect_db(DB_PATH) as conn:
+                conn.execute(
+                    """INSERT INTO files
+                       (filepath, status, error, mtime, size, last_checked, crc32)
+                       VALUES (?, 'CORRUPT', ?, ?, ?, CURRENT_TIMESTAMP, NULL)
+                       ON CONFLICT(filepath) DO UPDATE SET
+                           mtime=excluded.mtime, size=excluded.size, crc32=NULL,
+                           status='CORRUPT', error=excluded.error,
+                           last_checked=CURRENT_TIMESTAMP""",
+                    (filepath, detail, stat_after_validation.st_mtime,
+                     stat_after_validation.st_size),
+                )
+            mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
+                            state="invalid", detail=detail, clear_source_crc=True)
+            message = (f"Fichero corrupto detectado en supervisión dinámica: "
+                       f"{filepath} (catálogo: {relation['name']}).")
+            emit_event(DB_PATH, "ERROR", "catalog_monitoring", message,
+                       task_id=task_id, details={
+                           "relation_id": relation_id, "catalog_name": relation["name"],
+                           "filepath": filepath, "validation_status": "INVALID",
+                           "validation_detail": detail,
+                       })
+            logger.error("%s Detalle: %s", message, detail)
+            report("Fichero corrupto; CRC no generado", 100.0)
+            return {"relation_id": relation_id, "filepath": filepath,
+                    "processed": 1, "errors": 1, "corrupt": True, "cancelled": False}
+
+        # VALIDATED and UNVALIDATED both get a new CRC. Lack of a validator
+        # must not be treated as evidence of corruption.
         report("Calculando CRC32", 50.0)
         crc = calculate_crc32(filepath)
         if not crc:
             raise IOError("No se pudo calcular el CRC32.")
         stat_after = os.stat(filepath)
-        signature_before = (stat_before.st_size, getattr(stat_before, "st_mtime_ns", int(stat_before.st_mtime * 1e9)),
-                            getattr(stat_before, "st_ctime_ns", int(stat_before.st_ctime * 1e9)),
-                            getattr(stat_before, "st_ino", None))
-        signature_after = (stat_after.st_size, getattr(stat_after, "st_mtime_ns", int(stat_after.st_mtime * 1e9)),
-                           getattr(stat_after, "st_ctime_ns", int(stat_after.st_ctime * 1e9)),
-                           getattr(stat_after, "st_ino", None))
-        if signature_before != signature_after:
-            raise RuntimeError("El archivo cambió durante la validación o el recálculo del CRC32; se requiere otro intento.")
-        file_status = "CORRUPT" if validation_status == "INVALID" else "OK" if validation_status == "VALIDATED" else "PENDING"
-        detail = validation_detail or ("Validación estructural correcta" if validation_status == "VALIDATED" else "CRC calculado; validación estructural no disponible")
+        if signature(stat_after_validation) != signature(stat_after):
+            raise RuntimeError("El archivo cambió durante el recálculo del CRC32; se requiere otro intento.")
+
+        is_validated = validation_status == "VALIDATED"
+        file_status = "OK" if is_validated else "PENDING"
+        detail = validation_detail or (
+            "Validación estructural correcta" if is_validated
+            else "CRC regenerado; no hay validador estructural disponible"
+        )
         with connect_db(DB_PATH) as conn:
             conn.execute(
                 """INSERT INTO files
@@ -1331,17 +1414,18 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
                 (filepath, file_status, detail, stat_after.st_mtime,
                  stat_after.st_size, crc),
             )
-        manifest_state = "completed" if validation_status == "VALIDATED" else "invalid" if validation_status == "INVALID" else "unvalidated"
+        manifest_state = "completed" if is_validated else "unvalidated"
         mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
                         state=manifest_state, source_crc=crc, detail=detail,
-                        verified=(validation_status == "VALIDATED"))
+                        verified=True)
         logger.debug("CRC individual completado: task_id=%s relation_id=%s archivo=%s "
                      "crc32=%s tamaño=%s bytes duración=%.2fs",
                      task_id, relation_id, filepath, crc, stat_after.st_size,
                      time.monotonic() - started)
         report("Fichero completado", 100.0)
         return {"relation_id": relation_id, "filepath": filepath,
-                "processed": 1, "errors": 0, "cancelled": False}
+                "processed": 1, "errors": 0, "cancelled": False,
+                "validation_status": validation_status}
     except Exception as exc:
         logger.exception("CRC individual fallido: task_id=%s relation_id=%s archivo=%s "
                          "tamaño=%s bytes duración=%.2fs",
@@ -1349,10 +1433,12 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
                          time.monotonic() - started)
         try:
             mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
-                            state="error", detail=str(exc))
+                            state="error", detail=str(exc), clear_source_crc=True)
             with connect_db(DB_PATH) as conn:
-                conn.execute("UPDATE files SET status='PENDING', error=? WHERE filepath=?",
-                             (f"Error al regenerar CRC: {exc}", filepath))
+                conn.execute(
+                    "UPDATE files SET status='PENDING', error=?, crc32=NULL WHERE filepath=?",
+                    (f"Error al regenerar CRC: {exc}", filepath),
+                )
         except Exception:
             logger.exception("No se pudo guardar el error de CRC para %s", filepath)
         report("Error en fichero", 100.0)
@@ -1372,8 +1458,9 @@ try:
     from dynamic_catalog_watcher import start_dynamic_catalog_watcher
     dynamic_catalog_watcher = start_dynamic_catalog_watcher(
         [item for item in _configured_source_roots() if item.get("dynamic_monitoring")],
-        lambda relation, path: _enqueue_discovered_catalog_files(
-            files=[{"relation_id": relation["id"], "filepath": path, "dynamic_event": True}]
+        lambda relation, path, event_type: _enqueue_discovered_catalog_files(
+            files=[{"relation_id": relation["id"], "filepath": path,
+                    "dynamic_event": True, "dynamic_event_type": event_type}]
         ),
         excluded_folders=lambda: {
             value.strip() for value in get_config("exclude_folders").split(",") if value.strip()
