@@ -557,7 +557,6 @@ def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
         event_type = str(item.get("dynamic_event_type") or "modified").lower()
         if event_type not in {"created", "modified"}:
             event_type = "modified"
-        if dynamic_event:
         idempotency_key = f"file:{relation_id}:{filepath}"
         if dynamic_event:
             # New filesystem signatures must enqueue a fresh refresh even if an
@@ -607,9 +606,6 @@ def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
                      "dynamic_event_type": event_type},
             idempotency_key=idempotency_key,
         )
-        if dynamic_event:
-
-
 def reconcile_media_catalog_registry():
     """Register new media paths and enqueue per-file repairs for missing mtime.
 
