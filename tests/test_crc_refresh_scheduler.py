@@ -7,6 +7,7 @@ from database import connect_db
 from operation_manifest import ensure_operation_file_state_table
 from crc_refresh_scheduler import (
     calculate_hourly_target,
+    _configured_max_per_hour,
     ensure_crc_refresh_schedule_table,
     mark_crc_refresh_completed,
     schedule_due_crc_refreshes,
@@ -53,6 +54,14 @@ class CrcRefreshSchedulerTests(unittest.TestCase):
         self.assertEqual(calculate_hourly_target(240, 24), 10)
         self.assertEqual(calculate_hourly_target(10000, 24), 100)
         self.assertEqual(calculate_hourly_target(0, 24), 0)
+
+    def test_hourly_limit_comes_from_global_config(self):
+        self.assertEqual(_configured_max_per_hour(self.db_path), 100)
+        with connect_db(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO config(key, value) VALUES ('crc_refresh_max_per_hour', '37')"
+            )
+        self.assertEqual(_configured_max_per_hour(self.db_path), 37)
 
     @patch("filesystem_backup.list_filesystem_backup_relations")
     def test_existing_crcs_are_spread_and_hourly_enqueues_are_bounded(self, relations):
