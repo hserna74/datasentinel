@@ -33,10 +33,10 @@ def _validity_seconds(db_path: str) -> int:
             row = conn.execute(
                 "SELECT value FROM config WHERE key='integrity_validity_hours'"
             ).fetchone()
-        hours = int(row[0]) if row and row[0] else 8
+        hours = int(row[0]) if row and row[0] else 1440
         hours = max(1, min(8760, hours))
     except (TypeError, ValueError, OSError):
-        hours = 8
+        hours = 1440
     return hours * 3600
 
 
