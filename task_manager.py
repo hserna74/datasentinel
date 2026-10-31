@@ -110,6 +110,49 @@ class TaskManager:
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_task_file_results_task ON task_file_results(task_id, status)")
+            # Older installations may have created a table-level UNIQUE(task_type, idempotency_key)
+            # constraint. That permanently reserves keys even after a task finishes, defeating
+            # the active-only idempotency policy below. Rebuild only when that legacy constraint
+            # is present; preserve every task and the child-table foreign-key relationships.
+            legacy_unique = False
+            for index in conn.execute("PRAGMA index_list(tasks)").fetchall():
+                if not index["unique"] or index["name"] == "idx_tasks_active_idempotency":
+                    continue
+                columns = [row["name"] for row in conn.execute(
+                    "PRAGMA index_info('" + str(index["name"]).replace("'", "''") + "')"
+                ).fetchall()]
+                if columns == ["task_type", "idempotency_key"] and not index["partial"]:
+                    legacy_unique = True
+                    break
+            if legacy_unique:
+                conn.execute("PRAGMA foreign_keys = OFF")
+                conn.execute("""
+                    CREATE TABLE tasks_rebuilt (
+                        id TEXT PRIMARY KEY, task_type TEXT NOT NULL, title TEXT NOT NULL,
+                        catalog_name TEXT, payload_json TEXT NOT NULL DEFAULT '{}',
+                        status TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT,
+                        finished_at TEXT, progress REAL NOT NULL DEFAULT 0, message TEXT,
+                        result_json TEXT, error TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
+                        idempotency_key TEXT
+                    )
+                """)
+                conn.execute("""
+                    INSERT INTO tasks_rebuilt
+                    SELECT id, task_type, title, catalog_name, payload_json, status,
+                           created_at, started_at, finished_at, progress, message,
+                           result_json, error, cancel_requested, idempotency_key
+                    FROM tasks
+                """)
+                conn.execute("DROP TABLE tasks")
+                conn.execute("ALTER TABLE tasks_rebuilt RENAME TO tasks")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at)")
+                conn.execute("PRAGMA foreign_keys = ON")
+                violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if violations:
+                    raise sqlite3.IntegrityError(
+                        "La migración de idempotencia ha detectado referencias foráneas inválidas"
+                    )
+
             conn.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_active_idempotency
                 ON tasks(task_type, idempotency_key)
