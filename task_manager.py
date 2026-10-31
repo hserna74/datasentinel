@@ -204,17 +204,21 @@ class TaskManager:
             raise ValueError(f"No hay un ejecutor registrado para el tipo '{task_type}'")
         task_id = uuid.uuid4().hex
         with self._connect() as conn:
-            try:
-                conn.execute("""
-                    INSERT INTO tasks (id, task_type, title, catalog_name, payload_json,
-                                       idempotency_key, status, created_at, message)
-                    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-                """, (task_id, task_type, title, catalog_name,
-                      json.dumps(payload or {}, ensure_ascii=False), idempotency_key,
-                      utc_now(), "En cola"))
-            except sqlite3.IntegrityError:
-                if not idempotency_key:
-                    raise
+            cursor = conn.execute("""
+                INSERT INTO tasks (id, task_type, title, catalog_name, payload_json,
+                                   idempotency_key, status, created_at, message)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                ON CONFLICT(task_type, idempotency_key)
+                WHERE idempotency_key IS NOT NULL
+                  AND status IN ('pending', 'running')
+                DO NOTHING
+            """, (task_id, task_type, title, catalog_name,
+                  json.dumps(payload or {}, ensure_ascii=False), idempotency_key,
+                  utc_now(), "En cola"))
+
+            if cursor.rowcount == 0:
+                # The partial unique index atomically selected the existing active
+                # task. No IntegrityError is raised or logged for this expected case.
                 existing = conn.execute("""
                     SELECT id FROM tasks
                     WHERE task_type=? AND idempotency_key=?
@@ -222,7 +226,10 @@ class TaskManager:
                     ORDER BY created_at, rowid LIMIT 1
                 """, (task_type, idempotency_key)).fetchone()
                 if existing is None:
-                    raise
+                    raise RuntimeError(
+                        "La clave de idempotencia colisionó, pero no se encontró "
+                        "la tarea activa correspondiente"
+                    )
                 return self.get(existing["id"])
         with self._condition:
             self._condition.notify()
