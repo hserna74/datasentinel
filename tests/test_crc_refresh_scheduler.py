@@ -84,6 +84,25 @@ class CrcRefreshSchedulerTests(unittest.TestCase):
             item[0][0] == "catalog_file_refresh" for item in queue.submitted
         ))
 
+    @patch("filesystem_backup.list_filesystem_backup_relations")
+    def test_scheduler_uses_configured_global_hourly_limit(self, relations):
+        relations.return_value = [{"id": 1, "name": "Fotos"}]
+        self._insert_crc_rows(20)
+        with connect_db(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO config(key, value) VALUES ('crc_refresh_max_per_hour', '7')"
+            )
+        queue = FakeTaskManager()
+
+        schedule_due_crc_refreshes(self.db_path, queue, now=1000)
+        result = schedule_due_crc_refreshes(
+            self.db_path, queue, now=1000 + 24 * 3600
+        )
+
+        self.assertEqual(result["max_per_hour"], 7)
+        self.assertEqual(result["enqueued"], 7)
+        self.assertEqual(len(queue.submitted), 7)
+
     def test_successful_refresh_starts_a_new_validity_window(self):
         mark_crc_refresh_completed(
             self.db_path, 7, "/catalog/photo.jpg", completed_at=2000
