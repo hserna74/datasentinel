@@ -6,6 +6,16 @@
 <div class="card">
   <div class="status-header"><h2>{% if ui_language == 'en' %}Task activity and history{% else %}Actividad e historial de tareas{% endif %}</h2><div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn-warning" id="cancel-all-tasks" onclick="cancelAllTasks()">{% if ui_language == 'en' %}Cancel all{% else %}Cancelar todas{% endif %}</button><button type="button" onclick="refreshTasks()">{% if ui_language == 'en' %}Refresh{% else %}Actualizar{% endif %}</button></div></div>
   <p id="task-message" class="muted" aria-live="polite">—</p>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0;">
+    <label for="task-status-filter">{% if ui_language == 'en' %}Show tasks{% else %}Mostrar tareas{% endif %}</label>
+    <select id="task-status-filter">
+      <option value="active">{% if ui_language == 'en' %}Active{% else %}Activas{% endif %}</option>
+      <option value="completed">{% if ui_language == 'en' %}Completed{% else %}Completadas{% endif %}</option>
+      <option value="failed">{% if ui_language == 'en' %}Failed / stopped{% else %}Fallidas / interrumpidas{% endif %}</option>
+      <option value="all">{% if ui_language == 'en' %}All{% else %}Todas{% endif %}</option>
+    </select>
+    <span id="task-filter-count" class="muted" aria-live="polite"></span>
+  </div>
   <div style="overflow-x:auto"><table data-table-tools><thead><tr>
     <th>{% if ui_language == 'en' %}Task{% else %}Tarea{% endif %}</th><th>{% if ui_language == 'en' %}Library / catalog{% else %}Biblioteca / catálogo{% endif %}</th><th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th><th>{% if ui_language == 'en' %}Progress{% else %}Progreso{% endif %}</th><th>{% if ui_language == 'en' %}Created{% else %}Creada{% endif %}</th><th>{% if ui_language == 'en' %}Result / details{% else %}Resultado / detalle{% endif %}</th><th>{% if ui_language == 'en' %}Finished / action{% else %}Finalizada / acción{% endif %}</th>
   </tr></thead><tbody id="all-tasks"><tr><td colspan="7">—</td></tr></tbody></table></div>
@@ -119,12 +129,29 @@ async function showTaskDetail(taskId){
 }
 document.getElementById('close-task-detail').addEventListener('click',()=>document.getElementById('task-detail-dialog').close());
 let taskRefreshInFlight = false;
+let latestTasks = [];
+function applyTaskFilter(){
+  const filter=document.getElementById('task-status-filter')?.value || 'active';
+  const activeStatuses=new Set(['pending','running']);
+  const completedStatuses=new Set(['completed','completed_with_errors']);
+  const failedStatuses=new Set(['failed','cancelled','interrupted']);
+  const visible=latestTasks.filter(task=>{
+    if(filter==='active')return activeStatuses.has(task.status);
+    if(filter==='completed')return completedStatuses.has(task.status);
+    if(filter==='failed')return failedStatuses.has(task.status);
+    return true;
+  });
+  renderTaskRows('all-tasks',visible);
+  const count=document.getElementById('task-filter-count');
+  if(count)count.textContent=TASK_EN?visible.length+' of '+latestTasks.length+' tasks':visible.length+' de '+latestTasks.length+' tareas';
+}
+document.getElementById('task-status-filter').addEventListener('change',applyTaskFilter);
 async function refreshTasks(){
   if(taskRefreshInFlight)return;
   taskRefreshInFlight = true;
   try{
     const r=await fetch('/api/tasks?limit=1000',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);
-    const data=await r.json();const all=[...(data.active||[]),...(data.history||[])].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));renderTaskRows('all-tasks',all);
+    const data=await r.json();latestTasks=[...(data.active||[]),...(data.history||[])].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));applyTaskFilter();
     const running=(data.active||[]).filter(t=>t.status==='running').length, pending=(data.active||[]).filter(t=>t.status==='pending').length;
     const cancelAllButton=document.getElementById('cancel-all-tasks');
     if(cancelAllButton){cancelAllButton.disabled=running+pending===0;}
