@@ -28,8 +28,13 @@
             <h3>{% if ui_language == 'en' %}Integrity validation{% else %}Validación de integridad{% endif %}</h3>
             <div class="form-group">
                 <label for="cfg-integrity-validity-hours">{% if ui_language == 'en' %}Integrity result validity (hours){% else %}Tiempo de validez de la integridad (horas){% endif %}</label>
-                <input type="number" id="cfg-integrity-validity-hours" min="1" max="8760" step="1" value="8">
+                <input type="number" id="cfg-integrity-validity-hours" min="1" max="8760" step="1" value="1440">
                 <small style="color:var(--muted);">{% if ui_language == 'en' %}Unchanged files are not re-read until this period expires. New or changed files are checked immediately. Range: 1–8760 hours.{% else %}Los archivos sin cambios no se vuelven a leer hasta que venza este plazo. Los archivos nuevos o modificados se comprueban inmediatamente. Rango: 1–8760 horas.{% endif %}</small>
+            </div>
+            <div class="form-group">
+                <label for="cfg-crc-refresh-max-per-hour">{% if ui_language == 'en' %}Maximum automatic CRC refreshes per hour (all catalogs){% else %}Máximo de regeneraciones automáticas de CRC por hora (todos los catálogos){% endif %}</label>
+                <input type="number" id="cfg-crc-refresh-max-per-hour" min="1" max="10000" step="1" value="100">
+                <small style="color:var(--muted);">{% if ui_language == 'en' %}Global limit shared by all catalogs. Files whose CRC expires first are prioritized. Range: 1–10000 files per hour. Default: 100.{% else %}Límite global compartido por todos los catálogos. Se priorizan los archivos cuyo CRC caduque antes. Rango: 1–10000 archivos por hora. Valor predeterminado: 100.{% endif %}</small>
             </div>
             </section>
             <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
@@ -43,8 +48,8 @@
             <p style="color:var(--muted);">{% if ui_language == 'en' %}Configure each catalog's source and optional backup destination here.{% else %}Configura aquí el origen de cada catálogo y su destino de copia de seguridad opcional.{% endif %}</p>
             <div class="form-group">
                 <label for="cfg-catalog-reconcile-interval-minutes">{% if ui_language == 'en' %}Catalog content refresh interval (minutes){% else %}Periodicidad de refresco del contenido del catálogo (minutos){% endif %}</label>
-                <input type="number" id="cfg-catalog-reconcile-interval-minutes" min="1" max="525600" step="1" value="1440">
-                <small style="color:var(--muted);">{% if ui_language == 'en' %}Discovers newly added photos, videos and catalog files without running integrity validation. Range: 1–525600 minutes. Default: 1440 minutes (24 hours).{% else %}Detecta nuevas fotos, vídeos y archivos de catálogo sin ejecutar la comprobación de integridad. Rango: 1–525600 minutos. Valor predeterminado: 1440 minutos (24 horas).{% endif %}</small>
+                <input type="number" id="cfg-catalog-reconcile-interval-minutes" min="1" max="525600" step="1" value="60">
+                <small style="color:var(--muted);">{% if ui_language == 'en' %}Discovers newly added photos, videos and catalog files without running integrity validation. Range: 1–525600 minutes. Default: 60 minutes (1 hour).{% else %}Detecta nuevas fotos, vídeos y archivos de catálogo sin ejecutar la comprobación de integridad. Rango: 1–525600 minutos. Valor predeterminado: 60 minutos (1 hora).{% endif %}</small>
             </div>
             <h3>{% if ui_language == 'en' %}Filesystem backup relations{% else %}Relaciones de copia entre sistemas de archivos{% endif %}</h3>
             <p style="color:var(--muted);">{% if ui_language == 'en' %}Enabled relations define which mounted folders are checked and copied. Source files are never modified. Mount each volume in Docker before adding its container path here.{% else %}Las relaciones activas determinan qué carpetas montadas se comprueban y se copian. Los archivos de origen nunca se modifican. Monta cada volumen en Docker antes de añadir aquí su ruta dentro del contenedor.{% endif %}</p>

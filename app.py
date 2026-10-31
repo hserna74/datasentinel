@@ -163,7 +163,8 @@ def init_db():
 
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
-    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('integrity_validity_hours', '8')")
+    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('integrity_validity_hours', '1440')")
+    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('crc_refresh_max_per_hour', '100')")
 
     debug_row = c.execute("SELECT value FROM config WHERE key = 'debug_mode'").fetchone()
     set_debug_mode(bool(debug_row and str(debug_row[0]).lower() == 'true'))
@@ -319,9 +320,9 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
     current_status["step"] = "Verificando archivos multimedia..."
 
     try:
-        integrity_validity_hours = max(1, min(8760, int(get_config("integrity_validity_hours") or "8")))
+        integrity_validity_hours = max(1, min(8760, int(get_config("integrity_validity_hours") or "1440")))
     except (TypeError, ValueError):
-        integrity_validity_hours = 8
+        integrity_validity_hours = 1440
     integrity_cache_ttl_seconds = integrity_validity_hours * 60 * 60
 
     scanned_count = 0
@@ -771,10 +772,27 @@ def _catalog_reconciliation_interval_minutes():
             if legacy_hours:
                 value = int(legacy_hours) * 60
             else:
-                value = int(os.getenv("DATASENTINEL_CATALOG_RECONCILE_INTERVAL_MINUTES", "1440"))
+                value = int(os.getenv("DATASENTINEL_CATALOG_RECONCILE_INTERVAL_MINUTES", "60"))
         return max(1, min(525600, value))
     except (TypeError, ValueError):
-        return 1440
+        return 60
+
+
+def _schedule_periodic_crc_refreshes():
+    """Enqueue a bounded batch of CRC refreshes whose persisted due time has arrived."""
+    from crc_refresh_scheduler import schedule_due_crc_refreshes
+    try:
+        summary = schedule_due_crc_refreshes(DB_PATH, task_manager)
+        if summary.get("enqueued"):
+            logger.info(
+                "Planificación periódica CRC: %s tareas encoladas; %s pendientes vencidas; "
+                "límite horario=%s.",
+                summary["enqueued"], summary["due_remaining"], summary["max_per_hour"],
+            )
+        return summary
+    except Exception:
+        logger.exception("No se pudo ejecutar la planificación periódica de CRC.")
+        raise
 
 
 # Inicializar la base de datos y las tablas de verificación antes de registrar rutas.
@@ -791,6 +809,16 @@ scheduler.add_job(
     minutes=_catalog_reconciliation_interval_minutes(),
     id="periodic_catalog_reconciliation",
     name="Sincronización periódica de catálogos",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+)
+scheduler.add_job(
+    _schedule_periodic_crc_refreshes,
+    trigger="interval",
+    hours=1,
+    id="periodic_crc_refresh",
+    name="Regeneración periódica y distribuida de CRC",
     replace_existing=True,
     max_instances=1,
     coalesce=True,
@@ -1420,6 +1448,8 @@ def _run_queued_catalog_file_refresh(payload, cancel_event):
         mark_file_state(DB_PATH, "integrity", relation_id, filepath, "",
                         state=manifest_state, source_crc=crc, detail=detail,
                         verified=True)
+        from crc_refresh_scheduler import mark_crc_refresh_completed
+        mark_crc_refresh_completed(DB_PATH, relation_id, filepath)
         logger.debug("CRC individual completado: task_id=%s relation_id=%s archivo=%s "
                      "crc32=%s tamaño=%s bytes duración=%.2fs",
                      task_id, relation_id, filepath, crc, stat_after.st_size,
