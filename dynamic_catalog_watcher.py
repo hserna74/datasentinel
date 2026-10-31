@@ -54,24 +54,32 @@ class _CatalogHandler(FileSystemEventHandler):
         self.owner = owner
         self.relations = list(relations)
 
-    def _dispatch(self, path):
+    def _dispatch(self, path, event_type):
         for relation in tuple(self.relations):
-            self.owner.defer(relation, path)
+            self.owner.defer(relation, path, event_type=event_type)
 
     def on_created(self, event):
         if event.is_directory:
-            self.owner.defer_tree(self.relations, event.src_path)
+            self.owner.defer_tree(self.relations, event.src_path, event_type="created")
+        else:
+            self._dispatch(event.src_path, "created")
+
+    def on_modified(self, event):
+        if not event.is_directory:
+            self._dispatch(event.src_path, "modified")
 
     def on_closed(self, event):
         if not event.is_directory:
-            self._dispatch(event.src_path)
+            # Linux close-write is the final signal after a writer closes the file.
+            # Preserve an earlier create classification when events are coalesced.
+            self._dispatch(event.src_path, "modified")
 
     def on_moved(self, event):
         if event.is_directory:
-            self.owner.defer_tree(self.relations, event.dest_path)
+            self.owner.defer_tree(self.relations, event.dest_path, event_type="created")
         else:
-            # Use only the destination path; do not process both sides of a rename.
-            self._dispatch(event.dest_path)
+            # A moved-in destination is a newly appearing file in this catalog.
+            self._dispatch(event.dest_path, "created")
 
 
 class DynamicCatalogWatcher:
@@ -141,7 +149,7 @@ class DynamicCatalogWatcher:
             )
         return enough_watches and enough_instances
 
-    def defer_tree(self, relations, directory):
+    def defer_tree(self, relations, directory, event_type="created"):
         """Queue files already present in a new or moved-in directory tree."""
         if not os.path.isdir(directory):
             return
@@ -157,8 +165,9 @@ class DynamicCatalogWatcher:
                 dirs[:] = [name for name in dirs
                            if not os.path.islink(os.path.join(current, name))]
                 for filename in files:
-                    self.defer(relation, os.path.join(current, filename))
-    def defer(self, relation, path):
+                    self.defer(relation, os.path.join(current, filename), event_type=event_type)
+
+    def defer(self, relation, path, event_type="modified"):
         if self.stopped or _ignored(path, set(self.excluded_folders()),
                                    set(self.excluded_extensions())):
             return
@@ -171,7 +180,12 @@ class DynamicCatalogWatcher:
             return
         key = (int(relation["id"]), candidate)
         with self.lock:
-            self.pending[key] = relation
+            previous = self.pending.get(key)
+            # Creation wins over later modify/close-write notifications in the
+            # same debounce window, so one file produces one correctly classified event.
+            if previous and previous.get("event_type") == "created":
+                event_type = "created"
+            self.pending[key] = {"relation": relation, "event_type": event_type}
             # One debounce timer drains a batch of file events. Do not create
             # one Python thread/timer for every file in a large directory copy.
             if self.flush_timer is None:
@@ -184,10 +198,10 @@ class DynamicCatalogWatcher:
             batch = list(self.pending.items())
             self.pending.clear()
             self.flush_timer = None
-        for key, relation in batch:
-            self._flush_one(key, relation)
+        for key, pending in batch:
+            self._flush_one(key, pending["relation"], pending["event_type"])
 
-    def _flush_one(self, key, relation):
+    def _flush_one(self, key, relation, event_type):
         if self.stopped:
             return
         path = key[1]
@@ -199,7 +213,7 @@ class DynamicCatalogWatcher:
                     or _ignored(candidate, set(self.excluded_folders()),
                                 set(self.excluded_extensions()))):
                 return
-            self.enqueue_callback(relation, candidate)
+            self.enqueue_callback(relation, candidate, event_type)
         except (OSError, ValueError, KeyError):
             return
         except Exception:
