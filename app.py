@@ -163,7 +163,7 @@ def init_db():
 
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_enabled', 'false')")
     c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('backup_destination_dir', '/media/backup')")
-    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('integrity_validity_hours', '8')")
+    c.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('integrity_validity_hours', '1440')")
 
     debug_row = c.execute("SELECT value FROM config WHERE key = 'debug_mode'").fetchone()
     set_debug_mode(bool(debug_row and str(debug_row[0]).lower() == 'true'))
@@ -319,9 +319,9 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
     current_status["step"] = "Verificando archivos multimedia..."
 
     try:
-        integrity_validity_hours = max(1, min(8760, int(get_config("integrity_validity_hours") or "8")))
+        integrity_validity_hours = max(1, min(8760, int(get_config("integrity_validity_hours") or "1440")))
     except (TypeError, ValueError):
-        integrity_validity_hours = 8
+        integrity_validity_hours = 1440
     integrity_cache_ttl_seconds = integrity_validity_hours * 60 * 60
 
     scanned_count = 0
@@ -771,10 +771,10 @@ def _catalog_reconciliation_interval_minutes():
             if legacy_hours:
                 value = int(legacy_hours) * 60
             else:
-                value = int(os.getenv("DATASENTINEL_CATALOG_RECONCILE_INTERVAL_MINUTES", "1440"))
+                value = int(os.getenv("DATASENTINEL_CATALOG_RECONCILE_INTERVAL_MINUTES", "60"))
         return max(1, min(525600, value))
     except (TypeError, ValueError):
-        return 1440
+        return 60
 
 
 def _schedule_periodic_crc_refreshes():
