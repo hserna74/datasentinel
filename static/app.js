@@ -784,9 +784,9 @@ const UI_LANGUAGE = document.documentElement.lang || 'es';
                     const debugMode = document.getElementById('cfg-debug-mode');
                     if (debugMode) debugMode.checked = (cfg.debug_mode === 'true');
                     const integrityValidity = document.getElementById('cfg-integrity-validity-hours');
-                    if (integrityValidity) integrityValidity.value = cfg.integrity_validity_hours || '8';
+                    if (integrityValidity) integrityValidity.value = cfg.integrity_validity_hours || '1440';
                     const catalogRefreshInterval = document.getElementById('cfg-catalog-reconcile-interval-minutes');
-                    if (catalogRefreshInterval) catalogRefreshInterval.value = cfg.catalog_reconcile_interval_minutes || String((Number(cfg.catalog_reconcile_interval_hours) || 24) * 60);
+                    if (catalogRefreshInterval) catalogRefreshInterval.value = cfg.catalog_reconcile_interval_minutes || String((Number(cfg.catalog_reconcile_interval_hours) || 1) * 60);
                 });
         }
 
