@@ -27,11 +27,6 @@ configure_logging()
 logger = logging.getLogger(__name__)
 
 
-def _inotify_diagnostic(message, *args):
-    """Emit opt-in diagnostics for the dynamic catalog event pipeline."""
-    if os.environ.get("DATASENTINEL_INOTIFY_DEBUG", "").strip().lower() in ("1", "true", "yes", "on"):
-        logger.info("[INOTIFY-DIAG] " + message, *args)
-
 app = Flask(__name__)
 
 @app.context_processor
@@ -552,21 +547,17 @@ def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
                 "relation_id": int(row[0]), "filepath": str(row[1])
             }
     if not requested_files:
-        _inotify_diagnostic("enqueue sin ficheros solicitados relation_ids=%s", sorted(requested_ids))
         return
-    _inotify_diagnostic("enqueue recibido: %s fichero(s) relation_ids=%s", len(requested_files), sorted(requested_ids))
     relations = {int(item["id"]): item for item in _configured_source_roots()}
     for (relation_id, filepath), item in sorted(requested_files.items()):
         relation = relations.get(relation_id)
         if not relation:
-            _inotify_diagnostic("enqueue descartado: catálogo no activo relation_id=%s ruta=%s", relation_id, filepath)
             continue
         dynamic_event = bool(item.get("dynamic_event"))
         event_type = str(item.get("dynamic_event_type") or "modified").lower()
         if event_type not in {"created", "modified"}:
             event_type = "modified"
         if dynamic_event:
-            _inotify_diagnostic("detección recibida por app: catálogo=%s relation_id=%s tipo=%s ruta=%s", relation.get("name"), relation_id, event_type, filepath)
         idempotency_key = f"file:{relation_id}:{filepath}"
         if dynamic_event:
             # New filesystem signatures must enqueue a fresh refresh even if an
@@ -617,7 +608,6 @@ def _enqueue_discovered_catalog_files(files=None, relation_ids=None):
             idempotency_key=idempotency_key,
         )
         if dynamic_event:
-            _inotify_diagnostic("tarea enviada a cola: catálogo=%s ruta=%s resultado=%r", relation.get("name"), filepath, task_result)
 
 
 def reconcile_media_catalog_registry():
