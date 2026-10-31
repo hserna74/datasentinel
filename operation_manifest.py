@@ -106,7 +106,7 @@ def cache_is_valid(db_path, operation, relation_id, filepath, destination_path="
                 FROM operation_file_state
                 WHERE operation=? AND relation_id=? AND filepath=? AND destination_path=?
             """, (operation, int(relation_id or 0), filepath, destination_path or "")).fetchone()
-        if not row or row[0] != "completed" or row[9] is None:
+        if not row or row[0] not in {"completed", "unvalidated"} or row[9] is None:
             return False
         # Reject a cache decision if either file changed while the DB row was read.
         if (_stat_signature(filepath) != source_signature
@@ -151,7 +151,7 @@ def cache_is_valid(db_path, operation, relation_id, filepath, destination_path="
 
 def mark_file_state(db_path, operation, relation_id, filepath, destination_path="",
                     *, state, source_crc=None, destination_crc=None, detail=None,
-                    verified=False):
+                    verified=False, clear_source_crc=False):
     """Persist one file's result after I/O has completed."""
     ensure_operation_file_state_table(db_path)
     try:
@@ -162,7 +162,9 @@ def mark_file_state(db_path, operation, relation_id, filepath, destination_path=
         destination_size, destination_mtime_ns, destination_ctime_ns, destination_inode = _stat_signature(destination_path)
     except OSError:
         destination_size, destination_mtime_ns, destination_ctime_ns, destination_inode = None, None, None, None
-    verified_at = time.time() if verified and state == "completed" else None
+    # verified_at records when the reusable CRC was generated; it does not
+    # imply that semantic validation succeeded. UNVALIDATED still has a fresh CRC.
+    verified_at = time.time() if verified and state in {"completed", "unvalidated"} else None
     with connect_db(db_path) as conn:
         conn.execute("""
             INSERT INTO operation_file_state (
@@ -181,7 +183,7 @@ def mark_file_state(db_path, operation, relation_id, filepath, destination_path=
                 destination_mtime_ns=excluded.destination_mtime_ns,
                 destination_ctime_ns=excluded.destination_ctime_ns,
                 destination_inode=excluded.destination_inode,
-                source_crc=COALESCE(excluded.source_crc, operation_file_state.source_crc),
+                source_crc=CASE WHEN ? THEN NULL ELSE COALESCE(excluded.source_crc, operation_file_state.source_crc) END,
                 destination_crc=COALESCE(excluded.destination_crc, operation_file_state.destination_crc),
                 detail=excluded.detail,
                 verified_at=excluded.verified_at,
@@ -189,4 +191,4 @@ def mark_file_state(db_path, operation, relation_id, filepath, destination_path=
         """, (operation, int(relation_id or 0), filepath, destination_path or "", state,
               source_size, source_mtime_ns, source_ctime_ns, source_inode,
               destination_size, destination_mtime_ns, destination_ctime_ns, destination_inode,
-              source_crc, destination_crc, detail, verified_at))
+              source_crc, destination_crc, detail, int(bool(clear_source_crc)), verified_at))
