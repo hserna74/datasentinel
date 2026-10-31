@@ -336,7 +336,7 @@ def _reusable_integrity_crc(db_path, filepath, max_age_seconds):
             rows = conn.execute(
                 """SELECT relation_id, source_crc FROM operation_file_state
                    WHERE operation='integrity' AND filepath=? AND destination_path=''
-                     AND state='completed' AND source_crc IS NOT NULL
+                     AND state IN ('completed', 'unvalidated') AND source_crc IS NOT NULL
                    ORDER BY verified_at DESC""",
                 (filepath,),
             ).fetchall()
