@@ -31,6 +31,11 @@
                 <input type="number" id="cfg-integrity-validity-hours" min="1" max="8760" step="1" value="1440">
                 <small style="color:var(--muted);">{% if ui_language == 'en' %}Unchanged files are not re-read until this period expires. New or changed files are checked immediately. Range: 1–8760 hours.{% else %}Los archivos sin cambios no se vuelven a leer hasta que venza este plazo. Los archivos nuevos o modificados se comprueban inmediatamente. Rango: 1–8760 horas.{% endif %}</small>
             </div>
+            <div class="form-group">
+                <label for="cfg-crc-refresh-max-per-hour">{% if ui_language == 'en' %}Maximum automatic CRC refreshes per hour (all catalogs){% else %}Máximo de regeneraciones automáticas de CRC por hora (todos los catálogos){% endif %}</label>
+                <input type="number" id="cfg-crc-refresh-max-per-hour" min="1" max="10000" step="1" value="100">
+                <small style="color:var(--muted);">{% if ui_language == 'en' %}Global limit shared by all catalogs. Files whose CRC expires first are prioritized. Range: 1–10000 files per hour. Default: 100.{% else %}Límite global compartido por todos los catálogos. Se priorizan los archivos cuyo CRC caduque antes. Rango: 1–10000 archivos por hora. Valor predeterminado: 100.{% endif %}</small>
+            </div>
             </section>
             <section class="settings-subsection" style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;">
             <h3>{% if ui_language == 'en' %}Backup configuration{% else %}Configuración de copias de seguridad{% endif %}</h3>
