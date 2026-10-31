@@ -149,10 +149,10 @@ def register_configuration_routes(app, core):
             if 'catalog_reconcile_interval_minutes' not in cfg:
                 try:
                     cfg['catalog_reconcile_interval_minutes'] = str(
-                        max(1, min(525600, int(cfg.get('catalog_reconcile_interval_hours') or 24) * 60))
+                        max(1, min(525600, int(cfg.get('catalog_reconcile_interval_hours') or 1) * 60))
                     )
                 except (TypeError, ValueError):
-                    cfg['catalog_reconcile_interval_minutes'] = '1440'
+                    cfg['catalog_reconcile_interval_minutes'] = '60'
             conn.close()
             return jsonify(cfg)
     
