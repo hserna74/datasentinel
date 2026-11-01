@@ -215,7 +215,7 @@ class FilesystemBackupTests(unittest.TestCase):
                     db, "Unsafe", source, os.path.join(source, "backup")
                 )
 
-    def test_valid_crc_conflict_is_listed_and_not_overwritten_automatically(self):
+    def test_valid_changed_source_automatically_replaces_destination(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
             source = os.path.join(temp, "photos")
@@ -229,19 +229,10 @@ class FilesystemBackupTests(unittest.TestCase):
             with open(target, "wb") as stream:
                 stream.write(b"older destination bytes")
             add_filesystem_backup_relation(db, "Photos", source, destination)
-            from filesystem_backup import resolve_backup_conflict
             with patch("filesystem_backup._semantic_validation", return_value=("VALIDATED", "")):
                 result = run_configured_filesystem_backups(db)
-                self.assertEqual(len(result["conflicts"]), 1)
-                self.assertEqual(result["conflicts"][0]["relative_path"], "same.jpg")
-                with open(target, "rb") as stream:
-                    self.assertEqual(stream.read(), b"older destination bytes")
-                kept = resolve_backup_conflict(db, result["conflicts"][0]["relation_id"], "same.jpg", False)
-                self.assertEqual(kept["decision"], "kept")
-                with open(target, "rb") as stream:
-                    self.assertEqual(stream.read(), b"older destination bytes")
-                replaced = resolve_backup_conflict(db, result["conflicts"][0]["relation_id"], "same.jpg", True)
-                self.assertEqual(replaced["decision"], "overwritten")
+                self.assertEqual(result["conflicts"], [])
+                self.assertEqual(result["copied"], 1)
                 with open(target, "rb") as stream:
                     self.assertEqual(stream.read(), b"new source bytes")
                 self.assertEqual(calculate_crc32(source_file), calculate_crc32(target))
@@ -285,24 +276,23 @@ class FilesystemBackupTests(unittest.TestCase):
 
             stats = result["relation_stats"][str(relation_id)]
             self.assertEqual(stats["copied_missing_destination"], 1)
-            # Existing files with differing CRCs remain untouched pending an
-            # explicit user decision, even when semantic validation differs.
+            # Changed files are updated automatically only after source validation.
+            self.assertEqual(stats["copied_updated_destination"], 2)
             self.assertEqual(stats["copied_invalid_destination"], 0)
             self.assertEqual(stats["skipped_existing_destination"], 1)
-            self.assertEqual(stats["crc_conflicts"], 2)
-            self.assertEqual(len(result["conflicts"]), 2)
-            self.assertTrue(progress[-1]["step"].endswith("conflictos pendientes"))
+            self.assertEqual(stats["crc_conflicts"], 0)
+            self.assertEqual(result["conflicts"], [])
             from events import query_events
             summaries = [
                 event for event in query_events(db, limit=30)["events"]
                 if "archivos comprobados" in event["message"]
             ]
             self.assertTrue(summaries)
-            self.assertEqual(summaries[0]["priority"], "WARNING")
+            self.assertEqual(summaries[0]["priority"], "INFO")
             with open(os.path.join(destination, "bad.jpg"), "rb") as stream:
-                self.assertEqual(stream.read(), b"invalid destination image")
+                self.assertEqual(stream.read(), b"valid source image")
             with open(os.path.join(destination, "conflict.jpg"), "rb") as stream:
-                self.assertEqual(stream.read(), b"old valid image")
+                self.assertEqual(stream.read(), b"new valid image")
 
     def test_identical_file_is_skipped_and_video_validator_is_selected(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -503,7 +493,7 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(result["errors"], 1)
             self.assertEqual(result["metrics"]["files_processed"], 1)
 
-    def test_crc_conflict_is_rechecked_instead_of_reused_from_cache(self):
+    def test_changed_destination_is_updated_then_reused_from_cache(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
             source = os.path.join(temp, "source")
@@ -514,15 +504,16 @@ class FilesystemBackupTests(unittest.TestCase):
                 stream.write(b"new source bytes")
             with open(os.path.join(destination, "same.jpg"), "wb") as stream:
                 stream.write(b"older destination bytes")
-            add_filesystem_backup_relation(db, "Conflict cache", source, destination)
+            add_filesystem_backup_relation(db, "Incremental cache", source, destination)
             with patch("filesystem_backup._semantic_validation", return_value=("VALIDATED", "")):
                 first = run_configured_filesystem_backups(db)
                 second = run_configured_filesystem_backups(db)
-            self.assertEqual(first["crc_conflicts"], 1)
-            self.assertEqual(second["crc_conflicts"], 1)
-            self.assertEqual(second["metrics"]["cache_hits"], 0)
-            self.assertEqual(second["metrics"]["cache_misses"], 1)
-            self.assertGreater(second["metrics"]["crc_calculations"], 0)
+            self.assertEqual(first["copied_updated_destination"], 1)
+            self.assertEqual(first["crc_conflicts"], 0)
+            self.assertEqual(second["copied"], 0)
+            self.assertEqual(second["skipped"], 1)
+            self.assertEqual(second["metrics"]["cache_hits"], 1)
+            self.assertEqual(second["metrics"]["cache_misses"], 0)
 
 
     def test_backup_integrity_audit_reports_missing_mismatch_and_extra_without_mutation(self):
