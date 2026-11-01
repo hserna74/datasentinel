@@ -389,13 +389,13 @@ def _run_configured_filesystem_backups_impl(
     from events import emit_event
     configured_extensions = list_file_type_extensions(db_path)
     totals = {"copied": 0, "skipped": 0, "errors": 0, "invalid": 0, "unvalidated": 0, "processed": 0, "conflicts": [],
-              "copied_missing_destination": 0, "copied_invalid_destination": 0,
+              "copied_missing_destination": 0, "copied_invalid_destination": 0, "copied_updated_destination": 0,
               "skipped_existing_destination": 0, "reused_previous_result": 0, "crc_conflicts": 0}
     relation_stats = {
         relation["id"]: {"name": relation["name"], "total": 0, "processed": 0,
                          "copied": 0, "skipped": 0, "errors": 0, "invalid": 0,
                          "unvalidated": 0, "copied_missing_destination": 0,
-                         "copied_invalid_destination": 0, "skipped_existing_destination": 0,
+                         "copied_invalid_destination": 0, "copied_updated_destination": 0, "skipped_existing_destination": 0,
                          "reused_previous_result": 0, "crc_conflicts": 0}
         for relation in relations
     }
@@ -594,27 +594,23 @@ def _run_configured_filesystem_backups_impl(
                            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
                         (src_path, dest_path, src_crc, os.path.getsize(src_path))
                     )
-            elif destination_exists:
-                logger.debug("Backup debug: CRC32 mismatch source=%s destination=%s source_crc=%s destination_crc=%s", src_path, dest_path, src_crc, dst_crc)
-                if src_crc != dst_crc:
-                    relative_path = os.path.relpath(src_path, relation["source_path"])
-                    conflict = {
-                        "relation_id": relation["id"], "relation_name": relation["name"],
-                        "relative_path": relative_path, "filename": os.path.basename(src_path),
-                        "source_path": src_path, "destination_path": dest_path,
-                        "source_crc": src_crc, "destination_crc": dst_crc,
-                        "category": classify_file_type(src_path, db_path, configured_extensions),
-                    }
-                    totals["conflicts"].append(conflict)
-                    totals["skipped"] += 1
-                    stats["skipped"] += 1
-                    totals["crc_conflicts"] += 1
-                    stats["crc_conflicts"] += 1
-                    state_result = "conflict"
-                    logger.debug("Backup debug: CONFLICT; both files valid; destination retained source=%s destination=%s", src_path, dest_path)
-                    emit_event(db_path, "WARNING", "backup",
-                               f"Conflicto de CRC32 en «{relative_path}» del catálogo «{relation['name']}»: ambos ficheros son válidos; requiere decisión del usuario.",
-                               details=conflict)
+            elif destination_exists and src_crc != dst_crc:
+                # Incremental backup policy: a structurally valid source is authoritative.
+                # The helper writes to a sibling temporary file, verifies its CRC, and
+                # atomically replaces the destination only after verification succeeds.
+                logger.debug("Backup debug: UPDATE destination; CRC32 differs source=%s destination=%s", src_path, dest_path)
+                _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
+                totals["copied"] += 1
+                stats["copied"] += 1
+                totals["copied_updated_destination"] = totals.get("copied_updated_destination", 0) + 1
+                stats["copied_updated_destination"] = stats.get("copied_updated_destination", 0) + 1
+                with connect_db(db_path) as conn:
+                    conn.execute(
+                        """INSERT OR REPLACE INTO backup_manifest
+                           (filepath, backup_path, crc32, size, verified_at)
+                           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+                        (src_path, dest_path, src_crc, os.path.getsize(src_path))
+                    )
             else:
                 logger.debug("Backup debug: COPY; destination absent source=%s destination=%s source_crc=%s", src_path, dest_path, src_crc)
                 _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
@@ -671,6 +667,7 @@ def _run_configured_filesystem_backups_impl(
             f"{stats['copied']} copiados, {stats['skipped']} ya estaban actualizados, "
             f"{stats['errors']} errores; "
             f"{stats['copied_missing_destination']} copiados por ausencia en destino, "
+            f"{stats.get('copied_updated_destination', 0)} actualizados por CRC diferente, "
             f"{stats['copied_invalid_destination']} copiados por destino inválido, "
             f"{stats['skipped_existing_destination']} omitidos por existencia en destino, "
             f"{stats.get('reused_previous_result', 0)} resultados incrementales reutilizados, "
@@ -681,7 +678,7 @@ def _run_configured_filesystem_backups_impl(
         # notifications cannot present an unresolved backup as fully clean.
         emit_event(
             db_path,
-            "WARNING" if stats["errors"] or stats["crc_conflicts"] else "INFO",
+            "WARNING" if stats["errors"] else "INFO",
             "backup",
             message,
             details={"relation_id": relation["id"], "relation_name": stats["name"],
@@ -689,8 +686,8 @@ def _run_configured_filesystem_backups_impl(
                      "destination_path": relation["destination_path"], **stats},
         )
     final_step = (
-        "Backup finalizado con conflictos pendientes"
-        if totals["crc_conflicts"] else "Backup finalizado"
+        "Backup finalizado con errores"
+        if totals["errors"] else "Backup finalizado"
     )
     report(False, final_step)
     totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
