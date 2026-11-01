@@ -493,7 +493,7 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(result["errors"], 1)
             self.assertEqual(result["metrics"]["files_processed"], 1)
 
-    def test_crc_conflict_is_rechecked_instead_of_reused_from_cache(self):
+    def test_changed_destination_is_updated_then_reused_from_cache(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
             source = os.path.join(temp, "source")
@@ -504,15 +504,16 @@ class FilesystemBackupTests(unittest.TestCase):
                 stream.write(b"new source bytes")
             with open(os.path.join(destination, "same.jpg"), "wb") as stream:
                 stream.write(b"older destination bytes")
-            add_filesystem_backup_relation(db, "Conflict cache", source, destination)
+            add_filesystem_backup_relation(db, "Incremental cache", source, destination)
             with patch("filesystem_backup._semantic_validation", return_value=("VALIDATED", "")):
                 first = run_configured_filesystem_backups(db)
                 second = run_configured_filesystem_backups(db)
-            self.assertEqual(first["crc_conflicts"], 1)
-            self.assertEqual(second["crc_conflicts"], 1)
-            self.assertEqual(second["metrics"]["cache_hits"], 0)
-            self.assertEqual(second["metrics"]["cache_misses"], 1)
-            self.assertGreater(second["metrics"]["crc_calculations"], 0)
+            self.assertEqual(first["copied_updated_destination"], 1)
+            self.assertEqual(first["crc_conflicts"], 0)
+            self.assertEqual(second["copied"], 0)
+            self.assertEqual(second["skipped"], 1)
+            self.assertEqual(second["metrics"]["cache_hits"], 1)
+            self.assertEqual(second["metrics"]["cache_misses"], 0)
 
 
     def test_backup_integrity_audit_reports_missing_mismatch_and_extra_without_mutation(self):
