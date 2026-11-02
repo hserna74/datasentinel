@@ -59,9 +59,22 @@
         expander.type = 'button'; expander.textContent = '▸';
         expander.setAttribute('aria-label', en ? 'Expand catalog' : 'Desplegar catálogo');
         expander.style.cssText = 'width:22px;padding:0;border:0;background:transparent;flex:none;';
+        const catalogCheckbox = document.createElement('input');
+        catalogCheckbox.type = 'checkbox';
+        catalogCheckbox.setAttribute('aria-label', (en ? 'Select catalog ' : 'Seleccionar catálogo ') + catalog.name);
         const icon = document.createElement('span'); icon.textContent = '🗂️';
-        const name = document.createElement('span'); name.textContent = catalog.name; name.style.cssText = 'font-weight:600;overflow-wrap:anywhere;';
-        row.append(expander, icon, name); tree.appendChild(row);
+        const name = document.createElement('span'); name.textContent = catalog.name; name.style.cssText = 'font-weight:600;overflow-wrap:anywhere;flex:1;';
+        row.append(expander, catalogCheckbox, icon, name); tree.appendChild(row);
+        catalogCheckbox.addEventListener('change', () => {
+          if (catalogCheckbox.checked) {
+            selectedByCatalog.set(id, [{path:'', type:'directory'}]);
+            excludedByCatalog.set(id, []);
+          } else {
+            selectedByCatalog.delete(id);
+            excludedByCatalog.delete(id);
+          }
+          updateConfirm();
+        });
         const panelHost = document.createElement('div'); panelHost.style.display = 'none'; panelHost.style.marginLeft = '18px'; tree.appendChild(panelHost);
         let opened = false;
         expander.addEventListener('click', async () => {
@@ -90,12 +103,16 @@
     finally { button.disabled = false; }
   }
   function renderTree(catalog, nodes, panel) {
-    const id=String(catalog.id); panel.dataset.treeCatalog=id;
+    const id=String(catalog.id);
+    // Reuse the catalog's panel on every expansion; never append another copy of its tree.
+    panel.replaceChildren();
+    panel.dataset.treeCatalog=id;
     panel.style.cssText='border-left:1px solid var(--line);padding:6px 0 6px 10px;margin:4px 0 8px 18px;';
     const search=document.createElement('input'); search.type='search'; search.placeholder=en?'Filter files/folders…':'Filtrar ficheros/carpetas…'; search.style.cssText='width:100%;margin:8px 0;padding:8px;'; panel.appendChild(search);
     const host=document.createElement('div'); host.style.cssText='display:grid;gap:3px;'; panel.appendChild(host);
     const loaded=new Set(), checks=new Map();
-    function recordSelection(){const selected=[],excluded=[];for(const [path,item] of checks){if(item.cb.checked)selected.push({path,type:item.node.type});else if(item.touched)excluded.push({path,type:item.node.type});}selectedByCatalog.set(id,selected);excludedByCatalog.set(id,excluded);updateConfirm();}
+    function recordSelection(){const selected=[],excluded=[];if(catalogCheckboxFor(id)?.checked)selected.push({path:'',type:'directory'});for(const [path,item] of checks){if(item.cb.checked)selected.push({path,type:item.node.type});else if(item.touched)excluded.push({path,type:item.node.type});}selectedByCatalog.set(id,selected);excludedByCatalog.set(id,excluded);updateConfirm();}
+    function catalogCheckboxFor(catalogId){return [...tree.querySelectorAll('input[type="checkbox"][aria-label]')].find(input=>input.getAttribute('aria-label')===(en?'Select catalog ':'Seleccionar catálogo ')+(catalog.name||''));}
     async function loadChildren(parentPath,target,depth){
       if(loaded.has(parentPath))return; loaded.add(parentPath);
       const url='/api/catalog-operations/tree?operation='+encodeURIComponent(operation)+'&catalog_id='+encodeURIComponent(id)+'&parent_path='+encodeURIComponent(parentPath);
