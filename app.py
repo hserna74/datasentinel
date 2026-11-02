@@ -261,8 +261,15 @@ def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task
         for entries, selected_state in ((chosen, True), (excluded, False)):
             for entry in entries:
                 base = str(entry.get("path", "")).strip("/")
-                if base and (rel == base or (entry.get("type") == "directory" and rel.startswith(base + "/"))):
-                    depth = base.count("/") + 1
+                is_catalog_root = base == "" and entry.get("type") == "directory"
+                matches = is_catalog_root or (
+                    bool(base) and (
+                        rel == base
+                        or (entry.get("type") == "directory" and rel.startswith(base + "/"))
+                    )
+                )
+                if matches:
+                    depth = 0 if is_catalog_root else base.count("/") + 1
                     if depth > best_depth or (depth == best_depth and not selected_state):
                         best_depth, state = depth, selected_state
         return state
@@ -1141,7 +1148,12 @@ def api_start_scan():
                         raise ValueError("Entrada de ruta no válida.")
                     path = entry["path"].replace(chr(92), "/")
                     parts = path.split("/")
-                    if not path or path.startswith("/") or any(part in ("", ".", "..") for part in parts) or ":" in parts[0]:
+                    is_catalog_root = path == "" and entry["type"] == "directory"
+                    if (not is_catalog_root and (
+                            not path or path.startswith("/")
+                            or any(part in ("", ".", "..") for part in parts)
+                            or ":" in parts[0]
+                    )):
                         raise ValueError("La selección contiene una ruta no válida.")
                     clean.append({"path": path, "type": entry["type"]})
                 cleaned[str(key)] = clean
