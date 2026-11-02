@@ -17,6 +17,7 @@ from filesystem_backup import (
     audit_backup_integrity,
     reconcile_catalog_file_registry,
     run_catalog_operation,
+    _path_is_selected,
 )
 
 
@@ -680,6 +681,19 @@ class FilesystemBackupTests(unittest.TestCase):
                 ).fetchone()
             self.assertEqual(row[0], os.path.getsize(path))
             self.assertEqual(row[2], "pending")
+
+    def test_catalog_root_selection_and_nested_exclusions_are_consistent(self):
+        root = [{"path": "", "type": "directory"}]
+        excluded = [{"path": "private", "type": "directory"}]
+        self.assertTrue(_path_is_selected("photo.jpg", root, excluded))
+        self.assertTrue(_path_is_selected("public/photo.jpg", root, excluded))
+        self.assertFalse(_path_is_selected("private/photo.jpg", root, excluded))
+        self.assertFalse(_path_is_selected("private/nested/photo.jpg", root, excluded))
+
+    def test_explicit_file_selection_does_not_select_siblings(self):
+        selected = [{"path": "folder/keep.bin", "type": "file"}]
+        self.assertTrue(_path_is_selected("folder/keep.bin", selected, []))
+        self.assertFalse(_path_is_selected("folder/other.bin", selected, []))
 
 if __name__ == "__main__":
     unittest.main()
