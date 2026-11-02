@@ -372,7 +372,12 @@ def register_configuration_routes(app, core):
                         raise ValueError("Entrada de ruta no válida.")
                     path = entry['path'].replace(chr(92), '/')
                     parts = path.split('/')
-                    if not path or path.startswith('/') or any(part in ('', '.', '..') for part in parts) or ':' in parts[0]:
+                    is_catalog_root = path == '' and entry['type'] == 'directory'
+                    if (not is_catalog_root and (
+                            not path or path.startswith('/')
+                            or any(part in ('', '.', '..') for part in parts)
+                            or ':' in parts[0]
+                    )):
                         raise ValueError("La selección contiene una ruta no válida.")
                     clean_entries.append({"path": path, "type": entry['type']})
                 cleaned[str(catalog_id)] = clean_entries
