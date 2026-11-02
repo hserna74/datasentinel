@@ -1101,8 +1101,15 @@ def _path_is_selected(relative_path, selected_entries, excluded_entries):
     for entries, state in ((selected_entries, True), (excluded_entries, False)):
         for entry in entries:
             base = entry.get("path", "").strip("/")
-            if base and (rel == base or (entry.get("type") == "directory" and rel.startswith(base + "/"))):
-                depth = base.count("/") + 1
+            is_catalog_root = base == "" and entry.get("type") == "directory"
+            matches = is_catalog_root or (
+                bool(base) and (
+                    rel == base
+                    or (entry.get("type") == "directory" and rel.startswith(base + "/"))
+                )
+            )
+            if matches:
+                depth = 0 if is_catalog_root else base.count("/") + 1
                 if depth > best_depth or (depth == best_depth and not state):
                     best_depth, selected = depth, state
     return selected
