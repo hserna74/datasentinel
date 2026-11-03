@@ -141,52 +141,104 @@
     const chosen=[...selectedByCatalog.keys()].filter(id=>(selectedByCatalog.get(id)||[]).some(entry=>!(excludedByCatalog.get(id)||[]).some(ex=>ex.path===entry.path&&ex.type===entry.type)));
     confirm.disabled=!chosen.length;
   }
-  // The backup page uses the same persistent task queue as the task-list page.
-  const backupUi = document.getElementById('backup-progress-fill') ? {
-    badge: document.getElementById('backup-status-badge'),
-    text: document.getElementById('backup-status-text'),
-    fill: document.getElementById('backup-progress-fill'),
-    track: document.getElementById('backup-progress'),
-    caption: document.getElementById('backup-progress-caption'),
-    file: document.getElementById('backup-current-file'),
-    copied: document.getElementById('backup-copied'),
-    skipped: document.getElementById('backup-skipped'),
-    errors: document.getElementById('backup-errors'),
-    cancelButton: document.getElementById('btn-backup-cancel')
-  } : null;
+  // The backup page presents a read-only projection of the persistent task queue.
   async function refreshBackupStatus() {
-    if (!backupUi) return;
+    const body = document.getElementById('backup-task-list');
+    if (!body) return;
     try {
-      const response = await fetch('/api/tasks?limit=200', {cache:'no-store'});
-      if (!response.ok) return;
+      const response = await fetch('/api/tasks?limit=1000', {cache:'no-store'});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
       const data = await response.json();
-      const tasks = [...(data.active || []), ...(data.history || [])];
-      const task = tasks.find(item => item.task_type === 'catalog_operation' &&
-        item.payload?.operation === 'backup' && (item.status === 'running' || item.status === 'pending'))
-        || tasks.find(item => item.task_type === 'catalog_operation' && item.payload?.operation === 'backup');
-      if (!task) return;
-      const active = task.status === 'running' || task.status === 'pending';
-      const progress = Math.max(0, Math.min(100, Number(task.progress) || 0));
-      backupUi.badge.textContent = task.status === 'pending' ? (en ? 'Queued' : 'En cola')
-        : task.status === 'running' ? (en ? 'Running' : 'En ejecución')
-        : task.status === 'completed' ? (en ? 'Completed' : 'Completado')
-        : task.status === 'completed_with_errors' ? (en ? 'Completed with errors' : 'Completado con errores')
-        : task.status === 'failed' ? (en ? 'Failed' : 'Fallido')
-        : task.status === 'cancelled' ? (en ? 'Cancelled' : 'Cancelado') : task.status;
-      backupUi.badge.className = 'badge ' + (active ? 'badge-running' : 'badge-idle');
-      backupUi.text.textContent = task.message || task.title || '';
-      backupUi.fill.style.width = progress + '%';
-      backupUi.track.setAttribute('aria-valuenow', String(progress));
-      backupUi.caption.textContent = progress + '%';
-      backupUi.file.textContent = task.catalog_name || '';
-      backupUi.cancelButton.style.display = active ? '' : 'none';
-      const result = task.result || {};
-      if (Array.isArray(result.conflicts)) renderBackupConflicts(task);
-      backupUi.copied.textContent = result.copied ?? '0';
-      backupUi.skipped.textContent = result.skipped ?? '0';
-      backupUi.errors.textContent = result.errors ?? '0';
-      renderBackupRelationStats(task);
-    } catch (_) { /* Keep the last known UI state if the queue is temporarily unavailable. */ }
+      const tasks = [...(data.active || []), ...(data.history || [])]
+        .filter(task => task.task_type === 'backup' ||
+          (task.task_type === 'catalog_operation' && task.payload?.operation === 'backup'))
+        .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      body.replaceChildren();
+      if (!tasks.length) {
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.colSpan = 7;
+        cell.textContent = en ? 'No backup tasks to show.' : 'No hay tareas de copia de seguridad que mostrar.';
+        row.appendChild(cell);
+        body.appendChild(row);
+      } else {
+        const labels = {
+          pending: en ? 'Queued' : 'En cola',
+          running: en ? 'Running' : 'En ejecución',
+          completed: en ? 'Completed' : 'Completada',
+          completed_with_errors: en ? 'Completed with issues' : 'Completada con incidencias',
+          failed: en ? 'Failed' : 'Fallida',
+          cancelled: en ? 'Cancelled' : 'Cancelada',
+          interrupted: en ? 'Interrupted by restart' : 'Interrumpida por reinicio'
+        };
+        const formatDate = value => {
+          if (!value) return '—';
+          const date = new Date(value);
+          if (Number.isNaN(date.getTime())) return value;
+          try {
+            return new Intl.DateTimeFormat(undefined, {
+              timeZone: document.body.dataset.timezone || 'Europe/Madrid',
+              year: 'numeric', month: '2-digit', day: '2-digit',
+              hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+            }).format(date);
+          } catch (_) { return date.toLocaleString(); }
+        };
+        const addCell = (row, value) => {
+          const cell = document.createElement('td');
+          cell.textContent = value == null || value === '' ? '—' : String(value);
+          row.appendChild(cell);
+          return cell;
+        };
+        for (const task of tasks) {
+          const row = document.createElement('tr');
+          addCell(row, task.title || task.task_type);
+          addCell(row, task.catalog_name || task.payload?.library || '—');
+          addCell(row, labels[task.status] || task.status || '—');
+          const progressCell = addCell(row, '');
+          const track = document.createElement('div');
+          track.className = 'progress-bar-bg';
+          const fill = document.createElement('div');
+          fill.className = 'progress-bar-fill';
+          const percent = Math.max(0, Math.min(100, Number(task.progress) || 0));
+          fill.style.width = percent + '%';
+          track.appendChild(fill);
+          progressCell.appendChild(track);
+          const progressLabel = document.createElement('small');
+          progressLabel.textContent = percent + '%';
+          progressCell.appendChild(progressLabel);
+          addCell(row, formatDate(task.created_at));
+          const result = task.result && typeof task.result === 'object' ? task.result : {};
+          const resultSummary = Object.entries(result)
+            .filter(([, value]) => value == null || ['string', 'number', 'boolean'].includes(typeof value))
+            .map(([key, value]) => key + ': ' + (value == null ? '—' : String(value))).join(' · ');
+          addCell(row, task.error || resultSummary || task.message || '—');
+          addCell(row, formatDate(task.finished_at));
+          body.appendChild(row);
+        }
+      }
+      if (window.refreshTableTools) window.refreshTableTools(body);
+      const current = tasks.find(task => task.status === 'running' || task.status === 'pending') || tasks[0];
+      if (current) {
+        if (Array.isArray(current.result?.conflicts)) renderBackupConflicts(current);
+        else {
+          const conflictsPanel = document.getElementById('backup-conflicts-panel');
+          if (conflictsPanel) conflictsPanel.style.display = 'none';
+        }
+        renderBackupRelationStats(current);
+      } else {
+        const conflictsPanel = document.getElementById('backup-conflicts-panel');
+        if (conflictsPanel) conflictsPanel.style.display = 'none';
+        renderBackupRelationStats(null);
+      }
+    } catch (_) {
+      body.replaceChildren();
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 7;
+      cell.textContent = en ? 'Could not load backup task activity.' : 'No se pudo cargar la actividad de copias de seguridad.';
+      row.appendChild(cell);
+      body.appendChild(row);
+    }
   }
   function renderBackupRelationStats(task) {
     const panel = document.getElementById('backup-relation-stats-panel');
@@ -300,7 +352,7 @@
     }
   }
 
-  if (backupUi) { refreshBackupStatus(); setInterval(refreshBackupStatus, 1500); }
+  if (document.getElementById('backup-task-list')) { refreshBackupStatus(); setInterval(refreshBackupStatus, 2000); }
 
   // Keep the duplicate page in sync with the persistent task queue shown on /tasks.
   const duplicatesUi = document.getElementById('duplicates-progress-fill') ? {

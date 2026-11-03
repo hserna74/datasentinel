@@ -4,37 +4,44 @@
 {% block content %}
 <h1>{% if ui_language == 'en' %}Backup{% else %}Copias de seguridad{% endif %} · DataSentinel</h1>
 <div class="card view-card" data-view="backup">
-            <div class="status-header">
-                <div>
-                    <h2>{% if ui_language == 'en' %}Backup execution{% else %}Ejecución de copias de seguridad{% endif %}</h2>
-                    <p style="color:var(--muted);margin-top:4px;">{% if ui_language == 'en' %}Start a backup and monitor real file-by-file progress.{% else %}Lanza una copia manual y consulta el progreso real archivo a archivo.{% endif %}</p>
-                </div>
-                <span id="backup-status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Ready{% else %}Preparado{% endif %}</span>
-            </div>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;">
-                <button type="button" id="btn-backup-start" data-catalog-operation="backup">{% if ui_language == 'en' %}Start backup{% else %}Iniciar backup{% endif %}</button>
-                <button type="button" id="btn-backup-cancel" class="btn-cancel" style="display:none;" onclick="window.location.href='/tasks'">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>
-            </div>
-            <p id="backup-status-text" aria-live="polite">{% if ui_language == 'en' %}Waiting for status…{% else %}Esperando estado…{% endif %}</p>
-            <div class="progress-bar-bg" role="progressbar" aria-label="{% if ui_language == 'en' %}Backup progress{% else %}Progreso del backup{% endif %}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="backup-progress">
-                <div class="progress-bar-fill" id="backup-progress-fill"></div>
-            </div>
-            <p id="backup-progress-caption" style="color:var(--muted);font-size:.9em;">0%</p>
-            <p id="backup-current-file" style="overflow-wrap:anywhere;color:var(--muted);"></p>
-            <div class="stats-grid" style="margin-top:16px;">
-                <div class="stat-card"><span>{% if ui_language == 'en' %}Copied: {% else %}Copiados: {% endif %}</span><strong id="backup-copied">0</strong></div>
-                <div class="stat-card"><span>{% if ui_language == 'en' %}Unchanged / skipped: {% else %}Sin cambios / omitidos: {% endif %}</span><strong id="backup-skipped">0</strong></div>
-                <div class="stat-card"><span>{% if ui_language == 'en' %}Errors: {% else %}Errores: {% endif %}</span><strong id="backup-errors">0</strong></div>
-            </div> 
-            <section id="backup-relation-stats-panel" style="display:none;margin-top:20px;border-top:1px solid var(--line);padding-top:16px;">
-                <h3>{% if ui_language == 'en' %}Statistics by backup{% else %}Estadísticas por backup{% endif %}</h3>
-                <div id="backup-relation-stats-list"></div>
-            </section>
-            <section id="backup-conflicts-panel" style="display:none;margin-top:20px;border-top:1px solid var(--line);padding-top:16px;" aria-live="polite">
-                <h3>{% if ui_language == 'en' %}Files with different CRC32 values{% else %}Ficheros con CRC32 diferente{% endif %}</h3>
-                <p style="color:var(--muted);">{% if ui_language == 'en' %}Both versions are valid. Review each source and backup file and decide whether to overwrite it.{% else %}Ambas versiones son válidas. Compara el origen y el backup y decide individualmente si quieres sobrescribirlo.{% endif %}</p>
-                <div id="backup-conflicts-list"></div>
-            </section>
-        </div>
+  <div class="status-header">
+    <div>
+      <h2>{% if ui_language == 'en' %}Backup execution{% else %}Ejecución de copias de seguridad{% endif %}</h2>
+      <p style="color:var(--muted);margin-top:4px;">{% if ui_language == 'en' %}Start a backup and follow its activity in the task list below.{% else %}Lanza una copia manual y consulta su actividad en el listado de tareas inferior.{% endif %}</p>
+    </div>
+  </div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;">
+    <button type="button" id="btn-backup-start" data-catalog-operation="backup">{% if ui_language == 'en' %}Start backup{% else %}Iniciar backup{% endif %}</button>
+  </div>
+  <section style="margin-top:16px;">
+    <div class="status-header">
+      <h2>{% if ui_language == 'en' %}Backup activity and history{% else %}Actividad e historial de copias de seguridad{% endif %}</h2>
+    </div>
+    <p class="muted">{% if ui_language == 'en' %}Read-only view of backup tasks. Progress and status are taken from the central task queue.{% else %}Vista de solo lectura de las tareas de backup. El progreso y el estado proceden de la cola central de tareas.{% endif %}</p>
+    <div style="overflow-x:auto;">
+      <table data-table-tools>
+        <thead><tr>
+          <th>{% if ui_language == 'en' %}Task{% else %}Tarea{% endif %}</th>
+          <th>{% if ui_language == 'en' %}Catalog{% else %}Catálogo{% endif %}</th>
+          <th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th>
+          <th>{% if ui_language == 'en' %}Progress{% else %}Progreso{% endif %}</th>
+          <th>{% if ui_language == 'en' %}Created{% else %}Creada{% endif %}</th>
+          <th>{% if ui_language == 'en' %}Result / details{% else %}Resultado / detalle{% endif %}</th>
+          <th>{% if ui_language == 'en' %}Finished{% else %}Finalizada{% endif %}</th>
+        </tr></thead>
+        <tbody id="backup-task-list"><tr><td colspan="7">—</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+  <section id="backup-relation-stats-panel" style="display:none;margin-top:20px;border-top:1px solid var(--line);padding-top:16px;">
+    <h3>{% if ui_language == 'en' %}Statistics by backup{% else %}Estadísticas por backup{% endif %}</h3>
+    <div id="backup-relation-stats-list"></div>
+  </section>
+  <section id="backup-conflicts-panel" style="display:none;margin-top:20px;border-top:1px solid var(--line);padding-top:16px;" aria-live="polite">
+    <h3>{% if ui_language == 'en' %}Files with different CRC32 values{% else %}Ficheros con CRC32 diferente{% endif %}</h3>
+    <p style="color:var(--muted);">{% if ui_language == 'en' %}Both versions are valid. Review each source and backup file and decide whether to overwrite it.{% else %}Ambas versiones son válidas. Compara el origen y el backup y decide individualmente si quieres sobrescribirlo.{% endif %}</p>
+    <div id="backup-conflicts-list"></div>
+  </section>
+</div>
 {% include "catalog_selection_modal.html" %}
 {% endblock %}
