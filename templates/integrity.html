@@ -1,119 +1,43 @@
 {% extends "base.html" %}
-{% block title %}{% if ui_language == 'en' %}DataSentinel — Source Integrity{% else %}DataSentinel — Integridad en origen{% endif %}{% endblock %}
+{% block title %}{% if ui_language == 'en' %}Source integrity{% else %}Integridad en origen{% endif %} · DataSentinel{% endblock %}
+{% block scripts %}<script src="/static/catalog-operations.js" defer></script>{% endblock %}
 {% block content %}
-<section class="integrity-hero card">
-  <div class="hero-icon" aria-hidden="true">⬡</div>
-  <div class="hero-copy">
-    <h1>{% if ui_language == 'en' %}Source integrity check{% else %}Comprobación de integridad en origen{% endif %}</h1>
-    <p class="page-intro">{% if ui_language == 'en' %}Check the integrity and readability of files in the source catalogs. This scan does not compare source files with backup copies; use the backup verification or audit tools for that.{% else %}Comprueba la integridad y legibilidad de los archivos de los catálogos de origen. Este escaneo no compara los archivos de origen con las copias de seguridad; para ello, utiliza las opciones de verificación o auditoría de copias.{% endif %}</p>
-  </div>
-</section>
-
-<section class="integrity-kpis" aria-label="{% if ui_language == 'en' %}Integrity summary{% else %}Resumen de integridad{% endif %}">
-  <article class="integrity-kpi"><span class="kpi-icon kpi-blue" aria-hidden="true">▧</span><div><span class="kpi-label">{% if ui_language == 'en' %}Total files{% else %}Total de archivos{% endif %}</span><strong id="hmi-total-files">—</strong><small id="hmi-total-note">{% if ui_language == 'en' %}Indexed files{% else %}Archivos indexados{% endif %}</small></div></article>
-  <article class="integrity-kpi"><span class="kpi-icon kpi-green" aria-hidden="true">✓</span><div><span class="kpi-label">{% if ui_language == 'en' %}Files OK{% else %}Archivos correctos{% endif %}</span><strong id="hmi-ok-files">—</strong><small id="hmi-ok-note">{% if ui_language == 'en' %}No issues detected{% else %}Sin incidencias detectadas{% endif %}</small></div></article>
-  <article class="integrity-kpi"><span class="kpi-icon kpi-amber" aria-hidden="true">⚠</span><div><span class="kpi-label">{% if ui_language == 'en' %}With incidents{% else %}Con incidencias{% endif %}</span><strong id="hmi-issues">—</strong><small id="hmi-issues-note">{% if ui_language == 'en' %}Damaged or missing{% else %}Dañados o ausentes{% endif %}</small></div></article>
-  <article class="integrity-kpi"><span class="kpi-icon kpi-purple" aria-hidden="true">◷</span><div><span class="kpi-label">{% if ui_language == 'en' %}Latest scan{% else %}Último escaneo{% endif %}</span><strong class="kpi-date">{% if scans and scans[0][1] %}{{ scans[0][1] }}{% else %}—{% endif %}</strong><small class="kpi-status">{% if scans and scans[0][8] in ['COMPLETADO','OK'] %}{% if ui_language == 'en' %}Completed{% else %}Completado{% endif %}{% elif scans and scans[0][8] == 'EN_PROCESO' %}{% if ui_language == 'en' %}In progress{% else %}En curso{% endif %}{% else %}{% if ui_language == 'en' %}No scan recorded{% else %}Sin escaneos registrados{% endif %}{% endif %}</small></div></article>
-</section>
-
-<div class="integrity-actions">
-  <a class="action-link" href="/logs"><span aria-hidden="true">▤</span> {% if ui_language == 'en' %}View activity log{% else %}Ver registros{% endif %}</a>
-</div>
-
-<section class="card view-card" data-view="integrity" id="backup-audit-card">
-  <div class="section-heading">
-    <div>
-      <h2>{% if ui_language == 'en' %}Backup integrity audit{% else %}Auditoría de integridad de copias{% endif %}</h2>
-      <p>{% if ui_language == 'en' %}Independently compare source and destination files using fresh CRC32 checks. This audit never repairs or changes files.{% else %}Compara de forma independiente origen y destino recalculando CRC32. Esta auditoría no repara ni modifica archivos.{% endif %}</p>
-    </div>
-    <button id="btn-backup-audit" type="button">{% if ui_language == 'en' %}Run audit{% else %}Auditar ahora{% endif %}</button>
-  </div>
-  <p id="backup-audit-status" role="status" aria-live="polite">{% if ui_language == 'en' %}No audit run from this page yet.{% else %}Todavía no se ha ejecutado una auditoría desde esta pantalla.{% endif %}</p>
-  <div id="backup-audit-summary" class="integrity-kpis" hidden></div>
-  <div class="table-scroll">
-    <table id="backup-audit-findings" hidden>
-      <thead><tr>
-        <th>{% if ui_language == 'en' %}Catalog{% else %}Catálogo{% endif %}</th>
-        <th>{% if ui_language == 'en' %}Finding{% else %}Incidencia{% endif %}</th>
-        <th>{% if ui_language == 'en' %}Relative path{% else %}Ruta relativa{% endif %}</th>
-        <th>{% if ui_language == 'en' %}Details{% else %}Detalle{% endif %}</th>
-      </tr></thead>
-      <tbody id="backup-audit-findings-body"></tbody>
-    </table>
-  </div>
-  <h3>{% if ui_language == 'en' %}Recent audit history{% else %}Historial reciente de auditorías{% endif %}</h3>
-  <div id="backup-audit-history-status">{% if ui_language == 'en' %}Loading history…{% else %}Cargando historial…{% endif %}</div>
-  <div class="table-scroll">
-    <table id="backup-audit-history" hidden>
-      <thead><tr>
-        <th>{% if ui_language == 'en' %}Date{% else %}Fecha{% endif %}</th>
-        <th>{% if ui_language == 'en' %}Result{% else %}Resultado{% endif %}</th>
-        <th>{% if ui_language == 'en' %}Summary{% else %}Resumen{% endif %}</th>
-      </tr></thead>
-      <tbody id="backup-audit-history-body"></tbody>
-    </table>
-  </div>
-</section>
-
-<div class="card view-card" data-view="integrity" id="health-card">
-  <div class="status-header">
-    <div>
-      <h2>{% if ui_language == 'en' %}Data integrity status{% else %}Estado de integridad de los datos{% endif %}</h2>
-      <div id="health-summary">{% if ui_language == 'en' %}Loading data integrity status...{% else %}Cargando el estado de integridad de los datos...{% endif %}</div>
-      <div id="health-storage"></div>
-    </div>
-  </div>
-</div>
+<h1>{% if ui_language == 'en' %}Source integrity{% else %}Integridad en origen{% endif %} · DataSentinel</h1>
 <div class="card view-card" data-view="integrity">
   <div class="status-header">
     <div>
-      <h2>{% if ui_language == 'en' %}Current system status{% else %}Estado actual del sistema{% endif %}</h2>
-      <div id="status-text">{% if ui_language == 'en' %}Loading status...{% else %}Cargando estado...{% endif %}</div>
-      <div id="status-file"></div>
-    </div>
-    <div class="scan-controls">
-      <span id="status-badge" class="badge badge-idle">{% if ui_language == 'en' %}Idle{% else %}En reposo{% endif %}</span>
-      <div class="crc-processing-control" style="display:flex;flex-direction:column;align-items:flex-start;gap:6px">
-        <button id="btn-scan" type="button" data-catalog-operation="integrity">{% if ui_language == 'en' %}Process CRC32{% else %}Procesar CRC32{% endif %}</button>
-        <label for="force-crc-recalculation" style="display:flex;align-items:center;gap:7px;font-size:.9em">
-          <input id="force-crc-recalculation" type="checkbox">
-          {% if ui_language == 'en' %}Update stored CRC32 reference{% else %}Actualizar referencia CRC32 guardada{% endif %}
-        </label>
-        <small style="display:block;max-width:520px;color:var(--muted)">
-          {% if ui_language == 'en' %}Every run recalculates the CRC32 from disk and compares it with the database. Unchecked: report changes and keep the previous reference. Checked: report changes and replace the reference with the current CRC32.{% else %}Cada ejecución calcula el CRC32 real del disco y lo compara con la base de datos. Sin marcar: registra los cambios y conserva la referencia anterior. Marcado: registra los cambios y sustituye la referencia por el CRC32 actual.{% endif %}
-        </small>
-        <small id="force-crc-warning" hidden style="max-width:520px;color:var(--warning,#9a6700)">{% if ui_language == 'en' %}The current CRC32 will become the new reference. Any difference detected in this run will still be reported as an incident.{% else %}El CRC32 actual pasará a ser la nueva referencia. Cualquier diferencia detectada durante esta ejecución seguirá registrada como incidencia.{% endif %}</small>
-      </div>
-      <button id="btn-cancel" class="btn-cancel" onclick="window.location.href='/tasks'">{% if ui_language == 'en' %}View task queue{% else %}Ver cola de tareas{% endif %}</button>
+      <h2>{% if ui_language == 'en' %}Integrity check{% else %}Comprobación de integridad{% endif %}</h2>
+      <p style="color:var(--muted);margin-top:4px;">{% if ui_language == 'en' %}Select catalogs, folders or files and queue a CRC32 and readability check. Source files are only read: this operation does not modify, repair or delete them.{% else %}Selecciona catálogos, carpetas o ficheros y programa una comprobación de CRC32 y legibilidad. Los archivos de origen solo se leen: esta operación no los modifica, repara ni elimina.{% endif %}</p>
     </div>
   </div>
-  <div class="progress-bar-bg"><div id="progress-fill" class="progress-bar-fill"></div></div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start;margin:16px 0;">
+    <button type="button" id="btn-scan" data-catalog-operation="integrity">{% if ui_language == 'en' %}Start integrity check{% else %}Iniciar comprobación{% endif %}</button>
+    <label for="force-crc-recalculation" style="display:flex;align-items:center;gap:7px;font-size:.9em;max-width:520px;">
+      <input id="force-crc-recalculation" type="checkbox">
+      <span>{% if ui_language == 'en' %}Update the stored CRC32 reference with the current value{% else %}Actualizar la referencia CRC32 guardada con el valor actual{% endif %}</span>
+    </label>
+  </div>
+  <p style="color:var(--muted);font-size:.9em;">{% if ui_language == 'en' %}When enabled, a changed CRC32 is still reported as an incident, and the database reference is then updated. Source files are never changed.{% else %}Si se activa, cualquier diferencia de CRC32 seguirá registrándose como incidencia y después se actualizará la referencia en la base de datos. Los archivos de origen nunca se modifican.{% endif %}</p>
+  <small id="force-crc-warning" hidden style="color:var(--warning,#9a6700)">{% if ui_language == 'en' %}The stored reference will be replaced by the current CRC32 after this check.{% else %}La referencia guardada se sustituirá por el CRC32 actual al finalizar esta comprobación.{% endif %}</small>
+  <p id="catalog-operation-message" role="status" aria-live="polite"></p>
+  <section style="margin-top:22px;border-top:1px solid var(--line);padding-top:16px;">
+    <div class="status-header">
+      <h2>{% if ui_language == 'en' %}Active and queued integrity tasks{% else %}Comprobaciones activas y programadas{% endif %}</h2>
+    </div>
+    <p class="muted">{% if ui_language == 'en' %}Read-only view of pending and running integrity tasks. Completed tasks remain available in the general task list.{% else %}Vista de solo lectura de las comprobaciones pendientes y en ejecución. Las tareas finalizadas se consultan en el listado general de tareas.{% endif %}</p>
+    <div style="overflow-x:auto;">
+      <table data-table-tools>
+        <thead><tr>
+          <th>{% if ui_language == 'en' %}Task{% else %}Tarea{% endif %}</th>
+          <th>{% if ui_language == 'en' %}Catalog{% else %}Catálogo{% endif %}</th>
+          <th>{% if ui_language == 'en' %}Status{% else %}Estado{% endif %}</th>
+          <th>{% if ui_language == 'en' %}Progress{% else %}Progreso{% endif %}</th>
+          <th>{% if ui_language == 'en' %}Created{% else %}Creada{% endif %}</th>
+        </tr></thead>
+        <tbody id="integrity-task-list"><tr><td colspan="5">—</td></tr></tbody>
+      </table>
+    </div>
+  </section>
 </div>
 {% include "catalog_selection_modal.html" %}
-{% endblock %}
-{% block scripts %}
-<script src="/static/catalog-operations.js" defer></script>
-<script src="/static/backup-audit.js" defer></script>
-<script>
-(async function loadHmiSummary(){
-  const fmt = value => Number(value || 0).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'es-ES');
-  try {
-    const response = await fetch('/api/statistics?days=0');
-    if (!response.ok) return;
-    const data = await response.json();
-    const library = data.library || {};
-    const total = Number(library.total || 0);
-    const healthy = Number(library.ok || 0);
-    const corrupt = Number(library.corrupt || 0);
-    const missing = Number(library.missing || 0);
-    document.getElementById('hmi-total-files').textContent = fmt(total);
-    document.getElementById('hmi-ok-files').textContent = fmt(healthy);
-    document.getElementById('hmi-issues').textContent = fmt(corrupt + missing);
-    document.getElementById('hmi-ok-note').textContent = total ? ((healthy / total) * 100).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'es-ES', {maximumFractionDigits:1}) + '% del total' : (document.documentElement.lang === 'en' ? 'No indexed files yet' : 'Sin archivos indexados');
-    document.getElementById('hmi-issues-note').textContent = fmt(corrupt) + (document.documentElement.lang === 'en' ? ' damaged · ' : ' dañados · ') + fmt(missing) + (document.documentElement.lang === 'en' ? ' missing' : ' ausentes');
-    document.getElementById('hmi-total-note').textContent = document.documentElement.lang === 'en' ? 'Files indexed by DataSentinel' : 'Archivos indexados por DataSentinel';
-  } catch (error) { /* Keep the dashboard usable when statistics are unavailable. */ }
-})();
-</script>
-
 {% endblock %}

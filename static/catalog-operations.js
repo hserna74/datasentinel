@@ -352,6 +352,65 @@
     }
   }
 
+
+  // The integrity page shows only pending/running integrity tasks; completed history stays in /tasks.
+  async function refreshIntegrityTaskList() {
+    const body = document.getElementById('integrity-task-list');
+    if (!body) return;
+    try {
+      const response = await fetch('/api/tasks?limit=1000', {cache:'no-store'});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      const tasks = [...(data.active || []), ...(data.history || [])]
+        .filter(task => task.task_type === 'catalog_operation' && task.payload?.operation === 'integrity' &&
+          (task.status === 'pending' || task.status === 'running'))
+        .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      body.replaceChildren();
+      if (!tasks.length) {
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.colSpan = 5;
+        cell.textContent = en ? 'No active or queued integrity checks.' : 'No hay comprobaciones de integridad activas o en cola.';
+        row.appendChild(cell); body.appendChild(row); return;
+      }
+      const statusLabels = {pending: en ? 'Queued' : 'En cola', running: en ? 'Running' : 'En ejecución'};
+      const formatDate = value => {
+        if (!value) return '—';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return value;
+        try { return new Intl.DateTimeFormat(undefined, {timeZone:document.body.dataset.timezone || 'Europe/Madrid',
+          year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(date); }
+        catch (_) { return date.toLocaleString(); }
+      };
+      for (const task of tasks) {
+        const row = document.createElement('tr');
+        const add = value => { const cell=document.createElement('td'); cell.textContent=value == null || value === '' ? '—' : String(value); row.appendChild(cell); };
+        add(task.title || (en ? 'Integrity check' : 'Comprobación de integridad'));
+        add(task.catalog_name || task.payload?.library || '—');
+        add(statusLabels[task.status] || task.status);
+        const progressCell=document.createElement('td');
+        const track=document.createElement('div'); track.className='progress-bar-bg';
+        const fill=document.createElement('div'); fill.className='progress-bar-fill';
+        const percent=Math.max(0,Math.min(100,Number(task.progress)||0)); fill.style.width=percent+'%';
+        track.appendChild(fill); progressCell.appendChild(track);
+        const label=document.createElement('small'); label.textContent=percent+'%'; progressCell.appendChild(label);
+        row.appendChild(progressCell);
+        add(formatDate(task.created_at));
+        body.appendChild(row);
+      }
+      if (window.refreshTableTools) window.refreshTableTools(body);
+    } catch (_) {
+      body.replaceChildren();
+      const row=document.createElement('tr'); const cell=document.createElement('td'); cell.colSpan=5;
+      cell.textContent=en ? 'Could not load integrity task activity.' : 'No se pudo cargar la actividad de integridad.';
+      row.appendChild(cell); body.appendChild(row);
+    }
+  }
+  if (document.getElementById('integrity-task-list')) {
+    refreshIntegrityTaskList();
+    setInterval(refreshIntegrityTaskList, 2000);
+  }
+
   if (document.getElementById('backup-task-list')) { refreshBackupStatus(); setInterval(refreshBackupStatus, 2000); }
 
   // Keep the duplicate page in sync with the persistent task queue shown on /tasks.
