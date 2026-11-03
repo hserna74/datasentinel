@@ -455,6 +455,8 @@ def _run_configured_filesystem_backups_impl(
     backup_cache_ttl = backup_cache_ttl_seconds()
     current_relation = ""
     current_path = ""
+    current_file_status = "PROCESSING"
+    current_file_detail = ""
     def _calculate_crc32(path):
         _metrics["crc_calculations"] += 1
         try:
@@ -466,6 +468,8 @@ def _run_configured_filesystem_backups_impl(
     def report(running, step, current_file=""):
         state = {"is_running": running, "step": step, "current_file": current_file,
                  "current_path": current_path,
+                 "file_status": current_file_status,
+                 "file_detail": current_file_detail,
                  "processed": totals["processed"], "total": total, "copied": totals["copied"],
                  "skipped": totals["skipped"], "errors": totals["errors"], "invalid": totals["invalid"],
                  "unvalidated": totals["unvalidated"],
@@ -480,6 +484,8 @@ def _run_configured_filesystem_backups_impl(
         stats = relation_stats[relation["id"]]
         current_relation = relation["name"]
         current_path = src_path
+        current_file_status = "PROCESSING"
+        current_file_detail = ""
         if cancel_event is not None and cancel_event.is_set():
             report(False, "Backup cancelado por el usuario", os.path.basename(src_path))
             # Preserve a compact audit trail even when cancellation interrupts the
@@ -582,6 +588,8 @@ def _run_configured_filesystem_backups_impl(
                 logger.debug("Backup debug: SKIP; CRC32 matches source=%s destination=%s crc=%s", src_path, dest_path, src_crc)
                 totals["skipped"] += 1
                 stats["skipped"] += 1
+                current_file_status = "SKIPPED"
+                current_file_detail = "La copia de destino ya coincide con el CRC32 del origen; no era necesario copiarla."
                 totals["skipped_existing_destination"] += 1
                 stats["skipped_existing_destination"] += 1
                 if cache_hit:
@@ -630,6 +638,9 @@ def _run_configured_filesystem_backups_impl(
                         (src_path, dest_path, src_crc, os.path.getsize(src_path))
                     )
             logger.debug("Backup debug: persist result source=%s destination=%s state=%s source_crc=%s destination_crc=%s", src_path, dest_path, state_result, src_crc, (src_crc if state_result == "completed" else dst_crc))
+            if current_file_status != "SKIPPED":
+                current_file_status = "COPIED"
+                current_file_detail = "Copia realizada y CRC32 verificado correctamente."
             mark_file_state(
                 db_path, "backup", relation["id"], src_path, dest_path,
                 state=state_result, source_crc=src_crc,
@@ -638,6 +649,8 @@ def _run_configured_filesystem_backups_impl(
                 verified=(state_result == "completed"),
             )
         except Exception as exc:
+            current_file_status = "ERROR"
+            current_file_detail = str(exc)
             logger.debug("Backup debug: ERROR source=%s destination=%s reason=%s", src_path, dest_path, exc, exc_info=True)
             try:
                 mark_file_state(db_path, "backup", relation["id"], src_path, dest_path,
