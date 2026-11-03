@@ -889,19 +889,13 @@ def update_backup_progress_global(progress):
         backup_status["task_id"] = queue_task_id
     processed_now = int(progress.get("processed", 0) or 0)
     processed_before = int(previous.get("processed", 0) or 0)
-    if queue_task_id and processed_now > processed_before and progress.get("current_file"):
-        if int(progress.get("errors", 0) or 0) > int(previous.get("errors", 0) or 0):
-            file_status = "ERROR"
-        elif int(progress.get("copied", 0) or 0) > int(previous.get("copied", 0) or 0):
-            file_status = "COPIED"
-        elif int(progress.get("skipped", 0) or 0) > int(previous.get("skipped", 0) or 0):
-            file_status = "SKIPPED"
-        else:
-            file_status = "PROCESSED"
+    file_status = str(progress.get("file_status") or "")
+    if (queue_task_id and processed_now > processed_before and progress.get("current_path")
+            and file_status in {"COPIED", "SKIPPED", "ERROR"}):
         task_manager.record_file_result(
-            queue_task_id, str(progress.get("current_path") or progress.get("current_file")),
+            queue_task_id, str(progress.get("current_path")),
             file_status, catalog_name=str(progress.get("current_relation") or ""),
-            detail=str(progress.get("step") or ""),
+            detail=str(progress.get("file_detail") or progress.get("step") or ""),
         )
     if progress.get("errors", 0) > previous.get("errors", 0):
         logger.warning("Error durante backup manual: %s", progress.get("current_file") or progress.get("step"))
