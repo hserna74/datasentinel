@@ -61,6 +61,8 @@ def register_task_queue_routes(app, core):
                 existing.update(issue_row)
         refs = manager.list_execution_refs(task_id)
         with core.connect_db(core.DB_PATH) as conn:
+            # This endpoint serializes SQLite rows with dict(row); request named columns.
+            conn.row_factory = core.sqlite3.Row
             for ref in refs:
                 item = {"type": ref["ref_type"], "id": ref["ref_id"], "files": []}
                 if ref["ref_type"] == "scan":
