@@ -271,6 +271,32 @@ class TaskManagerTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(self.manager.get(running["id"])["status"], "cancelled")
 
+    def test_clear_history_deletes_only_finished_tasks_and_details(self):
+        with self.manager._connect() as conn:
+            conn.execute("""
+                INSERT INTO tasks (id, task_type, title, status, created_at)
+                VALUES ('finished', 'test', 'finished', 'completed', '2026-01-01T00:00:00+00:00')
+            """)
+            conn.execute("""
+                INSERT INTO tasks (id, task_type, title, status, created_at)
+                VALUES ('active', 'test', 'active', 'running', '2026-01-02T00:00:00+00:00')
+            """)
+            conn.execute("""
+                INSERT INTO task_execution_refs (task_id, ref_type, ref_id)
+                VALUES ('finished', 'scan', '17')
+            """)
+            conn.execute("""
+                INSERT INTO task_file_results (task_id, filepath, status)
+                VALUES ('finished', '/media/old.jpg', 'OK')
+            """)
+
+        self.assertEqual(self.manager.clear_history(), 1)
+        self.assertEqual(self.manager.get('active')['status'], 'running')
+        with self.manager._connect() as conn:
+            self.assertIsNone(conn.execute("SELECT id FROM tasks WHERE id='finished'").fetchone())
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM task_execution_refs").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM task_file_results").fetchone()[0], 0)
+
     def test_restart_marks_orphaned_running_tasks_interrupted(self):
         self.manager.close()
         with self.manager._connect() as conn:

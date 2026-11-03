@@ -332,6 +332,22 @@ class TaskManager:
                                      (limit,)).fetchall()
         return [self._serialize(row) for row in rows]
 
+    def clear_history(self) -> int:
+        """Delete finished task records and their task-scoped details only."""
+        with self._connect() as conn:
+            finished_tasks = "SELECT id FROM tasks WHERE status NOT IN ('pending', 'running')"
+            # Delete dependent rows explicitly as well as relying on FK cascades,
+            # so task history cleanup remains safe with older SQLite connections.
+            conn.execute(
+                f"DELETE FROM task_execution_refs WHERE task_id IN ({finished_tasks})"
+            )
+            conn.execute(
+                f"DELETE FROM task_file_results WHERE task_id IN ({finished_tasks})"
+            )
+            cursor = conn.execute(
+                f"DELETE FROM tasks WHERE id IN ({finished_tasks})"
+            )
+            return cursor.rowcount
     @staticmethod
     def _serialize(row: sqlite3.Row) -> dict[str, Any]:
         result = dict(row)
