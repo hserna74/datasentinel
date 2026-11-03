@@ -46,6 +46,7 @@ COPY heif_support.py .
 COPY backup_verification.py .
 COPY build_info.py .
 COPY events.py .
+COPY crc_refresh_scheduler.py .
 COPY templates/ ./templates/
 COPY static/ ./static/
 
