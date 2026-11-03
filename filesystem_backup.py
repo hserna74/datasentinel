@@ -638,8 +638,9 @@ def _run_configured_filesystem_backups_impl(
                         (src_path, dest_path, src_crc, os.path.getsize(src_path))
                     )
             logger.debug("Backup debug: persist result source=%s destination=%s state=%s source_crc=%s destination_crc=%s", src_path, dest_path, state_result, src_crc, (src_crc if state_result == "completed" else dst_crc))
-            current_file_status = "COPIED"
-            current_file_detail = "Copia realizada y CRC32 verificado correctamente."
+            if current_file_status != "SKIPPED":
+                current_file_status = "COPIED"
+                current_file_detail = "Copia realizada y CRC32 verificado correctamente."
             mark_file_state(
                 db_path, "backup", relation["id"], src_path, dest_path,
                 state=state_result, source_crc=src_crc,
