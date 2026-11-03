@@ -101,6 +101,11 @@ def register_task_queue_routes(app, core):
     def api_cancel_all_tasks():
         return jsonify(manager.cancel_all())
 
+    @app.route("/api/tasks/history", methods=["DELETE"])
+    def api_clear_task_history():
+        deleted = manager.clear_history()
+        return jsonify({"result": "cleared", "deleted": deleted})
+
     @app.route("/api/tasks/<task_id>/cancel", methods=["POST"])
     def api_cancel_task(task_id):
         try:
