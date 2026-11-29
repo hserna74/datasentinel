@@ -50,6 +50,18 @@ def ensure_verification_tables(db_path):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backup_verification_issues_run ON backup_verification_issues(run_id)")
 
 
+def _file_signature(path):
+    """Return a stable metadata signature for detecting concurrent file changes."""
+    stat = os.stat(path, follow_symlinks=True)
+    return (
+        stat.st_dev,
+        stat.st_ino,
+        stat.st_size,
+        getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000)),
+        getattr(stat, "st_ctime_ns", int(stat.st_ctime * 1_000_000_000)),
+    )
+
+
 def run_backup_verification(db_path, get_config_func, progress_callback=None,
                             selected_paths=None, excluded_paths=None, task_id=None,
                             task_manager=None):
@@ -151,8 +163,16 @@ def run_backup_verification(db_path, get_config_func, progress_callback=None,
                     detail = "El tamaño actual no coincide con el tamaño del manifiesto."
                     actual_crc = calculate_crc32(backup_path)
                 else:
+                    # Do not cache a CRC if the destination changes while it is
+                    # being read. Otherwise mark_file_state() could record the
+                    # post-read metadata beside a CRC calculated from old bytes.
+                    before_signature = _file_signature(backup_path)
                     actual_crc = calculate_crc32(backup_path)
-                    if actual_crc is None:
+                    after_signature = _file_signature(backup_path)
+                    if before_signature != after_signature:
+                        issue_status = "ERROR"
+                        detail = "El fichero cambió durante la verificación; se repetirá en la próxima ejecución."
+                    elif actual_crc is None:
                         issue_status = "ERROR"
                         detail = "No se pudo leer el fichero para calcular el CRC32."
                     elif actual_crc.upper() != str(expected_crc).upper():
