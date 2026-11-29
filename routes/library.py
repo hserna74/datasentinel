@@ -1,4 +1,5 @@
 """Rutas de salud, estadísticas y gestión de duplicados."""
+import os
 import threading
 
 _duplicate_scan_cancel = threading.Event()
