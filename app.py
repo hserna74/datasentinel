@@ -181,12 +181,11 @@ def cleanup_orphaned_scans():
     conn.close()
 
 def get_config(key):
-    init_db()  # Asegura que las tablas existan antes de consultar
-    conn = connect_db(DB_PATH)
-    c = conn.cursor()
-    c.execute("SELECT value FROM config WHERE key = ?", (key,))
-    row = c.fetchone()
-    conn.close()
+    """Read one configuration value without repeating the schema bootstrap."""
+    with connect_db(DB_PATH) as conn:
+        row = conn.execute(
+            "SELECT value FROM config WHERE key = ?", (key,)
+        ).fetchone()
     return row[0] if row else ""
 
 def scan_photos(library="photos", selected_paths=None, excluded_paths=None, task_id=None, force_crc_recalculation=False):

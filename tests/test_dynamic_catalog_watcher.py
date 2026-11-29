@@ -68,7 +68,7 @@ class DynamicCatalogWatcherTests(unittest.TestCase):
                 {"id": 11, "name": "Fotos-secundario", "source_path": root,
                  "enabled": True, "dynamic_monitoring": True},
             ]
-            with patch("dynamic_catalog_watcher.Observer", FakeObserver), \\
+            with patch("dynamic_catalog_watcher.Observer", FakeObserver), \
                  patch("dynamic_catalog_watcher._read_kernel_limit",
                        side_effect=lambda name: 65536 if name == "max_user_watches" else 128):
                 watcher = DynamicCatalogWatcher(
@@ -85,7 +85,7 @@ class DynamicCatalogWatcherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             relation = {"id": 3, "name": "Catálogo nuevo", "source_path": root,
                         "enabled": True, "dynamic_monitoring": True}
-            with patch("dynamic_catalog_watcher.Observer", FakeObserver), \\
+            with patch("dynamic_catalog_watcher.Observer", FakeObserver), \
                  patch("dynamic_catalog_watcher._read_kernel_limit",
                        side_effect=lambda name: 65536 if name == "max_user_watches" else 128):
                 watcher = DynamicCatalogWatcher([], lambda *_: None, lambda: set(),

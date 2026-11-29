@@ -8,6 +8,7 @@ import os
 import subprocess
 
 from PIL import Image
+from settings import get_ui_language
 
 IMAGE_RAW_EXTENSIONS = {".cr2", ".nef", ".arw", ".dng", ".orf", ".rw2"}
 HEIF_EXTENSIONS = {".heic", ".heif"}
@@ -70,6 +71,13 @@ def is_image_corrupt(filepath):
             image.load()
         return False, None
     except Exception as exc:
+        if ext in HEIF_EXTENSIONS:
+            prefix = (
+                "Error al decodificar HEIC/HEIF con pillow-heif"
+                if get_ui_language() == "es"
+                else "HEIC/HEIF decoding failed with pillow-heif"
+            )
+            return True, f"{prefix}: {exc}"
         return True, str(exc)
 
 

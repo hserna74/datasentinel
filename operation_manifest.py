@@ -191,4 +191,4 @@ def mark_file_state(db_path, operation, relation_id, filepath, destination_path=
         """, (operation, int(relation_id or 0), filepath, destination_path or "", state,
               source_size, source_mtime_ns, source_ctime_ns, source_inode,
               destination_size, destination_mtime_ns, destination_ctime_ns, destination_inode,
-              source_crc, destination_crc, detail, int(bool(clear_source_crc)), verified_at))
+              source_crc, destination_crc, detail, verified_at, int(bool(clear_source_crc))))

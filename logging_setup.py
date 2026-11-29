@@ -43,7 +43,7 @@ def configure_logging():
     for handler in root.handlers:
         handler.addFilter(_WerkzeugAccessLogFilter())
 
-    root._photo_checker_configured = True
+    root._datasentinel_configured = True
     return LOG_PATH
 
 

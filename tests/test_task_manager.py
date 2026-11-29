@@ -178,8 +178,8 @@ class TaskManagerTests(unittest.TestCase):
     def test_migrates_legacy_permanent_idempotency_constraint(self):
         # Simulate a database created by an older release with a table-level UNIQUE.
         import sqlite3
-        self.manager.close()
-        with sqlite3.connect(self.db) as conn:
+        legacy_db = os.path.join(self.tmp.name, "legacy.sqlite")
+        with sqlite3.connect(legacy_db) as conn:
             conn.execute("""CREATE TABLE tasks (
                 id TEXT PRIMARY KEY, task_type TEXT NOT NULL, title TEXT NOT NULL,
                 catalog_name TEXT, payload_json TEXT NOT NULL DEFAULT '{}',
@@ -192,7 +192,7 @@ class TaskManagerTests(unittest.TestCase):
                 (id, task_type, title, status, created_at, idempotency_key)
                 VALUES ('old-task', 'test', 'historical', 'completed',
                         '2026-01-01T00:00:00+00:00', 'same-key')""")
-        migrated = TaskManager(self.db, auto_start=False)
+        migrated = TaskManager(legacy_db, auto_start=False)
         self.addCleanup(migrated.close)
         migrated.register_handler("test", lambda payload, cancel_event: {"ok": True})
         new_task = migrated.submit("test", "new execution", idempotency_key="same-key")

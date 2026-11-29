@@ -1,8 +1,6 @@
 import logging
-import sys
-import types
-
-import pytest
+import unittest
+from unittest.mock import patch
 
 from pdf_validation import validate_pdf
 
@@ -10,50 +8,37 @@ from pdf_validation import validate_pdf
 class FakeReader:
     is_encrypted = False
 
-    def __init__(self, path, strict=False):
+    def __init__(self, path, strict=False, *, warning=None):
         self.path = path
+        self.strict = strict
         self.pages = [object()]
+        if warning:
+            logging.getLogger("pypdf").warning(warning)
 
 
-@pytest.fixture
-def fake_pypdf(monkeypatch):
-    module = types.ModuleType("pypdf")
-    module.PdfReader = FakeReader
-    monkeypatch.setitem(sys.modules, "pypdf", module)
-    return module
+class PdfValidationSeverityTests(unittest.TestCase):
+    def _validate_with_reader(self, warning=None):
+        with patch("pypdf.PdfReader", side_effect=lambda path, strict=False: FakeReader(
+            path, strict, warning=warning
+        )):
+            return validate_pdf("test.pdf")
+
+    def test_recoverable_pdf_warning_is_not_invalid(self):
+        status, detail = self._validate_with_reader(
+            "Multiple definitions in dictionary at byte 0xf09ac for key /Info"
+        )
+        self.assertEqual(status, "VALIDATED")
+        self.assertIn("Multiple definitions", detail)
+        self.assertIn("/Info", detail)
+
+    def test_missing_eof_marker_is_invalid_even_if_reader_recovers(self):
+        status, detail = self._validate_with_reader("EOF marker not found")
+        self.assertEqual(status, "INVALID")
+        self.assertIn("EOF marker not found", detail)
+
+    def test_clean_pdf_is_validated_without_detail(self):
+        self.assertEqual(self._validate_with_reader(), ("VALIDATED", ""))
 
 
-def test_recoverable_pdf_warning_is_not_invalid(fake_pypdf):
-    class WarningReader(FakeReader):
-        def __init__(self, path, strict=False):
-            logging.getLogger("pypdf").warning(
-                "Multiple definitions in dictionary at byte 0xf09ac for key /Info"
-            )
-            super().__init__(path, strict=strict)
-
-    fake_pypdf.PdfReader = WarningReader
-    status, detail = validate_pdf("warning.pdf")
-
-    assert status == "VALIDATED"
-    assert "Multiple definitions" in detail
-    assert "/Info" in detail
-
-
-def test_missing_eof_marker_is_invalid_even_if_reader_recovers(fake_pypdf):
-    class EofReader(FakeReader):
-        def __init__(self, path, strict=False):
-            logging.getLogger("pypdf").warning("EOF marker not found")
-            super().__init__(path, strict=strict)
-
-    fake_pypdf.PdfReader = EofReader
-    status, detail = validate_pdf("truncated.pdf")
-
-    assert status == "INVALID"
-    assert "EOF marker not found" in detail
-
-
-def test_clean_pdf_is_validated_without_detail(fake_pypdf):
-    status, detail = validate_pdf("valid.pdf")
-
-    assert status == "VALIDATED"
-    assert detail == ""
+if __name__ == "__main__":
+    unittest.main()

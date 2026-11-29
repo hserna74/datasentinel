@@ -13,7 +13,7 @@ class PdfValidatorTests(unittest.TestCase):
         reader.pages = [object(), object()]
         reader_class.return_value = reader
         self.assertEqual(validate_pdf("/tmp/valid.pdf"), ("VALIDATED", ""))
-        reader_class.assert_called_once_with("/tmp/valid.pdf", strict=True)
+        reader_class.assert_called_once_with("/tmp/valid.pdf", strict=False)
 
     @patch("pypdf.PdfReader")
     def test_encrypted_pdf_is_unvalidated(self, reader_class):

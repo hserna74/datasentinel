@@ -1,5 +1,5 @@
 """Backward-compatible HEIF validator shim; implementation lives in file_validation."""
-from file_validation import is_image_corrupt
+from file_validation import Image, is_image_corrupt
 
 
 def is_heif_corrupt(filepath):
