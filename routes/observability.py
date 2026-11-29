@@ -71,7 +71,9 @@ def register_observability_routes(app, core):
         if level not in allowed_levels:
             return jsonify({"error": "invalid log level"}), 400
         try:
-            lines = _read_log_tail(LOG_PATH, limit)
+            # Read a larger bounded candidate window before filtering. Otherwise
+            # a noisy DEBUG stream can hide older ERROR entries from the result.
+            lines = _read_log_tail(LOG_PATH, 5000)
         except OSError:
             lines = []
 

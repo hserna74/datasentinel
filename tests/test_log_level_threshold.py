@@ -70,6 +70,19 @@ class LogLevelThresholdTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.get_json()["lines"]), 5)
 
+    def test_severity_filter_finds_matching_entries_behind_debug_noise(self):
+        entries = ["2026-10-23 09:00:00 ERROR important failure\n"]
+        entries.extend(
+            f"2026-10-23 09:00:{index % 60:02d} DEBUG noisy detail {index}\n"
+            for index in range(250)
+        )
+        self.log_path.write_text("".join(entries), encoding="utf-8")
+        response = self.client.get("/api/logs?level=ERROR&limit=10")
+        self.assertEqual(response.status_code, 200)
+        lines = response.get_json()["lines"]
+        self.assertEqual(len(lines), 1)
+        self.assertIn(" ERROR ", lines[0])
+
 
 if __name__ == "__main__":
     unittest.main()
