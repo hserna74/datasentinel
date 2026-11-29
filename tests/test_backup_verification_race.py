@@ -60,7 +60,7 @@ class BackupVerificationRaceTests(unittest.TestCase):
             ).fetchone()
             state = conn.execute(
                 """SELECT state, verified_at FROM operation_file_state
-                   WHERE operation="backup_verification"""
+                   WHERE operation='backup_verification'\"\"\"
             ).fetchone()
         self.assertEqual(issue[0], "ERROR")
         self.assertIn("cambió durante la verificación", issue[1])
