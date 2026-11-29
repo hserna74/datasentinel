@@ -206,6 +206,33 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(result["copied"], 0)
             self.assertFalse(os.path.exists(os.path.join(destination, "#recycle", "broken.jpg")))
 
+    def test_backup_rejects_destination_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "backup")
+            outside = os.path.join(temp, "outside")
+            os.makedirs(source)
+            os.makedirs(destination)
+            os.makedirs(outside)
+            with open(os.path.join(source, "payload.bin"), "wb") as stream:
+                stream.write(b"must remain inside backup")
+            os.symlink(outside, os.path.join(destination, "redirect"))
+            relation_id = add_filesystem_backup_relation(
+                db, "Symlink escape", source, destination
+            )
+
+            # A pre-existing symlink at the relative destination parent must not
+            # redirect a write outside the configured backup root.
+            with patch("filesystem_backup._semantic_validation",
+                       return_value=("UNVALIDATED", "no semantic validator")):
+                result = run_configured_filesystem_backups(db)
+
+            self.assertEqual(result["copied"], 0)
+            self.assertEqual(result["errors"], 1)
+            self.assertFalse(os.path.exists(os.path.join(outside, "payload.bin")))
+            self.assertFalse(os.path.exists(os.path.join(destination, "redirect", "payload.bin")))
+
     def test_nested_destination_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)

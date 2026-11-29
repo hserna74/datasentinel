@@ -565,6 +565,7 @@ def _run_configured_filesystem_backups_impl(
                         "El archivo de foto/vídeo no ha podido validarse con la utilidad externa: "
                         + detail
                     )
+            dest_path = _safe_destination_path(destination, dest_path)
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
             destination_exists = os.path.isfile(dest_path)
             if destination_exists:
@@ -1470,6 +1471,39 @@ def run_catalog_operation(db_path, operation, relation_ids, cancel_event=None, p
             "cancelled": bool(result.get("cancelled")),
         })
     return result
+
+
+def _safe_destination_path(destination_root, destination_path):
+    """Reject destination paths that traverse symlink components below the root.
+
+    A symlinked destination subdirectory could otherwise redirect a backup write
+    outside the configured destination even when the source walk itself is safe.
+    The configured root may itself be a symlink; it is resolved once and treated
+    as the trusted boundary.
+    """
+    root_real = os.path.realpath(destination_root)
+    root_absolute = os.path.abspath(destination_root)
+    destination_absolute = os.path.abspath(destination_path)
+    try:
+        relative = os.path.relpath(destination_absolute, root_absolute)
+        if relative == os.pardir or relative.startswith(os.pardir + os.sep) or os.path.isabs(relative):
+            raise ValueError("La ruta de destino está fuera del directorio de backup.")
+        candidate = os.path.join(root_real, relative)
+        if os.path.commonpath([root_real, os.path.abspath(candidate)]) != root_real:
+            raise ValueError("La ruta de destino está fuera del directorio de backup.")
+    except ValueError as exc:
+        raise ValueError(f"Ruta de destino no segura: {exc}") from exc
+
+    current = root_real
+    for component in relative.split(os.sep):
+        if component in ("", "."):
+            continue
+        current = os.path.join(current, component)
+        if os.path.islink(current):
+            raise ValueError(
+                "La ruta de destino atraviesa un enlace simbólico; se omite por seguridad."
+            )
+    return candidate
 
 
 def _copy_and_verify_backup_file(source_path, destination_path, expected_crc, crc_calculator=None):
