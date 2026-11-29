@@ -1,4 +1,32 @@
-"""Rutas de eventos estructurados y consulta de logs."""
+"""Rutas de eventos estructurados y consulta eficiente de logs."""
+
+def _read_log_tail(path, limit, *, chunk_size=8192, max_bytes=1_048_576):
+    """Read only the end of a log file, with a bounded memory footprint."""
+    limit = max(1, int(limit))
+    chunk_size = max(1, int(chunk_size))
+    max_bytes = max(chunk_size, int(max_bytes))
+    chunks = []
+    bytes_read = 0
+
+    with open(path, "rb") as log_file:
+        log_file.seek(0, 2)
+        position = log_file.tell()
+        newline_count = 0
+        while position > 0 and bytes_read < max_bytes:
+            amount = min(chunk_size, position, max_bytes - bytes_read)
+            position -= amount
+            log_file.seek(position)
+            chunk = log_file.read(amount)
+            chunks.append(chunk)
+            bytes_read += len(chunk)
+            newline_count += chunk.count(b"\n")
+            if newline_count >= limit + 1:
+                break
+
+    content = b"".join(reversed(chunks))
+    lines = content.decode("utf-8", errors="replace").splitlines(keepends=True)
+    return lines[-limit:]
+
 
 def register_observability_routes(app, core):
     sqlite3 = core.sqlite3
@@ -29,8 +57,7 @@ def register_observability_routes(app, core):
             logger.exception("Could not query structured events")
             return jsonify({"error": "events_unavailable"}), 500
         return jsonify(result)
-    
-    
+
     @app.route('/api/logs')
     def api_logs():
         """Return a bounded tail of application logs for the dashboard."""
@@ -44,27 +71,20 @@ def register_observability_routes(app, core):
         if level not in allowed_levels:
             return jsonify({"error": "invalid log level"}), 400
         try:
-            with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as log_file:
-                # Keep the endpoint bounded even when the log file has grown large.
-                lines = log_file.readlines()[-limit:]
+            lines = _read_log_tail(LOG_PATH, limit)
         except OSError:
             lines = []
 
-        # Treat the selected level as a minimum severity threshold. DEBUG and
-        # ALL preserve the full diagnostic view for backwards compatibility.
         severity = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
         if level not in {"ALL", "DEBUG"}:
             threshold = severity[level]
-            filtered = []
-            for line in lines:
-                matched_level = next(
+            lines = [
+                line for line in lines
+                if (matched := next(
                     (name for name in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
                      if f" {name} " in line),
                     None,
-                )
-                if matched_level and severity[matched_level] >= threshold:
-                    filtered.append(line)
-            lines = filtered
-
+                )) and severity[matched] >= threshold
+            ]
         lines = lines[-limit:]
         return jsonify({"lines": lines, "count": len(lines)})
