@@ -215,7 +215,8 @@ class FilesystemBackupTests(unittest.TestCase):
             os.makedirs(source)
             os.makedirs(destination)
             os.makedirs(outside)
-            with open(os.path.join(source, "payload.bin"), "wb") as stream:
+            os.makedirs(os.path.join(source, "redirect"))
+            with open(os.path.join(source, "redirect", "payload.bin"), "wb") as stream:
                 stream.write(b"must remain inside backup")
             os.symlink(outside, os.path.join(destination, "redirect"))
             relation_id = add_filesystem_backup_relation(
