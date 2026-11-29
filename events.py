@@ -5,40 +5,51 @@ meaningful state changes and grouped findings for the user-facing event history.
 """
 import json
 import logging
-from database import connect_db
+import os
 import sqlite3
+import threading
 from datetime import datetime, timezone
 
-logger = logging.getLogger(__name__)
+from database import connect_db
 
+logger = logging.getLogger(__name__)
 VALID_PRIORITIES = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+_initialized_paths = set()
+_initialization_lock = threading.Lock()
 
 
 def ensure_events_table(db_path):
-    """Create the event history table and indexes without changing existing data."""
-    with connect_db(db_path) as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp TEXT NOT NULL,
-                priority TEXT NOT NULL,
-                category TEXT NOT NULL,
-                message TEXT NOT NULL,
-                task_id TEXT,
-                details TEXT
+    """Create the event history table and indexes once per database/process."""
+    normalized_path = os.path.abspath(db_path)
+    if normalized_path in _initialized_paths:
+        return
+    with _initialization_lock:
+        if normalized_path in _initialized_paths:
+            return
+        with connect_db(normalized_path) as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp TEXT NOT NULL,
+                    priority TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    task_id TEXT,
+                    details TEXT
+                )
+                """
             )
-            """
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp DESC)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_events_priority ON events(priority)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_events_category ON events(category)"
-        )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp DESC)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_events_priority ON events(priority)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_events_category ON events(category)"
+            )
+        _initialized_paths.add(normalized_path)
 
 
 def emit_event(db_path, priority, category, message, task_id=None, details=None):
