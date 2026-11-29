@@ -18,7 +18,7 @@ def register_photo_routes(app, core):
     csv = core.csv
 
     def quarantine_dir_for(filepath):
-        """Devuelve la cuarentena dentro de la raíz de catálogo que contiene el archivo."""
+        """Devuelve una cuarentena real dentro del catálogo, nunca un enlace simbólico."""
         candidate = os.path.realpath(filepath)
         for relation in configured_source_roots():
             source_path = str(relation.get("source_path") or "").strip()
@@ -26,11 +26,37 @@ def register_photo_routes(app, core):
                 continue
             root = os.path.realpath(source_path)
             try:
-                if os.path.commonpath([root, candidate]) == root:
-                    return os.path.join(root, "_cuarentena")
-            except ValueError:
+                if os.path.commonpath([root, candidate]) != root:
+                    continue
+                quarantine_dir = os.path.join(root, "_cuarentena")
+                # No se permite que el directorio de cuarentena redirija movimientos
+                # fuera del catálogo (ni siquiera mediante un enlace que vuelva dentro).
+                if os.path.islink(quarantine_dir):
+                    return None
+                resolved = os.path.realpath(quarantine_dir)
+                if os.path.commonpath([root, resolved]) != root:
+                    return None
+                return quarantine_dir
+            except (OSError, ValueError):
                 continue
         return None
+
+    def prepare_quarantine_dir(filepath):
+        """Crea y vuelve a validar la cuarentena justo antes de usarla."""
+        quarantine_dir = quarantine_dir_for(filepath)
+        if not quarantine_dir:
+            return None
+        try:
+            os.makedirs(quarantine_dir, exist_ok=True)
+            root = os.path.realpath(os.path.dirname(quarantine_dir))
+            if os.path.islink(quarantine_dir):
+                return None
+            resolved = os.path.realpath(quarantine_dir)
+            if os.path.commonpath([root, resolved]) != root:
+                return None
+            return quarantine_dir
+        except (OSError, ValueError):
+            return None
 
     @app.route('/api/photo/restore', methods=['POST'])
     def restore_photo_from_backup():
@@ -66,14 +92,13 @@ def register_photo_routes(app, core):
             if calculate_crc32(temp_path) != expected_crc:
                 return jsonify({"result": "restore_verification_failed"}), 409
             if os.path.isfile(filepath):
-                quarantine_dir = quarantine_dir_for(filepath)
+                quarantine_dir = prepare_quarantine_dir(filepath)
                 if not quarantine_dir:
                     return jsonify({"result": "invalid_path"}), 400
-                os.makedirs(quarantine_dir, exist_ok=True)
                 stem, extension = os.path.splitext(os.path.basename(filepath))
                 quarantine_path = os.path.join(quarantine_dir, f"{stem}.before-restore{extension}")
                 suffix = 1
-                while os.path.exists(quarantine_path):
+                while os.path.lexists(quarantine_path):
                     quarantine_path = os.path.join(quarantine_dir, f"{stem}.before-restore-{suffix}{extension}")
                     suffix += 1
                 shutil.move(filepath, quarantine_path)
@@ -191,15 +216,14 @@ def register_photo_routes(app, core):
         if not filepath or not is_path_in_media(filepath) or not os.path.isfile(filepath):
             return jsonify({"result": "file_not_found"}), 404
     
-        quarantine_dir = quarantine_dir_for(filepath)
+        quarantine_dir = prepare_quarantine_dir(filepath)
         if not quarantine_dir:
             return jsonify({"result": "invalid_path"}), 400
-        os.makedirs(quarantine_dir, exist_ok=True)
         filename = os.path.basename(filepath)
         stem, extension = os.path.splitext(filename)
         dest_path = os.path.join(quarantine_dir, filename)
         suffix = 1
-        while os.path.exists(dest_path):
+        while os.path.lexists(dest_path):
             dest_path = os.path.join(quarantine_dir, f"{stem}_{suffix}{extension}")
             suffix += 1
     
