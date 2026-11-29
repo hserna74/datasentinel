@@ -591,6 +591,34 @@ class FilesystemBackupTests(unittest.TestCase):
                 for name in os.listdir(destination)
             })
 
+    def test_backup_integrity_audit_rejects_destination_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = self._database(temp)
+            source = os.path.join(temp, "source")
+            destination = os.path.join(temp, "destination")
+            outside = os.path.join(temp, "outside")
+            os.makedirs(os.path.join(source, "redirect"))
+            os.makedirs(destination)
+            os.makedirs(outside)
+            payload = b"must not be treated as an in-root backup"
+            with open(os.path.join(source, "redirect", "payload.bin"), "wb") as stream:
+                stream.write(payload)
+            with open(os.path.join(outside, "payload.bin"), "wb") as stream:
+                stream.write(payload)
+            os.symlink(outside, os.path.join(destination, "redirect"))
+            add_filesystem_backup_relation(db, "Audit symlink escape", source, destination)
+
+            result = audit_backup_integrity(db)
+
+            self.assertEqual(result["status"], "WARNING")
+            self.assertEqual(result["files_checked"], 1)
+            self.assertEqual(result["verified"], 0)
+            self.assertEqual(result["unreadable"], 1)
+            self.assertEqual(result["findings"][0]["status"], "unreadable")
+            self.assertIn("enlace simbólico", result["findings"][0]["detail"])
+            with open(os.path.join(outside, "payload.bin"), "rb") as stream:
+                self.assertEqual(stream.read(), payload)
+
     def test_backup_integrity_audit_detects_same_size_crc_mismatch(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)

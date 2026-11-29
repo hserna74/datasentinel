@@ -816,6 +816,12 @@ def audit_backup_integrity(db_path, relation_ids=None):
                 destination_path = os.path.join(destination_root, relative)
                 report["files_checked"] += 1
                 relation_result["files_checked"] += 1
+                try:
+                    destination_path = _safe_destination_path(destination_root, destination_path)
+                except ValueError as exc:
+                    finding(relation, relative, "unreadable", source_path, destination_path, str(exc))
+                    relation_result["unreadable"] += 1
+                    continue
                 if not os.path.isfile(destination_path):
                     finding(relation, relative, "missing", source_path, destination_path,
                             "No existe el archivo correspondiente en el destino.")
