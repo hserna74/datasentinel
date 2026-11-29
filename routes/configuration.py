@@ -186,8 +186,13 @@ def register_configuration_routes(app, core):
         if request.method == 'GET':
             return jsonify({"relations": list_filesystem_backup_relations(DB_PATH)})
         data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"result": "error", "message": "El cuerpo de la solicitud debe ser un objeto JSON."}), 400
         if not isinstance(data.get('dynamic_monitoring', False), bool):
             return jsonify({"result": "error", "message": "dynamic_monitoring debe ser booleano."}), 400
+        for key in ('source_read_only', 'enabled'):
+            if key in data and not isinstance(data[key], bool):
+                return jsonify({"result": "error", "message": f"{key} debe ser booleano."}), 400
         try:
             relation_id = add_filesystem_backup_relation(
                 DB_PATH,
@@ -221,6 +226,8 @@ def register_configuration_routes(app, core):
     def update_filesystem_backup_api(relation_id):
         from filesystem_backup import list_filesystem_backup_relations, update_filesystem_backup_relation
         data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"result": "error", "message": "El cuerpo de la solicitud debe ser un objeto JSON."}), 400
         if not isinstance(data.get('dynamic_monitoring'), bool):
             return jsonify({"result": "error", "message": "dynamic_monitoring debe ser booleano."}), 400
         relation = next((item for item in list_filesystem_backup_relations(DB_PATH)
