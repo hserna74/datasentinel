@@ -86,10 +86,9 @@ class BackupRecoveryDrillTests(unittest.TestCase):
             crc = real_crc(path)
             if path == backup_path:
                 with open(path, "ab") as handle:
-                    handle.write(b"x" * (MAX_DRILL_BYTES + 1024))
+                    handle.write(b"x")
             return crc
 
-        from backup_recovery import MAX_DRILL_BYTES
         from unittest import mock
         with mock.patch("backup_recovery.calculate_crc32", side_effect=calculate_then_grow):
             result = run_recovery_drill(self.db_path, max_files=1)
