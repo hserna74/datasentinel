@@ -78,6 +78,29 @@ class BackupRecoveryDrillTests(unittest.TestCase):
         with open(backup_path, "rb") as handle:
             self.assertEqual(handle.read(), b"changed")
 
+    def test_source_growth_during_copy_is_bounded_and_discarded(self):
+        backup_path = self._add_manifest("growing.bin", b"initial")
+        real_crc = calculate_crc32
+
+        def calculate_then_grow(path):
+            crc = real_crc(path)
+            if path == backup_path:
+                with open(path, "ab") as handle:
+                    handle.write(b"x" * (MAX_DRILL_BYTES + 1024))
+            return crc
+
+        from backup_recovery import MAX_DRILL_BYTES
+        from unittest import mock
+        with mock.patch("backup_recovery.calculate_crc32", side_effect=calculate_then_grow):
+            result = run_recovery_drill(self.db_path, max_files=1)
+
+        self.assertEqual(result["errors"], 1)
+        self.assertEqual(result["restored_and_verified"], 0)
+        self.assertEqual(result["issues"][0]["status"], "RESTORE_READ_ERROR")
+        self.assertEqual(result["result"], "completed_with_issues")
+        self.assertFalse(any(name.startswith("datasentinel-recovery-drill-")
+                             for name in os.listdir(tempfile.gettempdir())))
+
     def test_invalid_file_limit_is_rejected(self):
         for value in (0, 101, "invalid", None):
             with self.subTest(value=value):

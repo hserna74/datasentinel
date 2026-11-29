@@ -90,20 +90,51 @@ def run_recovery_drill(db_path, max_files=25):
                                       detail="Backup CRC32 differs from the manifest.")
                     else:
                         staged_path = os.path.join(sandbox, f"{index:06d}.recovery-test")
-                        shutil.copyfile(backup_path, staged_path)
-                        total_bytes += int(expected_size)
-                        staged_size = os.path.getsize(staged_path)
-                        staged_crc = calculate_crc32(staged_path)
-                        if staged_size != int(expected_size) or staged_crc is None:
+                        # Never use an unbounded copy here: the source may grow
+                        # after the manifest size check. Copy at most the declared
+                        # size, then detect truncation, growth or concurrent edits.
+                        before = os.stat(backup_path)
+                        copied = 0
+                        extra_data = False
+                        with open(backup_path, "rb") as source, open(staged_path, "xb") as target:
+                            while copied < int(expected_size):
+                                chunk = source.read(min(1024 * 1024, int(expected_size) - copied))
+                                if not chunk:
+                                    break
+                                target.write(chunk)
+                                copied += len(chunk)
+                            extra_data = bool(source.read(1))
+                            target.flush()
+                        after = os.stat(backup_path)
+                        before_signature = (
+                            before.st_dev, before.st_ino, before.st_size,
+                            getattr(before, "st_mtime_ns", int(before.st_mtime * 1_000_000_000)),
+                            getattr(before, "st_ctime_ns", int(before.st_ctime * 1_000_000_000)),
+                        )
+                        after_signature = (
+                            after.st_dev, after.st_ino, after.st_size,
+                            getattr(after, "st_mtime_ns", int(after.st_mtime * 1_000_000_000)),
+                            getattr(after, "st_ctime_ns", int(after.st_ctime * 1_000_000_000)),
+                        )
+                        if copied != int(expected_size) or extra_data or before_signature != after_signature:
+                            os.remove(staged_path)
                             result["errors"] += 1
                             issue.update(status="RESTORE_READ_ERROR",
-                                          detail="Staged recovery copy could not be verified.")
-                        elif str(staged_crc).upper() != str(expected_crc).upper():
-                            result["mismatched"] += 1
-                            issue.update(status="RESTORE_CRC_MISMATCH",
-                                          detail="Staged recovery copy differs from the manifest.")
+                                          detail="Backup changed while being copied; the bounded recovery copy was discarded.")
                         else:
-                            result["restored_and_verified"] += 1
+                            total_bytes += copied
+                            staged_size = os.path.getsize(staged_path)
+                            staged_crc = calculate_crc32(staged_path)
+                            if staged_size != int(expected_size) or staged_crc is None:
+                                result["errors"] += 1
+                                issue.update(status="RESTORE_READ_ERROR",
+                                              detail="Staged recovery copy could not be verified.")
+                            elif str(staged_crc).upper() != str(expected_crc).upper():
+                                result["mismatched"] += 1
+                                issue.update(status="RESTORE_CRC_MISMATCH",
+                                              detail="Staged recovery copy differs from the manifest.")
+                            else:
+                                result["restored_and_verified"] += 1
             except (OSError, TypeError, ValueError) as exc:
                 result["errors"] += 1
                 issue.update(status="ERROR", detail=str(exc))
