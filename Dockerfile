@@ -26,29 +26,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
     pip install --no-cache-dir --upgrade --upgrade-strategy eager -r requirements.txt
 
-COPY app.py .
-COPY task_manager.py .
-COPY routes/ ./routes/
-COPY database.py .
-COPY backup.py .
-COPY backup_recovery.py .
-COPY settings.py .
-COPY file_validation.py .
-COPY dynamic_catalog_watcher.py .
-COPY pdf_validation.py .
-COPY photo_validation.py .
-COPY filesystem_backup.py .
-COPY notifications.py .
-COPY logging_setup.py .
-COPY email_notifications.py .
-COPY operation_manifest.py .
-COPY heif_support.py .
-COPY backup_verification.py .
-COPY build_info.py .
-COPY events.py .
-COPY crc_refresh_scheduler.py .
-COPY templates/ ./templates/
-COPY static/ ./static/
+# All runtime Python code, Flask routes, templates and static assets live together.
+COPY application/ ./application/
 
 EXPOSE 5000
-CMD ["python", "app.py"]
+CMD ["python", "application/app.py"]
