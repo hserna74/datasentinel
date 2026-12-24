@@ -109,10 +109,10 @@ class OperationManifestTests(unittest.TestCase):
                 self.assertFalse(cache_is_valid(db, "backup", 3, source, ""))
 
 
-    def test_backup_cache_ttl_defaults_to_week_and_can_be_configured(self):
+    def test_backup_cache_ttl_defaults_to_30_days_and_can_be_configured(self):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("DATASENTINEL_BACKUP_CACHE_TTL_SECONDS", None)
-            self.assertEqual(backup_cache_ttl_seconds(), 7 * 24 * 60 * 60)
+            self.assertEqual(backup_cache_ttl_seconds(), 30 * 24 * 60 * 60)
 
         with patch.dict(os.environ, {"DATASENTINEL_BACKUP_CACHE_TTL_SECONDS": "0"}):
             self.assertEqual(backup_cache_ttl_seconds(), 0)
@@ -121,7 +121,7 @@ class OperationManifestTests(unittest.TestCase):
             self.assertEqual(backup_cache_ttl_seconds(), 2 * 24 * 60 * 60)
 
         with patch.dict(os.environ, {"DATASENTINEL_BACKUP_CACHE_TTL_SECONDS": "invalid"}):
-            self.assertEqual(backup_cache_ttl_seconds(), 7 * 24 * 60 * 60)
+            self.assertEqual(backup_cache_ttl_seconds(), 30 * 24 * 60 * 60)
 
 
     def test_legacy_integrity_cache_without_ctime_or_inode_is_reused(self):

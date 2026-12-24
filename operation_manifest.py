@@ -6,9 +6,9 @@ import time
 from database import connect_db
 
 DEFAULT_CACHE_TTL_SECONDS = 24 * 60 * 60
-# Backup cache entries are reused for a week by default. When the TTL expires,
+# Backup cache entries are reused for 30 days by default. When the TTL expires,
 # the next run performs a full CRC check and refreshes the verified timestamp.
-DEFAULT_BACKUP_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
+DEFAULT_BACKUP_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60
 _initialized_paths = set()
 _initialization_lock = threading.Lock()
 

@@ -829,6 +829,14 @@ scheduler.add_job(
     max_instances=1,
     coalesce=True,
 )
+_audit_days = int(os.getenv("DATASENTINEL_AUDIT_DAYS", "7") or 0)
+if _audit_days > 0:
+    def _periodic_backup_audit():
+        from filesystem_backup import audit_backup_integrity
+        audit_backup_integrity(DB_PATH)
+
+    scheduler.add_job(_periodic_backup_audit, "interval", days=_audit_days,
+                      id="periodic_backup_audit", max_instances=1, coalesce=True)
 scheduler.start()
 
 # ENDPOINTS API Y FUNCIONALIDADES

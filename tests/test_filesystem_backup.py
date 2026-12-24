@@ -18,6 +18,7 @@ from filesystem_backup import (
     reconcile_catalog_file_registry,
     run_catalog_operation,
     _path_is_selected,
+    _hash_file,
 )
 
 
@@ -174,7 +175,7 @@ class FilesystemBackupTests(unittest.TestCase):
 
             # A second run should reuse the per-file result without recalculating
             # CRCs when source and destination metadata remain unchanged.
-            with patch("filesystem_backup.calculate_crc32",
+            with patch("filesystem_backup._hash_file",
                        side_effect=AssertionError("CRC should be cached")):
                 second_result = run_configured_filesystem_backups(db)
             self.assertEqual(second_result["reused_previous_result"], 1)
@@ -439,7 +440,7 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertGreater(cold["metrics"]["sqlite_read_statements"], 0)
             self.assertGreater(cold["metrics"]["sqlite_write_statements"], 0)
 
-            with patch("filesystem_backup.calculate_crc32",
+            with patch("filesystem_backup._hash_file",
                        side_effect=AssertionError("La caché caliente no debe calcular CRC")):
                 warm = run_configured_filesystem_backups(db)
 
@@ -515,7 +516,7 @@ class FilesystemBackupTests(unittest.TestCase):
             run_configured_filesystem_backups(db)
             with open(source_file, "wb") as stream:
                 stream.write(b"changed contents")
-            with patch("filesystem_backup.calculate_crc32", side_effect=OSError("read denied")):
+            with patch("filesystem_backup._hash_file", side_effect=OSError("read denied")):
                 result = run_configured_filesystem_backups(db)
             self.assertEqual(result["metrics"]["cache_hits"], 0)
             self.assertEqual(result["metrics"]["cache_misses"], 1)
@@ -663,29 +664,7 @@ class FilesystemBackupTests(unittest.TestCase):
             self.assertEqual(tuple(row), ("keep-me", 4))
 
 
-    def test_backup_reuses_fresh_destination_integrity_crc(self):
-        with tempfile.TemporaryDirectory() as temp:
-            db = self._database(temp)
-            source = os.path.join(temp, "source")
-            destination = os.path.join(temp, "destination")
-            os.makedirs(source)
-            os.makedirs(destination)
-            source_file = os.path.join(source, "file.bin")
-            destination_file = os.path.join(destination, "file.bin")
-            with open(source_file, "wb") as stream:
-                stream.write(b"identical bytes")
-            with open(destination_file, "wb") as stream:
-                stream.write(b"identical bytes")
-            relation_id = add_filesystem_backup_relation(db, "CRC reuse", source, destination)
-            mark_file_state(db, "integrity", relation_id, destination_file, "",
-                            state="completed", source_crc=calculate_crc32(destination_file), verified=True)
-            with patch("filesystem_backup.calculate_crc32", wraps=calculate_crc32) as crc_spy:
-                result = run_configured_filesystem_backups(db)
-            self.assertEqual(result["errors"], 0)
-            # Only the source is hashed; the destination CRC comes from fresh integrity state.
-            self.assertEqual(crc_spy.call_count, 1)
-
-    def test_backup_recalculates_destination_crc_when_integrity_result_expired(self):
+    def test_backup_recalculates_destination_crc_when_a_changed_file_is_checked(self):
         with tempfile.TemporaryDirectory() as temp:
             db = self._database(temp)
             source = os.path.join(temp, "source")
@@ -703,10 +682,10 @@ class FilesystemBackupTests(unittest.TestCase):
                             state="completed", source_crc=calculate_crc32(destination_file), verified=True)
             with connect_db(db) as conn:
                 conn.execute("UPDATE operation_file_state SET verified_at = 1 WHERE operation='integrity' AND filepath=?", (destination_file,))
-            with patch("filesystem_backup.calculate_crc32", wraps=calculate_crc32) as crc_spy:
+            with patch("filesystem_backup._hash_file", wraps=_hash_file) as crc_spy:
                 result = run_configured_filesystem_backups(db)
             self.assertEqual(result["errors"], 0)
-            # Source and destination must both be hashed when the destination result is stale.
+            # The destination is really read; a cached integrity result is not trusted.
             self.assertGreaterEqual(crc_spy.call_count, 2)
 
     def test_catalog_registry_reuses_inventory_without_walking_again(self):

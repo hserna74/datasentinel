@@ -8,8 +8,10 @@ services:
       TZ: ${TZ:-Europe/Madrid}  # Zona horaria de la aplicación; se puede sobrescribir en el entorno
       APP_LANGUAGE: es  # es = español, en = inglés
       READ_ONLY_MODE: "false"  # true = deshabilita escrituras sobre fotos y configuración
-      DATASENTINEL_BACKUP_CACHE_TTL_SECONDS: "604800"  # Ventana incremental de 7 días; 0 = CRC en cada backup
-      BACKUP_KEEP_VERSIONS: "0"  # número de versiones anteriores por archivo (0 = desactivado)
+      DATASENTINEL_BACKUP_CACHE_TTL_SECONDS: "2592000"  # Releer todo cada 30 días; 0 = en cada copia
+      BACKUP_KEEP_VERSIONS: "5"  # versiones anteriores que se conservan por archivo
+      DATASENTINEL_MASS_CHANGE_PERCENT: "20"  # frenar la copia si cambia más de este % (0 = sin freno)
+      DATASENTINEL_AUDIT_DAYS: "7"  # auditoría periódica del destino (0 = desactivada)
       EMAIL_NOTIFICATIONS: "false"  # activar avisos por SMTP
       EMAIL_ONLY_ON_ISSUES: "true"  # false = enviar también resúmenes sin incidencias
       SMTP_HOST: ""

@@ -1,10 +1,13 @@
 """Generic filesystem-to-filesystem backup driven by database relations."""
+import hashlib
 import os
 import shutil
 import sqlite3
 import tempfile
 import logging
 import time
+import zipfile
+import zlib
 from datetime import datetime
 
 from backup import calculate_crc32
@@ -27,6 +30,104 @@ VIDEO_EXTENSIONS = {
     ".mp4", ".mov", ".mkv", ".avi", ".m4v", ".mts", ".m2ts", ".webm", ".mpg", ".mpeg"
 }
 DOCUMENT_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"}
+
+
+VERSIONS_DIR = ".datasentinel-versions"
+ZIP_EXTENSIONS = {".zip", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"}
+# copy2 preserves mtime; NFS/SMB/FAT may round it by up to two seconds.
+MTIME_TOLERANCE_NS = 2_000_000_000
+
+
+def _env_int(name, default):
+    try:
+        return int(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _hash_file(path, chunk_size=1024 * 1024):
+    """Return (CRC32, SHA-256) reading the file only once."""
+    crc, sha = 0, hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(chunk_size), b""):
+            crc = zlib.crc32(chunk, crc)
+            sha.update(chunk)
+    return "%08X" % (crc & 0xFFFFFFFF), sha.hexdigest()
+
+
+def _signature(path):
+    """(size, mtime_ns, ctime_ns) or None when the file does not exist."""
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _ensure_index(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS backup_file_index (
+        relation_id INTEGER NOT NULL, source_path TEXT NOT NULL, destination_path TEXT NOT NULL,
+        source_size INTEGER, source_mtime_ns INTEGER, source_ctime_ns INTEGER,
+        destination_size INTEGER, destination_mtime_ns INTEGER,
+        sha256 TEXT NOT NULL, verified_at REAL NOT NULL,
+        PRIMARY KEY (relation_id, source_path, destination_path))""")
+
+
+def _load_index(db_path, relation_id):
+    with connect_db(db_path) as conn:
+        _ensure_index(conn)
+        rows = conn.execute(
+            """SELECT source_path, destination_path, source_size, source_mtime_ns, source_ctime_ns,
+                      destination_size, destination_mtime_ns, sha256, verified_at
+               FROM backup_file_index WHERE relation_id=?""", (relation_id,)).fetchall()
+    return {(r[0], r[1]): {"source": tuple(r[2:5]), "destination": tuple(r[5:7]),
+                           "sha256": r[7], "verified_at": r[8]} for r in rows}
+
+
+def _save_index(db_path, relation_id, source_path, destination_path, source_signature, sha256):
+    destination_signature = _signature(destination_path)
+    with connect_db(db_path) as conn:
+        _ensure_index(conn)
+        conn.execute(
+            "INSERT OR REPLACE INTO backup_file_index VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (relation_id, source_path, destination_path, *source_signature,
+             destination_signature[0], destination_signature[1], sha256, time.time()))
+
+
+def _mass_change(index, files, full_run):
+    """Return (affected, known) when too many already-protected files changed or vanished."""
+    percent = _env_int("DATASENTINEL_MASS_CHANGE_PERCENT", 20)
+    known = {source: entry for (source, _), entry in index.items()}
+    if percent <= 0 or not known:
+        return None
+    present = set(files)
+    affected = 0
+    for source, entry in known.items():
+        if source in present:
+            current = _signature(source)
+            affected += bool(current and current[:2] != entry["source"][:2])
+        elif full_run:
+            affected += 1
+    minimum = _env_int("DATASENTINEL_MASS_CHANGE_MIN_FILES", 20)
+    if affected >= minimum and affected * 100 > len(known) * percent:
+        return affected, len(known)
+    return None
+
+
+def _keep_version(destination_root, destination_path):
+    """Preserve the current copy before it is replaced, then prune old versions."""
+    relative = os.path.relpath(destination_path, os.path.realpath(destination_root))
+    folder = _safe_destination_path(
+        destination_root, os.path.join(destination_root, VERSIONS_DIR, relative))
+    os.makedirs(folder, exist_ok=True)
+    version = os.path.join(folder, datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+    try:
+        os.link(destination_path, version)  # safe: the copy is later replaced, never rewritten
+    except OSError:
+        shutil.copy2(destination_path, version)
+    keep = max(1, _env_int("BACKUP_KEEP_VERSIONS", 5) or 5)
+    for name in sorted(os.listdir(folder), reverse=True)[keep:]:
+        os.remove(os.path.join(folder, name))
 
 
 def ensure_filesystem_backup_table(db_path):
@@ -322,6 +423,13 @@ def _semantic_validation(path, db_path=None, configured_extensions=None):
             return ("INVALID" if corrupt else "VALIDATED", detail or "")
         if ext == ".pdf":
             return validate_pdf(path)
+        if ext in ZIP_EXTENSIONS:
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    broken = archive.testzip()
+            except zipfile.BadZipFile as exc:
+                return "INVALID", f"Contenedor ZIP dañado o cifrado: {exc}"
+            return ("INVALID", "Entrada dañada: " + broken) if broken else ("VALIDATED", "")
         if ext in DOCUMENT_EXTENSIONS:
             return "UNVALIDATED", "No hay validador semántico instalado para este formato; se ha comprobado el CRC."
         return "UNVALIDATED", "Categoría Otros: comprobación CRC sin validador semántico disponible."
@@ -329,28 +437,7 @@ def _semantic_validation(path, db_path=None, configured_extensions=None):
         logger.warning("No se pudo validar semánticamente %s: %s", path, exc)
         return "UNVALIDATED", str(exc)
 
-def _reusable_integrity_crc(db_path, filepath, max_age_seconds):
-    """Return a fresh integrity CRC for this exact path, if one exists."""
-    try:
-        with connect_db(db_path) as conn:
-            rows = conn.execute(
-                """SELECT relation_id, source_crc FROM operation_file_state
-                   WHERE operation='integrity' AND filepath=? AND destination_path=''
-                     AND state IN ('completed', 'unvalidated') AND source_crc IS NOT NULL
-                   ORDER BY verified_at DESC""",
-                (filepath,),
-            ).fetchall()
-        for relation_id, crc in rows:
-            if crc and cache_is_valid(
-                db_path, "integrity", relation_id, filepath, "",
-                max_age_seconds=max_age_seconds,
-            ):
-                return str(crc).upper()
-    except Exception:
-        logger.debug("Backup debug: could not reuse destination integrity CRC path=%s", filepath, exc_info=True)
-    return None
-
-def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None, relation_ids=None, selected_paths=None, excluded_paths=None):
+def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_event=None, relation_ids=None, selected_paths=None, excluded_paths=None, allow_mass_change=False):
     """Copy files and return timing, cache, CRC, and SQLite statement metrics."""
     started_at = time.perf_counter()
     metrics = {
@@ -365,6 +452,7 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
         result = _run_configured_filesystem_backups_impl(
             db_path, progress_callback=progress_callback, cancel_event=cancel_event,
             relation_ids=relation_ids, selected_paths=selected_paths, excluded_paths=excluded_paths, _metrics=metrics, _started_at=started_at,
+            allow_mass_change=allow_mass_change,
         )
     metrics["duration_seconds"] = round(time.perf_counter() - started_at, 4)
     result["metrics"] = dict(metrics)
@@ -373,7 +461,8 @@ def run_configured_filesystem_backups(db_path, progress_callback=None, cancel_ev
 
 def _run_configured_filesystem_backups_impl(
         db_path, progress_callback=None, cancel_event=None, relation_ids=None,
-        selected_paths=None, excluded_paths=None, _metrics=None, _started_at=None):
+        selected_paths=None, excluded_paths=None, _metrics=None, _started_at=None,
+        allow_mass_change=False):
     """Implementation for the public measured backup operation."""
     try:
         with connect_db(db_path) as config_conn:
@@ -400,6 +489,7 @@ def _run_configured_filesystem_backups_impl(
         for relation in relations
     }
     all_files = []
+    indexes = {}
     excluded_folders = _configured_excluded_folders(db_path)
     excluded_extensions = _configured_excluded_extensions(db_path)
     for relation in relations:
@@ -437,7 +527,7 @@ def _run_configured_filesystem_backups_impl(
         for root, dirs, files in os.walk(source, followlinks=False):
             dirs[:] = sorted(
                 d for d in dirs
-                if d not in excluded_folders and not os.path.islink(os.path.join(root, d))
+                if d != VERSIONS_DIR and d not in excluded_folders and not os.path.islink(os.path.join(root, d))
             )
             for filename in sorted(files):
                 src_path = os.path.join(root, filename)
@@ -450,6 +540,20 @@ def _run_configured_filesystem_backups_impl(
                     continue
                 all_files.append((relation, src_path, os.path.join(destination, rel_path.replace('/', os.sep))))
                 stats["total"] += 1
+        indexes[relation["id"]] = _load_index(db_path, relation["id"])
+        found = [item[1] for item in all_files if item[0]["id"] == relation["id"]]
+        blocked = None if allow_mass_change else _mass_change(
+            indexes[relation["id"]], found, not selected_paths)
+        if blocked:
+            detail = (f"Relación «{relation['name']}»: {blocked[0]} de {blocked[1]} ficheros protegidos han "
+                      "cambiado o desaparecido. Posible ransomware: no se copia nada hasta que lo revises.")
+            logger.error(detail)
+            totals["errors"] += 1
+            stats["errors"] += 1
+            stats["total"] = 0
+            all_files = [item for item in all_files if item[0]["id"] != relation["id"]]
+            emit_event(db_path, "ERROR", "backup", detail, details={
+                "relation_id": relation["id"], "relation_name": relation["name"], "mass_change": blocked[0]})
     total = len(all_files)
     _metrics["files_discovered"] = total
     backup_cache_ttl = backup_cache_ttl_seconds()
@@ -457,14 +561,6 @@ def _run_configured_filesystem_backups_impl(
     current_path = ""
     current_file_status = "PROCESSING"
     current_file_detail = ""
-    def _calculate_crc32(path):
-        _metrics["crc_calculations"] += 1
-        try:
-            _metrics["bytes_hashed"] += os.path.getsize(path)
-        except OSError:
-            pass
-        return calculate_crc32(path)
-
     def report(running, step, current_file=""):
         state = {"is_running": running, "step": step, "current_file": current_file,
                  "current_path": current_path,
@@ -503,55 +599,36 @@ def _run_configured_filesystem_backups_impl(
                     )
             totals["relation_stats"] = {str(k): dict(v) for k, v in relation_stats.items()}
             return totals
-        # Reuse a fresh backup CRC only when the manifest signature and TTL match.
-        # Do not skip semantic validation: photos/videos must pass the external validator
-        # on every backup run, even when their checksum can be reused.
-        logger.debug("Backup debug: evaluating source=%s destination=%s catalog=%s", src_path, dest_path, relation['name'])
-        cache_hit = False
-        cached_source_crc = None
-        cached_destination_crc = None
-        try:
-            cache_hit = cache_is_valid(
-                db_path, "backup", relation["id"], src_path, dest_path,
-                max_age_seconds=backup_cache_ttl,
-            )
-            if cache_hit:
-                with connect_db(db_path) as conn:
-                    cached_row = conn.execute(
-                        """SELECT source_crc, destination_crc FROM operation_file_state
-                           WHERE operation='backup' AND relation_id=? AND filepath=?
-                             AND destination_path=? AND state='completed'""",
-                        (relation["id"], src_path, dest_path),
-                    ).fetchone()
-                if cached_row and cached_row[0]:
-                    cached_source_crc = str(cached_row[0]).upper()
-                    cached_destination_crc = str(cached_row[1] or "").upper() or None
-                else:
-                    cache_hit = False
-        except Exception:
-            logger.debug("No se pudo reutilizar el CRC del backup para %s", src_path, exc_info=True)
-            cache_hit = False
-        if cache_hit:
-            _metrics["cache_hits"] += 1
-        else:
-            _metrics["cache_misses"] += 1
-        state_result = "completed"
+        logger.debug("Backup debug: evaluating source=%s destination=%s", src_path, dest_path)
         src_crc = None
-        dst_crc = None
+        counted_cache = False
         try:
-            src_crc = cached_source_crc
-            if src_crc is None:
-                src_crc = _reusable_integrity_crc(
-                    db_path, src_path, _integrity_cache_ttl_seconds(db_path)
-                )
-                if src_crc is not None:
-                    logger.debug("Backup debug: reusing fresh source integrity CRC path=%s crc=%s", src_path, src_crc)
-            if src_crc is None:
-                logger.debug("Backup debug: source CRC absent or expired; calculating CRC32 path=%s", src_path)
-                src_crc = _calculate_crc32(src_path)
-            logger.debug("Backup debug: source CRC32 path=%s crc=%s", src_path, src_crc)
-            if src_crc is None:
-                raise IOError("No se pudo calcular el CRC32 del origen.")
+            destination = relation["destination_path"]
+            dest_path = _safe_destination_path(destination, dest_path)
+            previous = indexes[relation["id"]].get((src_path, dest_path))
+            source_signature = _signature(src_path)
+            if source_signature is None:
+                raise IOError("El archivo de origen ya no se puede leer.")
+            destination_signature = _signature(dest_path)
+            # Fast path: nothing changed, so do not open, validate or write anything.
+            # verified_at is not refreshed here, so the full re-check does expire.
+            if (previous and destination_signature
+                    and previous["source"] == source_signature
+                    and previous["destination"] == destination_signature[:2]
+                    and time.time() - previous["verified_at"] < backup_cache_ttl):
+                counted_cache = True
+                _metrics["cache_hits"] += 1
+                current_file_status = "SKIPPED"
+                current_file_detail = "Sin cambios desde la última copia verificada."
+                for key in ("skipped", "skipped_existing_destination", "reused_previous_result"):
+                    totals[key] += 1
+                    stats[key] += 1
+                continue
+            counted_cache = True
+            _metrics["cache_misses"] += 1
+            _metrics["crc_calculations"] += 1
+            _metrics["bytes_hashed"] += source_signature[0]
+            src_crc, src_sha = _hash_file(src_path)
             validation, detail = _semantic_validation(src_path, db_path, configured_extensions)
             if validation == "INVALID":
                 totals["invalid"] += 1
@@ -559,104 +636,66 @@ def _run_configured_filesystem_backups_impl(
             if validation == "UNVALIDATED":
                 totals["unvalidated"] += 1
                 stats["unvalidated"] += 1
-                category = classify_file_type(src_path, db_path, configured_extensions)
-                if category in {"Fotos", "Vídeos"}:
-                    raise IOError(
-                        "El archivo de foto/vídeo no ha podido validarse con la utilidad externa: "
-                        + detail
-                    )
-            dest_path = _safe_destination_path(destination, dest_path)
-            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-            destination_exists = os.path.isfile(dest_path)
-            if destination_exists:
-                dst_crc = cached_destination_crc if cache_hit else None
-                if dst_crc is not None:
-                    logger.debug("Backup debug: reusing fresh destination backup CRC path=%s crc=%s", dest_path, dst_crc)
-                if dst_crc is None:
-                    dst_crc = _reusable_integrity_crc(
-                        db_path, dest_path, _integrity_cache_ttl_seconds(db_path)
-                    )
-                    if dst_crc is not None:
-                        logger.debug("Backup debug: reusing fresh destination integrity CRC path=%s crc=%s", dest_path, dst_crc)
-                if dst_crc is None:
-                    logger.debug("Backup debug: destination CRC absent or expired; calculating CRC32 path=%s", dest_path)
-                    dst_crc = _calculate_crc32(dest_path)
-                    logger.debug("Backup debug: calculated destination CRC32 path=%s crc=%s", dest_path, dst_crc)
-            else:
-                dst_crc = None
-                logger.debug("Backup debug: destination missing; no destination CRC calculation path=%s", dest_path)
-            if destination_exists and dst_crc == src_crc:
-                logger.debug("Backup debug: SKIP; CRC32 matches source=%s destination=%s crc=%s", src_path, dest_path, src_crc)
-                totals["skipped"] += 1
-                stats["skipped"] += 1
+                if classify_file_type(src_path, db_path, configured_extensions) in {"Fotos", "Vídeos"}:
+                    raise IOError("El archivo de foto/vídeo no ha podido validarse con la utilidad externa: " + detail)
+            if previous and previous["source"][:2] == source_signature[:2] and previous["sha256"] != src_sha:
+                raise IOError("El contenido del origen cambió sin cambiar tamaño ni fecha (posible "
+                              "corrupción o manipulación); se conserva la copia anterior.")
+            dst_sha = None
+            if destination_signature:
+                _metrics["crc_calculations"] += 1
+                _metrics["bytes_hashed"] += destination_signature[0]
+                dst_sha = _hash_file(dest_path)[1]
+            if dst_sha == src_sha:
                 current_file_status = "SKIPPED"
-                current_file_detail = "La copia de destino ya coincide con el CRC32 del origen; no era necesario copiarla."
-                totals["skipped_existing_destination"] += 1
-                stats["skipped_existing_destination"] += 1
-                if cache_hit:
-                    totals["reused_previous_result"] += 1
-                    stats["reused_previous_result"] += 1
-                with connect_db(db_path) as conn:
-                    conn.execute(
-                        """INSERT OR REPLACE INTO backup_manifest
-                           (filepath, backup_path, crc32, size, verified_at)
-                           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                        (src_path, dest_path, src_crc, os.path.getsize(src_path))
-                    )
-            elif destination_exists and src_crc != dst_crc:
-                # Incremental backup policy: a structurally valid source is authoritative.
-                # The helper writes to a sibling temporary file, verifies its CRC, and
-                # atomically replaces the destination only after verification succeeds.
-                logger.debug("Backup debug: UPDATE destination; CRC32 differs source=%s destination=%s", src_path, dest_path)
-                _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
-                totals["copied"] += 1
-                stats["copied"] += 1
-                totals["copied_updated_destination"] = totals.get("copied_updated_destination", 0) + 1
-                stats["copied_updated_destination"] = stats.get("copied_updated_destination", 0) + 1
-                with connect_db(db_path) as conn:
-                    conn.execute(
-                        """INSERT OR REPLACE INTO backup_manifest
-                           (filepath, backup_path, crc32, size, verified_at)
-                           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                        (src_path, dest_path, src_crc, os.path.getsize(src_path))
-                    )
+                current_file_detail = "La copia de destino ya coincide con el origen (SHA-256)."
+                for key in ("skipped", "skipped_existing_destination"):
+                    totals[key] += 1
+                    stats[key] += 1
             else:
-                logger.debug("Backup debug: COPY; destination absent source=%s destination=%s source_crc=%s", src_path, dest_path, src_crc)
-                _copy_and_verify_backup_file(src_path, dest_path, src_crc, crc_calculator=_calculate_crc32)
-                logger.debug("Backup debug: COPY verified source=%s destination=%s", src_path, dest_path)
-                totals["copied"] += 1
-                stats["copied"] += 1
-                totals["copied_missing_destination"] += 1
-                stats["copied_missing_destination"] += 1
-                # File-level INFO events create a separate SQLite transaction for
-                # every copy. The per-catalog summary below records the same totals
-                # with far less database churn; warnings and errors remain per-file.
-                with connect_db(db_path) as conn:
-                    conn.execute(
-                        """INSERT OR REPLACE INTO backup_manifest
-                           (filepath, backup_path, crc32, size, verified_at)
-                           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                        (src_path, dest_path, src_crc, os.path.getsize(src_path))
-                    )
-            logger.debug("Backup debug: persist result source=%s destination=%s state=%s source_crc=%s destination_crc=%s", src_path, dest_path, state_result, src_crc, (src_crc if state_result == "completed" else dst_crc))
-            if current_file_status != "SKIPPED":
+                # An unchanged source with a different copy means the copy was damaged: repair it.
+                damaged_copy = bool(previous and previous["sha256"] == src_sha)
+                if (dst_sha and not damaged_copy
+                        and source_signature[1] < destination_signature[1] - MTIME_TOLERANCE_NS):
+                    totals["crc_conflicts"] += 1
+                    stats["crc_conflicts"] += 1
+                    current_file_status = "CONFLICT"
+                    current_file_detail = "El origen es más antiguo que la copia; no se sobrescribe."
+                    totals["conflicts"].append({
+                        "relation_id": relation["id"], "relation_name": relation["name"],
+                        "relative_path": os.path.relpath(src_path, relation["source_path"]),
+                        "source_path": src_path, "destination_path": dest_path})
+                    continue
+                os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+                if dst_sha:
+                    _keep_version(destination, dest_path)
+                _metrics["crc_calculations"] += 1
+                _metrics["bytes_hashed"] += source_signature[0]
+                _copy_and_verify_backup_file(src_path, dest_path, src_sha,
+                                             crc_calculator=lambda path: _hash_file(path)[1])
+                reason = "copied_updated_destination" if dst_sha else "copied_missing_destination"
+                for key in ("copied", reason):
+                    totals[key] += 1
+                    stats[key] += 1
                 current_file_status = "COPIED"
-                current_file_detail = "Copia realizada y CRC32 verificado correctamente."
-            mark_file_state(
-                db_path, "backup", relation["id"], src_path, dest_path,
-                state=state_result, source_crc=src_crc,
-                destination_crc=(src_crc if state_result == "completed" else dst_crc),
-                detail=None if state_result == "completed" else "Conflicto entre origen y destino",
-                verified=(state_result == "completed"),
-            )
+                current_file_detail = "Copia realizada y SHA-256 verificado."
+            _save_index(db_path, relation["id"], src_path, dest_path, source_signature, src_sha)
+            with connect_db(db_path) as conn:
+                conn.execute(
+                    """INSERT OR REPLACE INTO backup_manifest
+                       (filepath, backup_path, crc32, size, verified_at)
+                       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+                    (src_path, dest_path, src_crc, source_signature[0]))
+            mark_file_state(db_path, "backup", relation["id"], src_path, dest_path,
+                            state="completed", source_crc=src_crc, destination_crc=src_crc, verified=True)
         except Exception as exc:
+            if not counted_cache:
+                _metrics["cache_misses"] += 1
             current_file_status = "ERROR"
             current_file_detail = str(exc)
-            logger.debug("Backup debug: ERROR source=%s destination=%s reason=%s", src_path, dest_path, exc, exc_info=True)
             try:
                 mark_file_state(db_path, "backup", relation["id"], src_path, dest_path,
-                                state="error", source_crc=src_crc, destination_crc=dst_crc,
-                                detail=str(exc))
+                                state="error", source_crc=src_crc, detail=str(exc))
             except Exception:
                 logger.debug("No se pudo guardar el estado de error de %s", src_path, exc_info=True)
             totals["errors"] += 1
@@ -692,7 +731,7 @@ def _run_configured_filesystem_backups_impl(
         # notifications cannot present an unresolved backup as fully clean.
         emit_event(
             db_path,
-            "WARNING" if stats["errors"] else "INFO",
+            "WARNING" if stats["errors"] or stats["crc_conflicts"] else "INFO",
             "backup",
             message,
             details={"relation_id": relation["id"], "relation_name": stats["name"],
@@ -799,6 +838,7 @@ def audit_backup_integrity(db_path, relation_ids=None):
 
         source_relatives = set()
         destination_relatives = set()
+        stored = {key[1]: entry["sha256"] for key, entry in _load_index(db_path, relation["id"]).items()}
         for root, dirs, files in os.walk(source_root):
             dirs[:] = sorted(
                 name for name in dirs
@@ -828,6 +868,12 @@ def audit_backup_integrity(db_path, relation_ids=None):
                     relation_result["missing"] += 1
                     continue
                 try:
+                    expected = stored.get(destination_path)
+                    if expected and _hash_file(destination_path)[1] != expected:
+                        finding(relation, relative, "checksum_mismatch", source_path, destination_path,
+                                "La copia ya no coincide con el SHA-256 guardado al crearla.")
+                        relation_result["checksum_mismatch"] += 1
+                        continue
                     source_size = os.path.getsize(source_path)
                     destination_size = os.path.getsize(destination_path)
                     if source_size != destination_size:
@@ -856,7 +902,7 @@ def audit_backup_integrity(db_path, relation_ids=None):
         for root, dirs, files in os.walk(destination_root):
             dirs[:] = sorted(
                 name for name in dirs
-                if name not in excluded_folders
+                if name != VERSIONS_DIR and name not in excluded_folders
                 and not os.path.islink(os.path.join(root, name))
             )
             for filename in sorted(files):
@@ -1565,6 +1611,7 @@ def resolve_backup_conflict(db_path, relation_id, relative_path, overwrite):
                    f"Conflicto de backup conservado sin cambios por decisión del usuario: {relative_path}",
                    details=details)
         return {"decision": "kept", "relative_path": relative_path}
+    _keep_version(relation["destination_path"], destination_path)
     _copy_and_verify_backup_file(source_path, destination_path, source_crc)
     # The temporary copy was CRC-verified before atomic replacement; do not reread
     # the final destination, which would duplicate expensive I/O.
